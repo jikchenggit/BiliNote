@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useAuthStore } from '@/store/authStore'
+import { useCourseStore } from '@/store/courseStore'
 import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
@@ -31,6 +32,8 @@ import {
   AlertCircle,
   Trash2,
   HelpCircle,
+  Pause,
+  Play,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -149,6 +152,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 }) => {
   const courseQs = `course=${encodeURIComponent(courseName)}`
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+  const autoIngestToWiki = useCourseStore(state => state.autoIngestToWiki)
+  const setAutoIngestToWiki = useCourseStore(state => state.setAutoIngestToWiki)
   const [autoFollow, setAutoFollow] = useState(true)
   const [followBanner, setFollowBanner] = useState('')
   const [showHelp, setShowHelp] = useState(false)
@@ -303,11 +308,25 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
   // 当存在进行中的摄入任务时每 2 秒自动轮询进度
   useEffect(() => {
-    const hasRunning = jobs.some(j => j.stage !== 'done' && j.stage !== 'failed')
+    const hasRunning = jobs.some(
+      j => j.stage !== 'done' && j.stage !== 'failed' && j.stage !== 'paused',
+    )
     if (!hasRunning) return
     const timer = setInterval(fetchJobs, 2000)
     return () => clearInterval(timer)
   }, [jobs, courseName])
+
+  const handleTogglePauseJob = async (job: IngestJob) => {
+    const action = job.stage === 'paused' ? 'resume' : 'pause'
+    try {
+      await fetch(`/api/ext/wiki/jobs/${encodeURIComponent(job.id)}/${action}`, {
+        method: 'POST',
+      })
+      await fetchJobs()
+    } catch {
+      // ignore
+    }
+  }
 
   const pushView = (next: ActiveView) => {
     const trimmed = historyStack.slice(0, historyIdx + 1)
@@ -966,11 +985,24 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 type="button"
                 onClick={ingestCurrentVideoNote}
                 disabled={busy || !noteContext}
-                title="将当前正在观看的这节视频生成的笔记正文，直接编译提炼为双链词条写入课程 Wiki（无需 PDF）"
+                title="立即将当前视频生成的笔记正文编译提炼为双链词条写入课程 Wiki（无需 PDF）"
                 className="flex items-center gap-1 rounded bg-violet-600 px-2 py-1 font-medium text-white hover:bg-violet-700 disabled:opacity-40"
               >
                 <FilePlus2 className="h-3 w-3" />
                 <span>笔记入库</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAutoIngestToWiki(!autoIngestToWiki)}
+                title="开启后，每次视频笔记生成完毕会自动入库到所属课程 Wiki，无需手动点击"
+                className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  autoIngestToWiki
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                {autoIngestToWiki ? '自动入库: 开' : '自动入库: 关'}
               </button>
 
               <button
@@ -1041,14 +1073,42 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                     ) : job.stage === 'failed' ? (
                       <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                    ) : job.stage === 'paused' ? (
+                      <Pause className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                     ) : (
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-violet-600" />
                     )}
                     <span className="truncate">{job.filename}</span>
                   </div>
-                  <span className="shrink-0 font-mono text-[11px] text-slate-500">
-                    {job.progress}% · {job.updated_at}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isAdmin && job.stage !== 'done' && job.stage !== 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePauseJob(job)}
+                        title={job.stage === 'paused' ? '继续该课件摄入' : '暂停该课件摄入'}
+                        className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                          job.stage === 'paused'
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        }`}
+                      >
+                        {job.stage === 'paused' ? (
+                          <>
+                            <Play className="h-2.5 w-2.5" />
+                            <span>继续摄入</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="h-2.5 w-2.5" />
+                            <span>暂停摄入</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <span className="font-mono text-[11px] text-slate-500">
+                      {job.progress}% · {job.updated_at}
+                    </span>
+                  </div>
                 </div>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
@@ -1057,7 +1117,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                         ? 'bg-red-500'
                         : job.stage === 'done'
                           ? 'bg-emerald-500'
-                          : 'bg-violet-600'
+                          : job.stage === 'paused'
+                            ? 'bg-amber-500'
+                            : 'bg-violet-600'
                     }`}
                     style={{ width: `${job.progress}%` }}
                   />

@@ -7,7 +7,7 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form.tsx'
-import { useEffect,useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -167,6 +167,8 @@ const NoteForm = () => {
   const [isUploading, setIsUploading] = useState(false)
   const [uploadProgressText, setUploadProgressText] = useState('')
   const [uploadSuccess, setUploadSuccess] = useState(false)
+  const [batchUploadPaused, setBatchUploadPaused] = useState(false)
+  const batchUploadPausedRef = useRef(false)
   /* ---- 全局状态 ---- */
   const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask } =
     useTaskStore()
@@ -286,7 +288,13 @@ const NoteForm = () => {
     let okCount = 0
 
     try {
+      batchUploadPausedRef.current = false
+      setBatchUploadPaused(false)
       for (let i = 0; i < files.length; i++) {
+        while (batchUploadPausedRef.current) {
+          setUploadProgressText(`批量上传已暂停（已完成 ${i}/${files.length}），点击「继续上传」恢复`)
+          await new Promise(r => setTimeout(r, 400))
+        }
         const file = files[i]
         setUploadProgressText(`批量上传并排队 (${i + 1}/${files.length})：${file.name}`)
         const fd = new FormData()
@@ -573,9 +581,27 @@ const NoteForm = () => {
                       }}
                     >
                       {isUploading ? (
-                        <p className="px-3 text-center text-xs text-blue-600">
-                          {uploadProgressText || '上传中，请稍候…'}
-                        </p>
+                        <div className="flex flex-col items-center gap-2 px-3 text-center">
+                          <p className="text-xs text-blue-600">
+                            {uploadProgressText || '上传中，请稍候…'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation()
+                              const next = !batchUploadPausedRef.current
+                              batchUploadPausedRef.current = next
+                              setBatchUploadPaused(next)
+                            }}
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              batchUploadPaused
+                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            }`}
+                          >
+                            {batchUploadPaused ? '继续上传队列' : '暂停后续上传'}
+                          </button>
+                        </div>
                       ) : uploadSuccess ? (
                         <p className="text-center text-sm text-green-600">上传成功！支持继续拖入多个视频</p>
                       ) : (

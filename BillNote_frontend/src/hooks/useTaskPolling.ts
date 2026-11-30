@@ -1,7 +1,35 @@
 import { useEffect, useRef } from 'react'
 import { useTaskStore } from '@/store/taskStore'
+import { useCourseStore } from '@/store/courseStore'
 import { get_task_status } from '@/services/note.ts'
 import toast from 'react-hot-toast'
+
+const AUTO_INGESTED_KEY = 'bilinote-auto-ingested-tasks'
+
+function hasBeenAutoIngested(taskId: string): boolean {
+  try {
+    const raw = localStorage.getItem(AUTO_INGESTED_KEY)
+    if (!raw) return false
+    const arr: string[] = JSON.parse(raw)
+    return arr.includes(taskId)
+  } catch {
+    return false
+  }
+}
+
+function markAutoIngested(taskId: string): void {
+  try {
+    const raw = localStorage.getItem(AUTO_INGESTED_KEY)
+    const arr: string[] = raw ? JSON.parse(raw) : []
+    if (!arr.includes(taskId)) {
+      arr.push(taskId)
+      if (arr.length > 500) arr.splice(0, arr.length - 500)
+      localStorage.setItem(AUTO_INGESTED_KEY, JSON.stringify(arr))
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export const useTaskPolling = (interval = 3000) => {
   const tasks = useTaskStore(state => state.tasks)
@@ -25,33 +53,70 @@ export const useTaskPolling = (interval = 3000) => {
       // 无活跃任务时跳过轮询
       if (pendingTasks.length === 0) return
 
-      for (const task of pendingTasks) {
-        try {
-          const res = await get_task_status(task.id)
-          const { status } = res
+      await Promise.allSettled(
+        pendingTasks.map(async task => {
+          try {
+            const res = await get_task_status(task.id)
+            const { status } = res
 
-          if (status && status !== task.status) {
-            if (status === 'SUCCESS') {
-              const { markdown, transcript, audio_meta } = res.result
-              toast.success('笔记生成成功')
-              updateTaskContent(task.id, {
-                status,
-                markdown,
-                transcript,
-                audioMeta: audio_meta,
-              })
-            } else if (status === 'FAILED') {
-              updateTaskContent(task.id, { status })
-              console.warn(`⚠️ 任务 ${task.id} 失败`)
-            } else {
-              updateTaskContent(task.id, { status })
+            if (status && status !== task.status) {
+              if (status === 'SUCCESS') {
+                const { markdown, transcript, audio_meta } = res.result
+                toast.success(`笔记生成成功：${audio_meta?.title || ''}`)
+                updateTaskContent(task.id, {
+                  status,
+                  markdown,
+                  transcript,
+                  audioMeta: audio_meta,
+                })
+
+                // 视频笔记生成完成后自动入库到所属课程的演进 Wiki
+                const courseState = useCourseStore.getState()
+                const mdText = typeof markdown === 'string' ? markdown.trim() : ''
+                if (
+                  courseState.autoIngestToWiki &&
+                  mdText.length >= 10 &&
+                  !hasBeenAutoIngested(task.id)
+                ) {
+                  markAutoIngested(task.id)
+                  const cid = courseState.taskCourseMap[task.id] || courseState.activeCourseId
+                  const courseName =
+                    courseState.courses.find(c => c.id === cid)?.name ||
+                    courseState.courses[0]?.name ||
+                    'KCSM'
+                  fetch('/api/ext/wiki/ingest-note', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      title: audio_meta?.title || '视频笔记',
+                      content: mdText,
+                      course: courseName,
+                      provider_id: task.formData?.provider_id || undefined,
+                      model_name: task.formData?.model_name || undefined,
+                    }),
+                  })
+                    .then(r => {
+                      if (r.ok) {
+                        toast.success(`已自动入库「${courseName}」Wiki：${audio_meta?.title || ''}`, {
+                          duration: 2500,
+                        })
+                      }
+                    })
+                    .catch(err => console.warn('自动入库 Wiki 失败：', err))
+                }
+              } else if (status === 'FAILED') {
+                updateTaskContent(task.id, { status })
+                console.warn(`⚠️ 任务 ${task.id} 失败`)
+              } else {
+                updateTaskContent(task.id, { status })
+              }
             }
+          } catch (e) {
+            // 批量上传大文件时偶尔网络抖动，不误判任务为 FAILED，等下轮继续轮询
+            console.warn(`⚠️ 任务 ${task.id} 轮询暂时失败，下轮重试：`, e)
           }
-        } catch (e) {
-          console.error('❌ 任务轮询失败：', e)
-          updateTaskContent(task.id, { status: 'FAILED' })
-        }
-      }
+        })
+      )
     }, interval)
 
     return () => clearInterval(timer)

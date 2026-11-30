@@ -29,6 +29,7 @@ from app.models.notes_model import AudioDownloadResult, NoteResult
 from app.models.transcriber_model import TranscriptResult, TranscriptSegment
 from app.services.constant import SUPPORT_PLATFORM_MAP
 from app.services.provider import ProviderService
+from app.services.task_control import task_control
 from app.transcriber.base import Transcriber
 from app.transcriber.transcriber_provider import get_transcriber, _transcribers
 from app.utils.note_helper import replace_content_markers, prepend_source_link
@@ -120,8 +121,16 @@ class NoteGenerator:
         if grid_size is None:
             grid_size = []
 
+        def _check_pause(next_phase: TaskStatus) -> None:
+            task_control.wait_if_paused(
+                task_id,
+                on_pause=lambda: self._update_status(task_id, TaskStatus.PAUSED, message="任务已暂停"),
+                on_resume=lambda: self._update_status(task_id, next_phase),
+            )
+
         try:
             logger.info(f"开始生成笔记 (task_id={task_id})")
+            _check_pause(TaskStatus.PARSING)
             self._update_status(task_id, TaskStatus.PARSING)
 
             # 获取下载器与 GPT 实例
@@ -170,6 +179,7 @@ class NoteGenerator:
                     transcript = None
 
             # 2. 下载音频/视频
+            _check_pause(TaskStatus.DOWNLOADING)
             # 有字幕时只提取元信息，不下载音视频文件（除非需要截图/视频理解）
             has_transcript = transcript is not None
             need_full_download = not has_transcript or screenshot or video_understanding
@@ -190,6 +200,7 @@ class NoteGenerator:
 
             # 3. 如果前面没拿到字幕，走转写流程
             if transcript is None:
+                _check_pause(TaskStatus.TRANSCRIBING)
                 transcript = self._get_transcript(
                     downloader=downloader,
                     video_url=video_url,
@@ -200,6 +211,7 @@ class NoteGenerator:
                 )
 
             # 3. GPT 总结
+            _check_pause(TaskStatus.SUMMARIZING)
             markdown = self._summarize_text(
                 audio_meta=audio_meta,
                 transcript=transcript,
@@ -214,6 +226,7 @@ class NoteGenerator:
             )
 
             # 4. 截图 & 链接替换
+            _check_pause(TaskStatus.SAVING)
             if _format:
                 markdown = self._post_process_markdown(
                     markdown=markdown,
@@ -230,6 +243,7 @@ class NoteGenerator:
             self._save_metadata(video_id=audio_meta.video_id, platform=platform, task_id=task_id)
 
             # 6. 完成
+            task_control.clear_task(task_id)
             self._update_status(task_id, TaskStatus.SUCCESS)
             logger.info(f"笔记生成成功 (task_id={task_id})")
             return NoteResult(markdown=markdown, transcript=transcript, audio_meta=audio_meta)

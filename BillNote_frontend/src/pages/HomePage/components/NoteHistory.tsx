@@ -1,19 +1,44 @@
 import { FC, useMemo, useState } from 'react'
 import { useTaskStore } from '@/store/taskStore'
-import { useCourseStore } from '@/store/courseStore'
+import {
+  useCourseStore,
+  sortCourses,
+  sortChapters,
+  extractChapterName,
+  type SortMode,
+} from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 import { cn } from '@/lib/utils.ts'
 import {
-  BookMarked,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   FileText,
   FolderPlus,
+  GripVertical,
   Trash,
+  Trash2,
   Video,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button.tsx'
 import Fuse from 'fuse.js'
+import toast from 'react-hot-toast'
+
+const COURSE_BADGE_STYLES = [
+  'bg-blue-600 text-white shadow-blue-200',
+  'bg-indigo-600 text-white shadow-indigo-200',
+  'bg-emerald-600 text-white shadow-emerald-200',
+  'bg-amber-500 text-white shadow-amber-200',
+  'bg-violet-600 text-white shadow-violet-200',
+  'bg-rose-500 text-white shadow-rose-200',
+]
+
+function getChapterTitle(task: any): string {
+  return extractChapterName(task) || '未命名章节'
+}
 
 interface NoteHistoryProps {
   onSelect: (taskId: string) => void
@@ -30,20 +55,34 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
     activeCourseId,
     taskCourseMap,
     chapterPdfMap,
+    courseSortMode,
+    chapterSortMode,
+    manualChapterOrder,
     addCourse,
+    removeCourse,
     setActiveCourse,
     assignTaskToCourse,
+    setCourseSortMode,
+    setChapterSortMode,
+    reorderCourses,
+    moveCourse,
+    reorderChapters,
+    moveChapter,
   } = useCourseStore()
 
   const [search, setSearch] = useState('')
   const [creatingCourse, setCreatingCourse] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
   const [collapsedCourses, setCollapsedCourses] = useState<Record<string, boolean>>({})
+  const [draggingCourseId, setDraggingCourseId] = useState<string | null>(null)
+  const [draggingChapter, setDraggingChapter] = useState<{ courseId: string; taskId: string } | null>(
+    null,
+  )
 
   const fuse = useMemo(
     () =>
       new Fuse(tasks, {
-        keys: ['audioMeta.title'],
+        keys: ['audioMeta.title', 'formData.video_url'],
         threshold: 0.4,
       }),
     [tasks],
@@ -52,6 +91,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const filteredTasks = search.trim()
     ? fuse.search(search).map(result => result.item)
     : tasks
+
+  const sortedCourses = useMemo(
+    () => sortCourses(courses, courseSortMode),
+    [courses, courseSortMode],
+  )
 
   const defaultCourseId = courses[0]?.id || 'kcsm'
 
@@ -64,8 +108,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       if (!map[targetId]) map[targetId] = []
       map[targetId].push(t)
     }
+    for (const cid of Object.keys(map)) {
+      map[cid] = sortChapters(map[cid], chapterSortMode, manualChapterOrder[cid])
+    }
     return map
-  }, [courses, filteredTasks, taskCourseMap, defaultCourseId])
+  }, [courses, filteredTasks, taskCourseMap, defaultCourseId, chapterSortMode, manualChapterOrder])
 
   const handleCreateCourse = () => {
     const name = newCourseName.trim()
@@ -74,6 +121,56 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
     setNewCourseName('')
     setCreatingCourse(false)
   }
+
+  const handleDeleteCourse = (
+    e: React.MouseEvent,
+    course: { id: string; name: string },
+    chapters: typeof tasks,
+  ) => {
+    e.stopPropagation()
+    if (!isAdmin) return
+
+    if (courses.length <= 1) {
+      if (chapters.length === 0) {
+        toast.error('至少需要保留一个默认课程')
+        return
+      }
+      if (
+        !window.confirm(
+          `「${course.name}」是当前唯一课程，确定一键清空其下全部 ${chapters.length} 个章节吗？此操作不可恢复。`,
+        )
+      ) {
+        return
+      }
+      chapters.forEach(t => removeTask(t.id))
+      toast.success(`已清空课程「${course.name}」下的 ${chapters.length} 个章节`)
+      return
+    }
+
+    const msg =
+      chapters.length > 0
+        ? `确定一键删除课程「${course.name}」及其下的 ${chapters.length} 个章节吗？此操作不可恢复。`
+        : `确定删除课程「${course.name}」吗？`
+    if (!window.confirm(msg)) return
+
+    chapters.forEach(t => removeTask(t.id))
+    removeCourse(course.id)
+    toast.success(`已删除课程「${course.name}」`)
+  }
+
+  const handleDropChapter = (courseId: string, targetTaskId: string, orderedIds: string[]) => {
+    if (!draggingChapter || draggingChapter.courseId !== courseId) return
+    const fromIdx = orderedIds.indexOf(draggingChapter.taskId)
+    const toIdx = orderedIds.indexOf(targetTaskId)
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return
+    const next = [...orderedIds]
+    const [moved] = next.splice(fromIdx, 1)
+    next.splice(toIdx, 0, moved)
+    reorderChapters(courseId, next)
+    setDraggingChapter(null)
+  }
+
+  const sortedCourseIds = sortedCourses.map(c => c.id)
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -99,6 +196,43 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
         )}
       </div>
 
+      {/* 课程排序 & 章节排序工具栏 */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-1.5 text-[11px]">
+        <label className="flex items-center gap-1 text-slate-600">
+          <ArrowUpDown className="h-3 w-3 shrink-0 text-slate-400" />
+          <span className="shrink-0">课程:</span>
+          <select
+            value={courseSortMode}
+            onChange={e => setCourseSortMode(e.target.value as SortMode)}
+            className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-500"
+            title="切换课程组排序方式"
+          >
+            <option value="manual">手动排序</option>
+            <option value="name_asc">名称 A→Z</option>
+            <option value="name_desc">名称 Z→A</option>
+            <option value="time_asc">时间 早→晚</option>
+            <option value="time_desc">时间 晚→早</option>
+          </select>
+        </label>
+
+        <label className="flex items-center gap-1 text-slate-600">
+          <ArrowUpDown className="h-3 w-3 shrink-0 text-slate-400" />
+          <span className="shrink-0">章节:</span>
+          <select
+            value={chapterSortMode}
+            onChange={e => setChapterSortMode(e.target.value as SortMode)}
+            className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-500"
+            title="切换章节排序方式"
+          >
+            <option value="name_asc">文件名 A→Z</option>
+            <option value="name_desc">文件名 Z→A</option>
+            <option value="time_asc">时间 早→晚</option>
+            <option value="time_desc">时间 晚→早</option>
+            <option value="manual">手动排序</option>
+          </select>
+        </label>
+      </div>
+
       {creatingCourse && (
         <div className="flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/60 p-1.5">
           <input
@@ -120,40 +254,141 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       )}
 
       {/* 课程 → 章节树 */}
-      <div className="space-y-2">
-        {courses.map(course => {
+      <div className="space-y-2.5">
+        {sortedCourses.map((course, courseIdx) => {
           const chapters = grouped[course.id] || []
+          const chapterIds = chapters.map(t => t.id)
           const isCollapsed = !!collapsedCourses[course.id]
           const isActiveCourse = activeCourseId === course.id
+          const badgeStyle = COURSE_BADGE_STYLES[courseIdx % COURSE_BADGE_STYLES.length]
 
           return (
             <div
               key={course.id}
-              className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+              draggable={isAdmin}
+              onDragStart={() => {
+                if (isAdmin) setDraggingCourseId(course.id)
+              }}
+              onDragOver={e => {
+                if (isAdmin && draggingCourseId && draggingCourseId !== course.id) {
+                  e.preventDefault()
+                }
+              }}
+              onDrop={e => {
+                if (isAdmin && draggingCourseId && draggingCourseId !== course.id) {
+                  e.preventDefault()
+                  reorderCourses(draggingCourseId, course.id)
+                  setDraggingCourseId(null)
+                }
+              }}
+              onDragEnd={() => setDraggingCourseId(null)}
+              className={cn(
+                'overflow-hidden rounded-xl border bg-white transition-all',
+                isActiveCourse
+                  ? 'border-blue-300 shadow-xs ring-1 ring-blue-100'
+                  : 'border-slate-200 hover:border-slate-300',
+                draggingCourseId === course.id && 'opacity-50',
+              )}
             >
               {/* 课程头 */}
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() => {
                   setActiveCourse(course.id)
                   setCollapsedCourses(prev => ({ ...prev, [course.id]: !prev[course.id] }))
                 }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setActiveCourse(course.id)
+                    setCollapsedCourses(prev => ({ ...prev, [course.id]: !prev[course.id] }))
+                  }
+                }}
                 className={cn(
-                  'flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-xs font-semibold transition-colors',
-                  isActiveCourse ? 'bg-blue-50/80 text-blue-800' : 'bg-slate-50 text-slate-700 hover:bg-slate-100',
+                  'flex w-full cursor-pointer items-center gap-2 px-2.5 py-2.5 text-left transition-colors select-none',
+                  isActiveCourse
+                    ? 'bg-blue-50/75 text-blue-900'
+                    : 'bg-slate-50/80 text-slate-800 hover:bg-slate-100/80',
                 )}
               >
-                {isCollapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                {isAdmin && sortedCourses.length > 1 && (
+                  <GripVertical
+                    className="h-3.5 w-3.5 shrink-0 cursor-grab text-slate-300 hover:text-slate-500"
+                    title="拖拽调整课程顺序"
+                  />
                 )}
-                <BookMarked className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-                <span className="truncate">{course.name}</span>
-                <span className="ml-auto rounded-full bg-white px-1.5 py-0.5 text-[10px] font-normal text-slate-500 shadow-2xs">
-                  {chapters.length} 节
-                </span>
-              </button>
+
+                <div
+                  className={cn(
+                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg shadow-xs',
+                    badgeStyle,
+                  )}
+                >
+                  <BookOpen className="h-4 w-4" />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-bold">{course.name}</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-normal text-slate-500">
+                    共 {chapters.length} 节章节
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-0.5">
+                  {isAdmin && sortedCourses.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={courseIdx === 0}
+                        onClick={e => {
+                          e.stopPropagation()
+                          moveCourse(course.id, 'up', sortedCourseIds)
+                        }}
+                        title="课程上移"
+                        className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={courseIdx === sortedCourses.length - 1}
+                        onClick={e => {
+                          e.stopPropagation()
+                          moveCourse(course.id, 'down', sortedCourseIds)
+                        }}
+                        title="课程下移"
+                        className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={e => handleDeleteCourse(e, course, chapters)}
+                      title={
+                        courses.length <= 1
+                          ? '清空当前课程所有章节（管理员）'
+                          : '一键删除该课程及下属章节（管理员）'
+                      }
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <span className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400">
+                    {isCollapsed ? (
+                      <ChevronRight className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </span>
+                </div>
+              </div>
 
               {/* 章节列表 */}
               {!isCollapsed && (
@@ -167,21 +402,50 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                       return (
                         <div
                           key={task.id}
+                          draggable={isAdmin}
+                          onDragStart={e => {
+                            e.stopPropagation()
+                            if (isAdmin) setDraggingChapter({ courseId: course.id, taskId: task.id })
+                          }}
+                          onDragOver={e => {
+                            if (
+                              isAdmin &&
+                              draggingChapter &&
+                              draggingChapter.courseId === course.id &&
+                              draggingChapter.taskId !== task.id
+                            ) {
+                              e.preventDefault()
+                              e.stopPropagation()
+                            }
+                          }}
+                          onDrop={e => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            handleDropChapter(course.id, task.id, chapterIds)
+                          }}
+                          onDragEnd={() => setDraggingChapter(null)}
                           onClick={() => onSelect(task.id)}
                           className={cn(
                             'cursor-pointer rounded-md p-2 transition-colors',
                             selected
                               ? 'bg-blue-50 ring-1 ring-blue-300'
                               : 'hover:bg-slate-50',
+                            draggingChapter?.taskId === task.id && 'opacity-50',
                           )}
                         >
-                          <div className="flex items-start gap-2">
+                          <div className="flex items-start gap-1.5">
+                            {isAdmin && (
+                              <GripVertical
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-grab text-slate-300 hover:text-slate-500"
+                                title="拖拽调整章节顺序"
+                              />
+                            )}
                             <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-slate-100 text-[10px] font-semibold text-slate-600">
                               {idx + 1}
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="line-clamp-2 text-xs font-medium text-slate-800">
-                                {task.audioMeta.title || '未命名章节'}
+                                {getChapterTitle(task)}
                               </div>
                               <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
                                 <span
@@ -191,7 +455,9 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                       ? 'bg-blue-600'
                                       : task.status === 'FAILED'
                                         ? 'bg-red-500'
-                                        : 'bg-emerald-500',
+                                        : task.status === 'PAUSED'
+                                          ? 'bg-amber-500'
+                                          : 'bg-emerald-500',
                                   )}
                                 >
                                   <Video className="h-2.5 w-2.5" />
@@ -199,7 +465,9 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                     ? '已就绪'
                                     : task.status === 'FAILED'
                                       ? '失败'
-                                      : '生成中'}
+                                      : task.status === 'PAUSED'
+                                        ? '已暂停'
+                                        : '生成中'}
                                 </span>
                                 {boundPdf && (
                                   <span
@@ -221,10 +489,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                   value={taskCourseMap[task.id] || defaultCourseId}
                                   onClick={e => e.stopPropagation()}
                                   onChange={e => assignTaskToCourse(task.id, e.target.value)}
-                                  className="max-w-[120px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500"
+                                  className="max-w-[110px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500"
                                   title="移动到其他课程"
                                 >
-                                  {courses.map(c => (
+                                  {sortedCourses.map(c => (
                                     <option key={c.id} value={c.id}>
                                       {c.name}
                                     </option>
@@ -234,19 +502,49 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                 <span />
                               )}
 
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={e => {
-                                  e.stopPropagation()
-                                  removeTask(task.id)
-                                }}
-                                className="h-5 w-5 p-0 text-slate-400 hover:text-red-500"
-                                title="删除章节"
-                              >
-                                <Trash className="h-3 w-3" />
-                              </Button>
+                              <div className="flex items-center gap-0.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={idx === 0}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    moveChapter(course.id, task.id, 'up', chapterIds)
+                                  }}
+                                  className="h-5 w-5 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                                  title="章节上移"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={idx === chapters.length - 1}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    moveChapter(course.id, task.id, 'down', chapterIds)
+                                  }}
+                                  className="h-5 w-5 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                                  title="章节下移"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    removeTask(task.id)
+                                  }}
+                                  className="h-5 w-5 p-0 text-slate-400 hover:text-red-500"
+                                  title="删除章节"
+                                >
+                                  <Trash className="h-3 w-3" />
+                                </Button>
+                              </div>
                             </div>
                           )}
                         </div>

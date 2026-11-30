@@ -3,6 +3,7 @@ import enum
 
 class TaskStatus(str, enum.Enum):
     PENDING = "PENDING"
+    PAUSED = "PAUSED"
     PARSING = "PARSING"
     DOWNLOADING = "DOWNLOADING"
     TRANSCRIBING = "TRANSCRIBING"
@@ -16,6 +17,7 @@ class TaskStatus(str, enum.Enum):
     def description(cls, status):
         desc_map = {
             cls.PENDING: "排队中",
+            cls.PAUSED: "已暂停",
             cls.PARSING: "解析链接",
             cls.DOWNLOADING: "下载中",
             cls.TRANSCRIBING: "转录中",

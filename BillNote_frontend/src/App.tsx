@@ -8,7 +8,6 @@ import BackendInitDialog from '@/components/BackendInitDialog'
 import StartupBanner from '@/components/SystemDiagnostic/StartupBanner'
 import BackendHealthIndicator from '@/components/BackendHealth/BackendHealthIndicator'
 import Index from '@/pages/Index.tsx'
-import { HomePage } from './pages/HomePage/Home.tsx'
 import LoginPage from '@/pages/LoginPage.tsx'
 import { useAuthStore } from '@/store/authStore'
 
@@ -99,7 +98,7 @@ function App() {
           <Routes>
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/" element={<OnboardingGuard><Index /></OnboardingGuard>}>
-              <Route index element={<HomePage />} />
+              <Route index element={null} />
               <Route
                 path="settings"
                 element={

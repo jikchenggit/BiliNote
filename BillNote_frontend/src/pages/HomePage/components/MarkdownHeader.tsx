@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTaskStore } from '@/store/taskStore'
-import { useCourseStore } from '@/store/courseStore'
+import { useCourseStore, sortCourses, sortChapters } from '@/store/courseStore'
 
 interface VersionNote {
   ver_id: string
@@ -62,21 +62,42 @@ export function MarkdownHeader({
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const setCurrentTask = useTaskStore(state => state.setCurrentTask)
 
-  const { courses, activeCourseId, taskCourseMap, setActiveCourse } = useCourseStore()
+  const {
+    courses,
+    activeCourseId,
+    taskCourseMap,
+    courseSortMode,
+    chapterSortMode,
+    manualChapterOrder,
+    setActiveCourse,
+  } = useCourseStore()
+  const sortedCourses = useMemo(
+    () => sortCourses(courses, courseSortMode),
+    [courses, courseSortMode],
+  )
   const defaultCourseId = courses[0]?.id || 'kcsm'
 
   const activeCourse = useMemo(() => {
     const cid = (currentTaskId && taskCourseMap[currentTaskId]) || activeCourseId
-    return courses.find(c => c.id === cid) || courses[0] || { id: 'kcsm', name: 'KCSM' }
-  }, [currentTaskId, taskCourseMap, activeCourseId, courses])
+    return sortedCourses.find(c => c.id === cid) || sortedCourses[0] || { id: 'kcsm', name: 'KCSM' }
+  }, [currentTaskId, taskCourseMap, activeCourseId, sortedCourses])
 
   const courseChapters = useMemo(() => {
-    return tasks.filter(t => {
+    const filtered = tasks.filter(t => {
       const cid = taskCourseMap[t.id]
       const resolved = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
       return resolved === activeCourse.id
     })
-  }, [tasks, taskCourseMap, courses, defaultCourseId, activeCourse.id])
+    return sortChapters(filtered, chapterSortMode, manualChapterOrder[activeCourse.id])
+  }, [
+    tasks,
+    taskCourseMap,
+    courses,
+    defaultCourseId,
+    activeCourse.id,
+    chapterSortMode,
+    manualChapterOrder,
+  ])
 
   const currentIdx = useMemo(
     () => courseChapters.findIndex(t => t.id === currentTaskId),

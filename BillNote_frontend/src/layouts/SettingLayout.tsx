@@ -1,65 +1,78 @@
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip.tsx'
-import { Link, Outlet } from 'react-router-dom'
-import { SlidersHorizontal } from 'lucide-react'
-import React from 'react'
+import React, { useEffect } from 'react'
+import { Outlet, useNavigate } from 'react-router-dom'
+import { ArrowLeft, X } from 'lucide-react'
 import logo from '@/assets/icon.svg'
 
 interface ISettingLayoutProps {
   Menu: React.ReactNode
 }
+
 const SettingLayout = ({ Menu }: ISettingLayoutProps) => {
+  const navigate = useNavigate()
+
+  // 按 Esc 键快速关闭设置弹窗返回主界面
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') navigate('/')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [navigate])
+
   return (
     <div
-      className="h-full w-full"
-      style={{
-        backgroundColor: 'var(--color-muted)',
-      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-[2px] sm:p-6"
+      onClick={() => navigate('/')}
     >
-      <div className="flex flex-1">
-        {/* 左侧部分：Header + 表单 */}
-        <aside className="flex w-[300px] flex-col border-r border-neutral-200 bg-white">
-          {/* Header */}
-          <header className="flex h-16 items-center justify-between px-6">
+      {/* 居中弹出窗口，不打断底层视频与课程学习界面 */}
+      <div
+        className="flex h-[88vh] w-[94vw] max-w-[1180px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* 弹窗顶栏：明显的返回键 + 标题 + 关闭键 */}
+        <header className="flex h-13 shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50/80 px-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+              title="返回课程学习主页 (Esc)"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>返回</span>
+            </button>
+
             <div className="flex items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-2xl">
+              <div className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-lg">
                 <img src={logo} alt="logo" className="h-full w-full object-contain" />
               </div>
-              <div className="text-2xl font-bold text-gray-800">BiliNote</div>
+              <span className="text-sm font-bold text-slate-800">BiliNote 系统设置</span>
             </div>
-            <div>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger>
-                    <Link to={'/'}>
-                      <SlidersHorizontal className="text-muted-foreground hover:text-primary cursor-pointer" />
-                    </Link>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <span>返回首页</span>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            </div>
-          </header>
-
-          {/* 表单内容 */}
-          <div className="flex-1 overflow-auto p-4">
-            {/*<NoteForm />*/}
-            {Menu}
           </div>
-        </aside>
 
-        {/* 右侧预览区域 */}
-        <main className="h-screen flex-1 overflow-hidden">
-          <Outlet />
-        </main>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            title="关闭设置窗口 (Esc)"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        {/* 主体：左侧导航菜单 + 右侧设置内容 */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <aside className="flex w-[240px] shrink-0 flex-col border-r border-slate-200 bg-white">
+            <div className="flex-1 overflow-y-auto p-3">{Menu}</div>
+          </aside>
+
+          <main className="min-w-0 flex-1 overflow-y-auto bg-slate-50/50">
+            <Outlet />
+          </main>
+        </div>
       </div>
     </div>
   )
 }
+
 export default SettingLayout

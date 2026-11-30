@@ -1,7 +1,19 @@
 import { useState, useEffect, useRef, useMemo, memo, FC } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { Button } from '@/components/ui/button.tsx'
-import { Copy, Download, ArrowRight, Play, ExternalLink } from 'lucide-react'
+import {
+  Copy,
+  Download,
+  ArrowRight,
+  Play,
+  Pause,
+  ExternalLink,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  Clock,
+  RefreshCw,
+} from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import Error from '@/components/Lottie/error.tsx'
 import Loading from '@/components/Lottie/Loading.tsx'
@@ -32,6 +44,7 @@ import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
 import { CommentsTab } from '@/components/ext/CommentsTab.tsx'
 import { useChatStore } from '@/store/chatStore'
 import { useCourseStore } from '@/store/courseStore'
+import { pause_task, resume_task, pause_all_tasks, resume_all_tasks } from '@/services/note.ts'
 
 interface VersionNote {
   ver_id: string
@@ -53,6 +66,71 @@ const steps = [
   { label: '总结内容', key: 'SUMMARIZING' },
   { label: '保存完成', key: 'SUCCESS' },
 ]
+
+const TASK_PROGRESS_MAP: Record<string, { label: string; pct: number; barColor: string; badgeClass: string }> = {
+  PENDING: {
+    label: '排队等待',
+    pct: 10,
+    barColor: 'bg-slate-400',
+    badgeClass: 'bg-slate-100 text-slate-600',
+  },
+  PAUSED: {
+    label: '已暂停',
+    pct: 30,
+    barColor: 'bg-amber-500',
+    badgeClass: 'bg-amber-50 text-amber-700',
+  },
+  PARSING: {
+    label: '解析视频',
+    pct: 25,
+    barColor: 'bg-sky-500',
+    badgeClass: 'bg-sky-50 text-sky-700',
+  },
+  DOWNLOADING: {
+    label: '提取音频',
+    pct: 45,
+    barColor: 'bg-blue-500',
+    badgeClass: 'bg-blue-50 text-blue-700',
+  },
+  TRANSCRIBING: {
+    label: '语音转写',
+    pct: 70,
+    barColor: 'bg-indigo-500',
+    badgeClass: 'bg-indigo-50 text-indigo-700',
+  },
+  SUMMARIZING: {
+    label: 'AI 总结笔记',
+    pct: 90,
+    barColor: 'bg-violet-500',
+    badgeClass: 'bg-violet-50 text-violet-700',
+  },
+  SUCCESS: {
+    label: '已完成',
+    pct: 100,
+    barColor: 'bg-emerald-500',
+    badgeClass: 'bg-emerald-50 text-emerald-700',
+  },
+  FAILED: {
+    label: '生成失败',
+    pct: 100,
+    barColor: 'bg-red-500',
+    badgeClass: 'bg-red-50 text-red-700',
+  },
+}
+
+function getTaskDisplayName(task: any): string {
+  if (task?.audioMeta?.title) return task.audioMeta.title
+  const rawUrl = String(task?.formData?.video_url || '')
+  if (rawUrl) {
+    const seg = rawUrl.split('/').pop() || rawUrl
+    try {
+      return decodeURIComponent(seg).replace(/\.[^/.]+$/, '')
+    } catch {
+      return seg.replace(/\.[^/.]+$/, '')
+    }
+  }
+  return `任务 ${(task?.id || '').slice(0, 8)}`
+}
 
 const remarkPlugins = [gfm, remarkMath]
 const rehypePlugins = [rehypeKatex, rehypeSlug]
@@ -347,9 +425,67 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   // 确保baseURL没有尾部斜杠
   const baseURL = (String(import.meta.env.VITE_API_BASE_URL || '').replace('/api','') || '').replace(/\/$/, '')
   const getCurrentTask = useTaskStore.getState().getCurrentTask
+  const tasks = useTaskStore(state => state.tasks)
+  const setCurrentTask = useTaskStore(state => state.setCurrentTask)
+  const updateTaskContent = useTaskStore(state => state.updateTaskContent)
   const currentTask = useTaskStore(state => state.getCurrentTask())
   const taskStatus = currentTask?.status || 'PENDING'
   const retryTask = useTaskStore.getState().retryTask
+
+  const handleTogglePauseTask = async (taskId: string, currentSt: string) => {
+    try {
+      if (currentSt === 'PAUSED') {
+        await resume_task(taskId)
+        updateTaskContent(taskId, { status: 'PENDING' as any })
+        toast.success('已恢复该任务')
+      } else {
+        await pause_task(taskId)
+        updateTaskContent(taskId, { status: 'PAUSED' as any })
+        toast.success('已暂停该任务（当前阶段结束后生效）')
+      }
+    } catch {
+      toast.error('操作失败，请稍后重试')
+    }
+  }
+
+  const handlePauseAllTasks = async () => {
+    const runningIds = tasks
+      .filter(t => t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED')
+      .map(t => t.id)
+    try {
+      await pause_all_tasks(runningIds)
+      runningIds.forEach(id => updateTaskContent(id, { status: 'PAUSED' as any }))
+      toast.success(`已一键暂停全部任务（${runningIds.length} 个）`)
+    } catch {
+      toast.error('一键暂停失败')
+    }
+  }
+
+  const handleResumeAllTasks = async () => {
+    const pausedIds = tasks.filter(t => t.status === 'PAUSED').map(t => t.id)
+    try {
+      await resume_all_tasks(pausedIds)
+      pausedIds.forEach(id => updateTaskContent(id, { status: 'PENDING' as any }))
+      toast.success(`已一键恢复全部任务（${pausedIds.length} 个）`)
+    } catch {
+      toast.error('一键恢复失败')
+    }
+  }
+
+  const activeTasks = useMemo(
+    () => tasks.filter(t => t.status !== 'SUCCESS' && t.status !== 'FAILED'),
+    [tasks]
+  )
+
+  // 批量任务视图：包含所有进行中任务 + 最近 3 小时内完成/失败的任务
+  const batchQueueTasks = useMemo(() => {
+    const cutoff = Date.now() - 3 * 60 * 60 * 1000
+    return tasks.filter(t => {
+      if (t.status !== 'SUCCESS' && t.status !== 'FAILED') return true
+      const ts = t.createdAt ? new Date(t.createdAt).getTime() : 0
+      return ts >= cutoff
+    })
+  }, [tasks])
   const isMultiVersion = Array.isArray(currentTask?.markdown)
   const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments'>('wiki')
   const [rightFull, setRightFull] = useState(false)
@@ -461,13 +597,247 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   }
 
   if (status === 'loading') {
+    const showBatchPanel = batchQueueTasks.length > 1
+    if (!showBatchPanel) {
+      const isPausedSingle = taskStatus === 'PAUSED'
+      return (
+        <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
+          <StepBar steps={steps} currentStep={taskStatus} />
+          {!isPausedSingle && <Loading className="h-5 w-5" />}
+          <div className="text-center text-sm">
+            <p className="text-lg font-bold text-slate-800">
+              {isPausedSingle ? '任务已暂停：' : '正在生成笔记：'}
+              {getTaskDisplayName(currentTask)}
+            </p>
+            <p className="mt-2 text-xs text-neutral-500">
+              {isPausedSingle
+                ? '点击下方按钮可随时恢复生成'
+                : '这可能需要几秒钟时间，取决于视频长度'}
+            </p>
+          </div>
+          {currentTask && (
+            <button
+              type="button"
+              onClick={() => handleTogglePauseTask(currentTask.id, taskStatus)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${
+                isPausedSingle
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              }`}
+            >
+              {isPausedSingle ? (
+                <>
+                  <Play className="h-3.5 w-3.5" />
+                  <span>继续生成</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="h-3.5 w-3.5" />
+                  <span>暂停任务</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )
+    }
+
+    const doneCount = batchQueueTasks.filter(t => t.status === 'SUCCESS').length
+    const failCount = batchQueueTasks.filter(t => t.status === 'FAILED').length
+    const pausedCount = batchQueueTasks.filter(t => t.status === 'PAUSED').length
+    const runningCount = batchQueueTasks.length - doneCount - failCount - pausedCount
+    const totalPct = Math.round(
+      batchQueueTasks.reduce((acc, t) => {
+        const info = TASK_PROGRESS_MAP[t.status] || TASK_PROGRESS_MAP.PENDING
+        return acc + (t.status === 'FAILED' ? 100 : info.pct)
+      }, 0) / Math.max(batchQueueTasks.length, 1)
+    )
+
     return (
-      <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
-        <StepBar steps={steps} currentStep={taskStatus} />
-        <Loading className="h-5 w-5" />
-        <div className="text-center text-sm">
-          <p className="text-lg font-bold">正在生成笔记，请稍候…</p>
-          <p className="mt-2 text-xs text-neutral-500">这可能需要几秒钟时间，取决于视频长度</p>
+      <div className="flex h-screen w-full flex-col overflow-hidden bg-slate-50/60">
+        {/* 当前聚焦任务的步骤条 */}
+        <div className="shrink-0 border-b border-slate-200 bg-white px-6 pt-5 pb-4">
+          <div className="mx-auto max-w-4xl">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  批量视频笔记生成队列
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  当前聚焦：{getTaskDisplayName(currentTask)}（每 3 秒自动刷新进度）
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700">
+                  进行中 {runningCount}
+                </span>
+                {pausedCount > 0 && (
+                  <span className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-700">
+                    已暂停 {pausedCount}
+                  </span>
+                )}
+                <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">
+                  已完成 {doneCount}
+                </span>
+                {failCount > 0 && (
+                  <span className="rounded-full bg-red-50 px-2.5 py-1 font-medium text-red-700">
+                    失败 {failCount}
+                  </span>
+                )}
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                  总进度 {totalPct}%
+                </span>
+                {runningCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handlePauseAllTasks}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100"
+                  >
+                    <Pause className="h-3.5 w-3.5" />
+                    <span>一键暂停全部</span>
+                  </button>
+                )}
+                {pausedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResumeAllTasks}
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-700"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>一键继续全部</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 总进度条 */}
+            <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 transition-all duration-500"
+                style={{ width: `${totalPct}%` }}
+              />
+            </div>
+
+            <StepBar steps={steps} currentStep={taskStatus} />
+          </div>
+        </div>
+
+        {/* 多任务独立进度条列表 */}
+        <div className="flex-1 overflow-y-auto px-6 py-4">
+          <div className="mx-auto max-w-4xl space-y-2.5">
+            {batchQueueTasks.map((t, idx) => {
+              const info = TASK_PROGRESS_MAP[t.status] || TASK_PROGRESS_MAP.PENDING
+              const isFocused = t.id === currentTask?.id
+              const isActive = t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED'
+              const isPaused = t.status === 'PAUSED'
+
+              return (
+                <div
+                  key={t.id}
+                  onClick={() => setCurrentTask(t.id)}
+                  className={`cursor-pointer rounded-xl border bg-white p-3.5 shadow-xs transition-all hover:border-blue-300 ${
+                    isFocused ? 'border-blue-400 ring-1 ring-blue-100' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="w-6 shrink-0 text-right font-mono text-xs text-slate-400">
+                        #{batchQueueTasks.length - idx}
+                      </span>
+                      {t.status === 'SUCCESS' ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                      ) : t.status === 'FAILED' ? (
+                        <XCircle className="h-4 w-4 shrink-0 text-red-500" />
+                      ) : isPaused ? (
+                        <Pause className="h-4 w-4 shrink-0 text-amber-500" />
+                      ) : t.status === 'PENDING' ? (
+                        <Clock className="h-4 w-4 shrink-0 text-slate-400" />
+                      ) : (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600" />
+                      )}
+                      <span className="truncate text-sm font-medium text-slate-800">
+                        {getTaskDisplayName(t)}
+                      </span>
+                      {isFocused && (
+                        <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600">
+                          当前查看
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${info.badgeClass}`}
+                      >
+                        {info.label} · {t.status === 'FAILED' ? '失败' : `${info.pct}%`}
+                      </span>
+                      {t.status !== 'SUCCESS' && t.status !== 'FAILED' && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation()
+                            handleTogglePauseTask(t.id, t.status)
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                            isPaused
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          {isPaused ? (
+                            <>
+                              <Play className="h-3 w-3" />
+                              <span>继续</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pause className="h-3 w-3" />
+                              <span>暂停</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {t.status === 'SUCCESS' && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation()
+                            setCurrentTask(t.id)
+                          }}
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                        >
+                          查看笔记
+                        </button>
+                      )}
+                      {t.status === 'FAILED' && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation()
+                            retryTask(t.id)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          重试
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 单个任务进度条 */}
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${info.barColor} ${
+                        isActive && t.status !== 'PENDING' ? 'animate-pulse' : ''
+                      }`}
+                      style={{ width: `${info.pct}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
       </div>
     )
@@ -520,6 +890,26 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           setRightTab(tab)
         }}
       />
+
+      {activeTasks.length > 0 && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-blue-100 bg-blue-50/80 px-4 py-1.5 text-xs text-blue-800">
+          <div className="flex min-w-0 items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+            <span className="truncate">
+              后台队列还有 <strong>{activeTasks.length}</strong> 个视频正在生成笔记（当前：
+              {getTaskDisplayName(activeTasks[0])} ·{' '}
+              {(TASK_PROGRESS_MAP[activeTasks[0].status] || TASK_PROGRESS_MAP.PENDING).label}）
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCurrentTask(activeTasks[0].id)}
+            className="shrink-0 rounded-md bg-blue-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700"
+          >
+            查看全部进度
+          </button>
+        </div>
+      )}
 
       {rightFull && rightTab === 'chat' && currentTask ? (
         <div className="flex-1 overflow-hidden bg-white">

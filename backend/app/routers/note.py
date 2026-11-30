@@ -15,6 +15,7 @@ from app.enmus.exception import NoteErrorEnum
 from app.enmus.note_enums import DownloadQuality
 from app.exceptions.note import NoteError
 from app.services.note import NoteGenerator, logger
+from app.services.task_control import task_control
 from app.services.task_serial_executor import task_serial_executor
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import extract_video_id, normalize_video_url
@@ -149,6 +150,11 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
         )
 
     logger.info(f"任务进入执行队列 (task_id={task_id})")
+    task_control.wait_if_paused(
+        task_id,
+        on_pause=lambda: _write_task_status(task_id, TaskStatus.PAUSED, message="任务已暂停"),
+        on_resume=lambda: _write_task_status(task_id, TaskStatus.PENDING, message="已恢复排队"),
+    )
     note = task_serial_executor.run(_execute_note_task)
     logger.info(f"Note generated: {task_id}")
     if not note or not note.markdown:
@@ -301,6 +307,94 @@ def get_task_status(task_id: str):
         "message": "任务排队中",
         "task_id": task_id
     })
+
+
+class BatchTaskControlReq(BaseModel):
+    task_ids: Optional[list[str]] = None
+
+
+def _is_terminal_status(task_id: str) -> bool:
+    status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
+    if not os.path.exists(status_path):
+        return False
+    try:
+        with open(status_path, "r", encoding="utf-8") as f:
+            st = json.load(f).get("status")
+        return st in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value)
+    except Exception:
+        return False
+
+
+def _write_task_status(task_id: str, status: TaskStatus, message: str = "") -> None:
+    os.makedirs(NOTE_OUTPUT_DIR, exist_ok=True)
+    status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
+    payload = {"status": status.value}
+    if message:
+        payload["message"] = message
+    with open(status_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+@router.post("/pause_task/{task_id}")
+def pause_task(task_id: str):
+    """暂停单个视频笔记生成任务"""
+    task_control.pause_task(task_id)
+    if not _is_terminal_status(task_id):
+        _write_task_status(task_id, TaskStatus.PAUSED, message="任务已暂停")
+    return R.success({"task_id": task_id, "status": TaskStatus.PAUSED.value})
+
+
+@router.post("/resume_task/{task_id}")
+def resume_task(task_id: str):
+    """继续单个已暂停的视频笔记生成任务"""
+    task_control.resume_task(task_id)
+    if not _is_terminal_status(task_id):
+        _write_task_status(task_id, TaskStatus.PENDING, message="已恢复执行")
+    return R.success({"task_id": task_id, "status": TaskStatus.PENDING.value})
+
+
+@router.post("/pause_all_tasks")
+def pause_all_tasks(req: Optional[BatchTaskControlReq] = None):
+    """一键暂停所有未完成的视频笔记生成任务"""
+    tids = list(req.task_ids) if (req and req.task_ids) else []
+    # 同时扫描 NOTE_OUTPUT_DIR 下所有未结束的任务状态文件
+    if os.path.isdir(NOTE_OUTPUT_DIR):
+        for name in os.listdir(NOTE_OUTPUT_DIR):
+            if name.endswith(".status.json"):
+                tid = name[: -len(".status.json")]
+                if tid not in tids and not _is_terminal_status(tid):
+                    tids.append(tid)
+    task_control.pause_all(tids)
+    paused_ids = []
+    for tid in tids:
+        if not _is_terminal_status(tid):
+            _write_task_status(tid, TaskStatus.PAUSED, message="已一键暂停全部任务")
+            paused_ids.append(tid)
+    return R.success({"paused_count": len(paused_ids), "paused_ids": paused_ids})
+
+
+@router.post("/resume_all_tasks")
+def resume_all_tasks(req: Optional[BatchTaskControlReq] = None):
+    """一键恢复所有已暂停的视频笔记生成任务"""
+    tids = list(req.task_ids) if (req and req.task_ids) else []
+    if os.path.isdir(NOTE_OUTPUT_DIR):
+        for name in os.listdir(NOTE_OUTPUT_DIR):
+            if name.endswith(".status.json"):
+                tid = name[: -len(".status.json")]
+                status_path = os.path.join(NOTE_OUTPUT_DIR, name)
+                try:
+                    with open(status_path, "r", encoding="utf-8") as f:
+                        if json.load(f).get("status") == TaskStatus.PAUSED.value and tid not in tids:
+                            tids.append(tid)
+                except Exception:
+                    pass
+    task_control.resume_all()
+    resumed_ids = []
+    for tid in tids:
+        if not _is_terminal_status(tid):
+            _write_task_status(tid, TaskStatus.PENDING, message="已一键恢复执行")
+            resumed_ids.append(tid)
+    return R.success({"resumed_count": len(resumed_ids), "resumed_ids": resumed_ids})
 
 
 @router.get("/image_proxy")

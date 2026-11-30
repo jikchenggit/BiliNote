@@ -1,7 +1,7 @@
 import React, { FC, useRef, useState } from 'react'
 import {
   SlidersHorizontal,
-  History as HistoryIcon,
+  BookOpen,
   FilePlus2,
   X,
   LogOut,
@@ -132,7 +132,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  <HistoryIcon className="h-4 w-4" />
+                  <BookOpen className="h-[18px] w-[18px]" />
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">课程与章节</TooltipContent>

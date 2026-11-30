@@ -40,6 +40,22 @@ _roles_mgr = AIRolesConfigManager()
 # 摄入任务进度追踪（按时间倒序保留最近 30 条）
 _ingest_jobs: list[dict] = []
 _jobs_lock = threading.Lock()
+_paused_wiki_jobs: set[str] = set()
+_wiki_pause_cond = threading.Condition()
+
+
+def _wait_if_wiki_paused(job_id: Optional[str], resume_stage: str, resume_progress: int, resume_message: str) -> None:
+    if not job_id:
+        return
+    was_paused = False
+    with _wiki_pause_cond:
+        while job_id in _paused_wiki_jobs:
+            if not was_paused:
+                was_paused = True
+                _update_job(job_id, stage="paused", message="已暂停摄入，点击「继续」恢复")
+            _wiki_pause_cond.wait(timeout=1.0)
+    if was_paused:
+        _update_job(job_id, stage=resume_stage, progress=resume_progress, message=resume_message)
 
 
 def _create_job(course: str, filename: str) -> str:
@@ -216,6 +232,7 @@ def bg_ingest_doc(
 ) -> None:
     """Ingest 算子：将原始课件（及关联的视频笔记）预编译为结构化双链 Wiki 词条并整理索引"""
     try:
+        _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...")
         if job_id:
             _update_job(job_id, stage="compiling", progress=40, message=f"正在调用大模型编译《{filename}》...")
         client, model = resolve_llm(provider_id, model_name, role="compile")
@@ -238,6 +255,7 @@ def bg_ingest_doc(
             response_format={"type": "json_object"},
             messages=[{"role": "user", "content": prompt}],
         )
+        _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在写入双链词条并整理 index.md...")
         if job_id:
             _update_job(job_id, stage="organizing", progress=80, message="正在写入双链词条并整理 index.md...")
         touched = commit_wiki_changes(
@@ -393,6 +411,45 @@ def list_ingest_jobs(course: str = Query(default="kcsm")):
     with _jobs_lock:
         items = [dict(j) for j in _ingest_jobs if j["course"].lower() == (course or "kcsm").lower()]
     return {"jobs": items[:10]}
+
+
+@router.post("/wiki/jobs/{job_id}/pause")
+def pause_ingest_job(job_id: str):
+    """暂停指定的 Wiki 摄入任务"""
+    found = None
+    with _jobs_lock:
+        for j in _ingest_jobs:
+            if j["id"] == job_id:
+                found = j
+                break
+    if not found:
+        raise HTTPException(404, "摄入任务不存在")
+    if found["stage"] in ("done", "failed"):
+        return {"job_id": job_id, "stage": found["stage"], "message": "任务已结束"}
+    with _wiki_pause_cond:
+        _paused_wiki_jobs.add(job_id)
+        _wiki_pause_cond.notify_all()
+    _update_job(job_id, stage="paused", message="已暂停摄入，点击「继续」恢复")
+    return {"job_id": job_id, "stage": "paused"}
+
+
+@router.post("/wiki/jobs/{job_id}/resume")
+def resume_ingest_job(job_id: str):
+    """恢复已暂停的 Wiki 摄入任务"""
+    found = None
+    with _jobs_lock:
+        for j in _ingest_jobs:
+            if j["id"] == job_id:
+                found = j
+                break
+    if not found:
+        raise HTTPException(404, "摄入任务不存在")
+    with _wiki_pause_cond:
+        _paused_wiki_jobs.discard(job_id)
+        _wiki_pause_cond.notify_all()
+    if found["stage"] == "paused":
+        _update_job(job_id, stage="compiling", message="已恢复摄入，继续处理...")
+    return {"job_id": job_id, "stage": "compiling"}
 
 
 @router.delete("/wiki/raw/{filename}")

@@ -73,3 +73,19 @@ export const get_task_status = async (task_id: string) => {
     throw e // 抛出错误以便调用方处理
   }
 }
+
+export const pause_task = async (task_id: string) => {
+  return await request.post('/pause_task/' + task_id)
+}
+
+export const resume_task = async (task_id: string) => {
+  return await request.post('/resume_task/' + task_id)
+}
+
+export const pause_all_tasks = async (task_ids?: string[]) => {
+  return await request.post('/pause_all_tasks', { task_ids })
+}
+
+export const resume_all_tasks = async (task_ids?: string[]) => {
+  return await request.post('/resume_all_tasks', { task_ids })
+}
