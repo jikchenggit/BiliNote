@@ -12,6 +12,7 @@ import {
   ChevronRight,
   BookMarked,
   Layers,
+  MessageCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
@@ -40,8 +41,8 @@ interface NoteHeaderProps {
   onCopy: () => void
   onDownload: () => void
   createAt?: string | Date
-  rightTab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript'
-  setRightTab: (tab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript') => void
+  rightTab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments'
+  setRightTab: (tab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments') => void
 }
 
 export function MarkdownHeader({
@@ -257,6 +258,15 @@ export function MarkdownHeader({
             className="h-7 px-2 text-xs"
           >
             <span>原文参照</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('comments')}
+            variant={rightTab === 'comments' ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 px-2 text-xs"
+          >
+            <MessageCircle className="mr-1 h-3.5 w-3.5" />
+            <span>评论</span>
           </Button>
         </div>
 

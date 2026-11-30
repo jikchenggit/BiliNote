@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Download, ExternalLink, FileText, Upload, Unlink } from 'lucide-react'
 import { useCourseStore } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
 
 interface ChapterPdfTabProps {
   taskId: string
@@ -20,6 +21,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   const boundFile = useCourseStore(state => state.chapterPdfMap[taskId])
   const bindChapterPdf = useCourseStore(state => state.bindChapterPdf)
   const unbindChapterPdf = useCourseStore(state => state.unbindChapterPdf)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   const [rawFiles, setRawFiles] = useState<string[]>([])
   const [uploading, setUploading] = useState(false)
@@ -93,34 +95,40 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
           </p>
         </div>
 
-        <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white shadow-xs hover:bg-emerald-700">
-          <Upload className="h-3.5 w-3.5" />
-          <span>{uploading ? '上传中...' : '上传本章节 PDF / PPTX'}</span>
-          <input
-            type="file"
-            accept=".pdf,.pptx,.md,.txt"
-            className="hidden"
-            disabled={uploading}
-            onChange={e => handleUploadChapterPdf(e.target.files)}
-          />
-        </label>
+        {isAdmin ? (
+          <>
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white shadow-xs hover:bg-emerald-700">
+              <Upload className="h-3.5 w-3.5" />
+              <span>{uploading ? '上传中...' : '上传本章节 PDF / PPTX'}</span>
+              <input
+                type="file"
+                accept=".pdf,.pptx,.md,.txt"
+                className="hidden"
+                disabled={uploading}
+                onChange={e => handleUploadChapterPdf(e.target.files)}
+              />
+            </label>
 
-        {rawFiles.length > 0 && (
-          <div className="w-full max-w-xs border-t border-slate-200 pt-4">
-            <p className="mb-1.5 text-xs text-slate-500">或直接关联已上传的课件：</p>
-            <select
-              defaultValue=""
-              onChange={e => e.target.value && bindChapterPdf(taskId, e.target.value)}
-              className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-            >
-              <option value="">选择已有课件...</option>
-              {rawFiles.map(name => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
+            {rawFiles.length > 0 && (
+              <div className="w-full max-w-xs border-t border-slate-200 pt-4">
+                <p className="mb-1.5 text-xs text-slate-500">或直接关联已上传的课件：</p>
+                <select
+                  defaultValue=""
+                  onChange={e => e.target.value && bindChapterPdf(taskId, e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                >
+                  <option value="">选择已有课件...</option>
+                  {rawFiles.map(name => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="text-xs text-slate-400">请联系讲师/管理员上传本章节配套课件</p>
         )}
       </div>
     )
@@ -153,15 +161,17 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
             <Download className="h-3 w-3" />
             <span>下载</span>
           </a>
-          <button
-            type="button"
-            onClick={() => unbindChapterPdf(taskId)}
-            title="解绑/更换本章节课件"
-            className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-500 hover:bg-slate-100 hover:text-red-600"
-          >
-            <Unlink className="h-3 w-3" />
-            <span>更换</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => unbindChapterPdf(taskId)}
+              title="解绑/更换本章节课件"
+              className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-500 hover:bg-slate-100 hover:text-red-600"
+            >
+              <Unlink className="h-3 w-3" />
+              <span>更换</span>
+            </button>
+          )}
         </div>
       </div>
 

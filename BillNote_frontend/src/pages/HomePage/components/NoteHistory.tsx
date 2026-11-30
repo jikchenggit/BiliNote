@@ -1,6 +1,7 @@
 import { FC, useMemo, useState } from 'react'
 import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
 import { cn } from '@/lib/utils.ts'
 import {
   BookMarked,
@@ -22,6 +23,7 @@ interface NoteHistoryProps {
 const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const tasks = useTaskStore(state => state.tasks)
   const removeTask = useTaskStore(state => state.removeTask)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   const {
     courses,
@@ -84,15 +86,17 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
-        <button
-          type="button"
-          onClick={() => setCreatingCourse(v => !v)}
-          title="新建课程"
-          className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-        >
-          <FolderPlus className="h-3.5 w-3.5 text-blue-600" />
-          <span>课程</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setCreatingCourse(v => !v)}
+            title="新建课程"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <FolderPlus className="h-3.5 w-3.5 text-blue-600" />
+            <span>课程</span>
+          </button>
+        )}
       </div>
 
       {creatingCourse && (
@@ -210,39 +214,41 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                             </div>
                           </div>
 
-                          <div className="mt-1.5 flex items-center justify-between gap-1 pt-1">
-                            {courses.length > 1 ? (
-                              <select
-                                value={taskCourseMap[task.id] || defaultCourseId}
-                                onClick={e => e.stopPropagation()}
-                                onChange={e => assignTaskToCourse(task.id, e.target.value)}
-                                className="max-w-[120px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500"
-                                title="移动到其他课程"
-                              >
-                                {courses.map(c => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span />
-                            )}
+                          {isAdmin && (
+                            <div className="mt-1.5 flex items-center justify-between gap-1 pt-1">
+                              {courses.length > 1 ? (
+                                <select
+                                  value={taskCourseMap[task.id] || defaultCourseId}
+                                  onClick={e => e.stopPropagation()}
+                                  onChange={e => assignTaskToCourse(task.id, e.target.value)}
+                                  className="max-w-[120px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500"
+                                  title="移动到其他课程"
+                                >
+                                  {courses.map(c => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span />
+                              )}
 
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={e => {
-                                e.stopPropagation()
-                                removeTask(task.id)
-                              }}
-                              className="h-5 w-5 p-0 text-slate-400 hover:text-red-500"
-                              title="删除章节"
-                            >
-                              <Trash className="h-3 w-3" />
-                            </Button>
-                          </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  removeTask(task.id)
+                                }}
+                                className="h-5 w-5 p-0 text-slate-400 hover:text-red-500"
+                                title="删除章节"
+                              >
+                                <Trash className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       )
                     })

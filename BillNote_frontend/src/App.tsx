@@ -9,6 +9,8 @@ import StartupBanner from '@/components/SystemDiagnostic/StartupBanner'
 import BackendHealthIndicator from '@/components/BackendHealth/BackendHealthIndicator'
 import Index from '@/pages/Index.tsx'
 import { HomePage } from './pages/HomePage/Home.tsx'
+import LoginPage from '@/pages/LoginPage.tsx'
+import { useAuthStore } from '@/store/authStore'
 
 // 非首屏页面使用 React.lazy 按需加载
 const Onboarding = lazy(() => import('@/pages/Onboarding'))
@@ -30,16 +32,36 @@ const Downloader = lazy(() => import('@/pages/SettingPage/Downloader.tsx'))
 const DownloaderForm = lazy(() => import('@/components/Form/DownloaderForm/Form.tsx'))
 const TranscriberPage = lazy(() => import('@/pages/SettingPage/transcriber.tsx'))
 const StorageSettings = lazy(() => import('@/pages/SettingPage/Storage.tsx'))
+const UsersSettings = lazy(() => import('@/pages/SettingPage/Users.tsx'))
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
+
+function AdminGuard({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore(state => state.user)
+  if (!user || user.role !== 'admin') return <Navigate to="/" replace />
+  return <>{children}</>
+}
 
 function App() {
   useTaskPolling(3000) // 每 3 秒轮询一次
   const { loading, initialized, failed, lastError, retry } = useCheckBackend()
+  const { token, user, setAuth, logout } = useAuthStore()
 
-  // 在后端初始化完成后执行系统检查
+  // 在后端初始化完成后执行系统检查与登录态校验
   useEffect(() => {
     if (initialized) {
       systemCheck()
+      if (token) {
+        fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+          .then(async res => {
+            if (!res.ok) {
+              logout()
+              return
+            }
+            const d = await res.json()
+            if (d?.user) setAuth(token, d.user)
+          })
+          .catch(() => {})
+      }
     }
   }, [initialized])
 
@@ -58,6 +80,11 @@ function App() {
     )
   }
 
+  // 未登录时展示统一邮箱登录页（管理者与学员共用入口，登录后按角色分配视图）
+  if (!token || !user) {
+    return <LoginPage />
+  }
+
   // 桌面端使用 HashRouter 避免刷新 404；Web 端继续使用 BrowserRouter
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
   const Router = isTauri ? HashRouter : BrowserRouter
@@ -73,7 +100,14 @@ function App() {
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/" element={<OnboardingGuard><Index /></OnboardingGuard>}>
               <Route index element={<HomePage />} />
-              <Route path="settings" element={<SettingPage />}>
+              <Route
+                path="settings"
+                element={
+                  <AdminGuard>
+                    <SettingPage />
+                  </AdminGuard>
+                }
+              >
                 <Route index element={<Navigate to="model" replace />} />
                 <Route path="model" element={<Model />}>
                   <Route path="new" element={<ProviderForm isCreate />} />
@@ -84,6 +118,7 @@ function App() {
                 </Route>
                 <Route path="transcriber" element={<TranscriberPage />} />
                 <Route path="storage" element={<StorageSettings />} />
+                <Route path="users" element={<UsersSettings />} />
                 <Route path="monitor" element={<Monitor />}></Route>
                 <Route path="about" element={<AboutPage />}></Route>
                 <Route path="*" element={<NotFoundPage />} />

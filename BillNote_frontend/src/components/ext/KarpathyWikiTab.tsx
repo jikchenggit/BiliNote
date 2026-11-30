@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { useAuthStore } from '@/store/authStore'
 import {
   ArrowLeft,
   ArrowRight,
@@ -86,6 +87,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   onToggleFull,
 }) => {
   const courseQs = `course=${encodeURIComponent(courseName)}`
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const [overview, setOverview] = useState<WikiOverview>({
     index: '',
     log: '',
@@ -679,16 +681,18 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <span>log</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleRegenerateIndex}
-            disabled={busy}
-            title="扫描 pages 与 raw 重建 index.md 总目录"
-            className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-          >
-            <ListTree className="h-3 w-3" />
-            <span>重建索引</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleRegenerateIndex}
+              disabled={busy}
+              title="扫描 pages 与 raw 重建 index.md 总目录"
+              className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+            >
+              <ListTree className="h-3 w-3" />
+              <span>重建索引</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -699,43 +703,47 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <RefreshCw className="h-3 w-3" />
           </button>
 
-          <label className="ml-auto flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700">
-            <Upload className="h-3 w-3" />
-            <span>传课件</span>
-            <input
-              type="file"
-              multiple
-              accept=".pptx,.pdf,.md,.txt"
-              className="hidden"
-              onChange={e => uploadDocs(e.target.files)}
-            />
-          </label>
+          {isAdmin && (
+            <>
+              <label className="ml-auto flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700">
+                <Upload className="h-3 w-3" />
+                <span>传课件</span>
+                <input
+                  type="file"
+                  multiple
+                  accept=".pptx,.pdf,.md,.txt"
+                  className="hidden"
+                  onChange={e => uploadDocs(e.target.files)}
+                />
+              </label>
 
-          <button
-            type="button"
-            onClick={ingestCurrentVideoNote}
-            disabled={busy || !noteContext}
-            className="flex items-center gap-1 rounded bg-violet-600 px-2 py-1 font-medium text-white hover:bg-violet-700 disabled:opacity-40"
-          >
-            <FilePlus2 className="h-3 w-3" />
-            <span>并入视频</span>
-          </button>
+              <button
+                type="button"
+                onClick={ingestCurrentVideoNote}
+                disabled={busy || !noteContext}
+                className="flex items-center gap-1 rounded bg-violet-600 px-2 py-1 font-medium text-white hover:bg-violet-700 disabled:opacity-40"
+              >
+                <FilePlus2 className="h-3 w-3" />
+                <span>并入视频</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={runLint}
-            disabled={busy}
-            className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
-          >
-            <Sparkles className="h-3 w-3" />
-            <span>Lint</span>
-          </button>
+              <button
+                type="button"
+                onClick={runLint}
+                disabled={busy}
+                className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Lint</span>
+              </button>
+            </>
+          )}
 
           <a
             href={`/api/ext/wiki/export-zip?${courseQs}`}
             download={`${courseName}-Obsidian-Wiki.zip`}
             title="一键打包导出为 Obsidian 知识包 (.zip)"
-            className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100"
+            className={`${isAdmin ? '' : 'ml-auto '}flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100`}
           >
             <Download className="h-3 w-3" />
             <span>导出Zip</span>

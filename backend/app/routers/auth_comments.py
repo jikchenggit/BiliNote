@@ -1,0 +1,436 @@
+"""
+BiliNote 鉴权与学员评论模块：
+1. 管理者 (admin) 与学员 (student) 分权鉴权（邮箱 + 密码，PBKDF2-SHA256 + HMAC-SHA256 Token）
+2. 管理员批量辅助注册学员（支持邮箱列表一键批量生成初始密码）
+3. 学员评论（带视频时间戳与分类标签）+ 管理员一键 AI 总结课程与系统问题报告
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import base64
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Optional, List
+
+from fastapi import APIRouter, HTTPException, Header, Query, Depends
+from pydantic import BaseModel, Field
+
+from app.routers.wiki_ext import resolve_llm
+
+router = APIRouter(prefix="/api", tags=["Auth-And-Comments"])
+
+AUTH_SECRET = os.getenv("AUTH_SECRET", "bilinote-local-secret-change-in-prod")
+TOKEN_EXPIRE_HOURS = int(os.getenv("TOKEN_EXPIRE_HOURS", "168"))  # 默认 7 天
+
+
+def _db_path() -> Path:
+    db_url = os.getenv("DATABASE_URL", "sqlite:///bili_note.db")
+    raw = db_url.replace("sqlite:///", "")
+    p = Path(raw)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(_db_path()))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _hash_password(password: str, salt: Optional[str] = None) -> str:
+    salt = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return f"{salt}${dk.hex()}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    try:
+        salt, expected = stored.split("$", 1)
+        actual = _hash_password(password, salt).split("$", 1)[1]
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def _sign_token(payload: dict) -> str:
+    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
+    sig = hmac.new(AUTH_SECRET.encode("utf-8"), body.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+def _verify_token(token: str) -> Optional[dict]:
+    try:
+        body, sig = token.split(".", 1)
+        expected = hmac.new(AUTH_SECRET.encode("utf-8"), body.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        data = json.loads(base64.urlsafe_b64decode(body.encode("ascii")).decode("utf-8"))
+        if data.get("exp") and datetime.fromisoformat(data["exp"]) < datetime.utcnow():
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def init_auth_and_comments_db() -> None:
+    with _conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS auth_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'student',
+                password_hash TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS course_comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                course TEXT NOT NULL DEFAULT 'KCSM',
+                task_id TEXT NOT NULL DEFAULT '',
+                chapter_title TEXT NOT NULL DEFAULT '',
+                user_email TEXT NOT NULL,
+                user_name TEXT NOT NULL,
+                user_role TEXT NOT NULL DEFAULT 'student',
+                category TEXT NOT NULL DEFAULT '课程内容',
+                timestamp_sec REAL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        # 若尚无管理员，自动初始化默认管理员账号
+        row = conn.execute("SELECT id FROM auth_users WHERE role = 'admin' LIMIT 1").fetchone()
+        if not row:
+            admin_email = os.getenv("ADMIN_EMAIL", "admin@bilinote.local").strip().lower()
+            admin_pwd = os.getenv("ADMIN_PASSWORD", "admin123").strip()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO auth_users (email, name, role, password_hash, enabled, created_at)
+                VALUES (?, ?, 'admin', ?, 1, ?)
+                """,
+                (admin_email, "系统管理员", _hash_password(admin_pwd), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            )
+        conn.commit()
+
+
+init_auth_and_comments_db()
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None)) -> dict:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="请先登录账号")
+    token = authorization[7:].strip()
+    payload = _verify_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="登录已过期或无效，请重新登录")
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT id, email, name, role, enabled FROM auth_users WHERE id = ?",
+            (payload.get("uid"),),
+        ).fetchone()
+    if not row or not row["enabled"]:
+        raise HTTPException(status_code=403, detail="账号不存在或已被禁用")
+    return dict(row)
+
+
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="仅管理员可执行此操作")
+    return user
+
+
+# ==================== 鉴权接口 ====================
+
+
+class LoginReq(BaseModel):
+    email: str
+    password: str
+
+
+class ChangePasswordReq(BaseModel):
+    old_password: str
+    new_password: str = Field(..., min_length=6)
+
+
+class BatchRegisterItem(BaseModel):
+    email: str
+    name: Optional[str] = None
+    password: Optional[str] = None
+    role: str = "student"
+
+
+class BatchRegisterReq(BaseModel):
+    users: List[BatchRegisterItem]
+    default_password: str = "123456"
+
+
+class UpdateUserReq(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    enabled: Optional[bool] = None
+    new_password: Optional[str] = None
+
+
+@router.post("/auth/login")
+def login(req: LoginReq):
+    init_auth_and_comments_db()
+    email = req.email.strip().lower()
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT id, email, name, role, password_hash, enabled FROM auth_users WHERE email = ?",
+            (email,),
+        ).fetchone()
+    if not row or not _verify_password(req.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="邮箱或密码错误")
+    if not row["enabled"]:
+        raise HTTPException(status_code=403, detail="该账号已被管理员禁用")
+
+    exp = (datetime.utcnow() + timedelta(hours=TOKEN_EXPIRE_HOURS)).isoformat()
+    token = _sign_token({"uid": row["id"], "email": row["email"], "role": row["role"], "exp": exp})
+    return {
+        "token": token,
+        "user": {
+            "id": row["id"],
+            "email": row["email"],
+            "name": row["name"],
+            "role": row["role"],
+        },
+    }
+
+
+@router.get("/auth/me")
+def get_me(user: dict = Depends(get_current_user)):
+    return {"user": user}
+
+
+@router.post("/auth/change-password")
+def change_password(req: ChangePasswordReq, user: dict = Depends(get_current_user)):
+    with _conn() as conn:
+        row = conn.execute("SELECT password_hash FROM auth_users WHERE id = ?", (user["id"],)).fetchone()
+        if not row or not _verify_password(req.old_password, row["password_hash"]):
+            raise HTTPException(status_code=400, detail="原密码不正确")
+        conn.execute(
+            "UPDATE auth_users SET password_hash = ? WHERE id = ?",
+            (_hash_password(req.new_password), user["id"]),
+        )
+        conn.commit()
+    return {"ok": True}
+
+
+@router.get("/auth/users")
+def list_users(_admin: dict = Depends(require_admin)):
+    init_auth_and_comments_db()
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT id, email, name, role, enabled, created_at FROM auth_users ORDER BY id ASC"
+        ).fetchall()
+    return {"users": [dict(r) for r in rows]}
+
+
+@router.post("/auth/users/batch-register")
+def batch_register_users(req: BatchRegisterReq, _admin: dict = Depends(require_admin)):
+    """管理员批量辅助注册学员（按邮箱注册，自动分配初始密码）"""
+    init_auth_and_comments_db()
+    created = []
+    skipped = []
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as conn:
+        for item in req.users:
+            email = item.email.strip().lower()
+            if not email or "@" not in email:
+                skipped.append({"email": item.email, "reason": "邮箱格式无效"})
+                continue
+            exists = conn.execute("SELECT id FROM auth_users WHERE email = ?", (email,)).fetchone()
+            if exists:
+                skipped.append({"email": email, "reason": "邮箱已存在"})
+                continue
+            name = (item.name or "").strip() or email.split("@")[0]
+            pwd = (item.password or "").strip() or req.default_password or "123456"
+            role = "admin" if item.role == "admin" else "student"
+            conn.execute(
+                """
+                INSERT INTO auth_users (email, name, role, password_hash, enabled, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (email, name, role, _hash_password(pwd), now),
+            )
+            created.append({"email": email, "name": name, "role": role, "initial_password": pwd})
+        conn.commit()
+    return {"created": created, "skipped": skipped}
+
+
+@router.patch("/auth/users/{user_id}")
+def update_user(user_id: int, req: UpdateUserReq, admin: dict = Depends(require_admin)):
+    if user_id == admin["id"] and req.enabled is False:
+        raise HTTPException(status_code=400, detail="不能禁用当前登录的管理员账号")
+    with _conn() as conn:
+        row = conn.execute("SELECT id FROM auth_users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        if req.name is not None:
+            conn.execute("UPDATE auth_users SET name = ? WHERE id = ?", (req.name.strip(), user_id))
+        if req.role in {"admin", "student"}:
+            conn.execute("UPDATE auth_users SET role = ? WHERE id = ?", (req.role, user_id))
+        if req.enabled is not None:
+            conn.execute("UPDATE auth_users SET enabled = ? WHERE id = ?", (1 if req.enabled else 0, user_id))
+        if req.new_password and len(req.new_password) >= 6:
+            conn.execute(
+                "UPDATE auth_users SET password_hash = ? WHERE id = ?",
+                (_hash_password(req.new_password), user_id),
+            )
+        conn.commit()
+    return {"ok": True}
+
+
+@router.delete("/auth/users/{user_id}")
+def delete_user(user_id: int, admin: dict = Depends(require_admin)):
+    if user_id == admin["id"]:
+        raise HTTPException(status_code=400, detail="不能删除当前登录的管理员账号")
+    with _conn() as conn:
+        conn.execute("DELETE FROM auth_users WHERE id = ?", (user_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# ==================== 学员评论与 AI 诊断接口 ====================
+
+
+class CreateCommentReq(BaseModel):
+    course: str = "KCSM"
+    task_id: str = ""
+    chapter_title: str = ""
+    category: str = "课程内容"  # 课程内容 / 系统体验 / 疑问建议
+    timestamp_sec: Optional[float] = None
+    content: str = Field(..., min_length=2, max_length=2000)
+
+
+class AnalyzeCommentsReq(BaseModel):
+    course: Optional[str] = None
+    task_id: Optional[str] = None
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+@router.get("/comments")
+def list_comments(
+    course: Optional[str] = Query(default=None),
+    task_id: Optional[str] = Query(default=None),
+):
+    init_auth_and_comments_db()
+    sql = "SELECT * FROM course_comments WHERE 1=1"
+    params: list = []
+    if course:
+        sql += " AND course = ?"
+        params.append(course)
+    if task_id:
+        sql += " AND task_id = ?"
+        params.append(task_id)
+    sql += " ORDER BY id DESC LIMIT 200"
+    with _conn() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return {"comments": [dict(r) for r in rows]}
+
+
+@router.post("/comments")
+def create_comment(req: CreateCommentReq, user: dict = Depends(get_current_user)):
+    init_auth_and_comments_db()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO course_comments
+            (course, task_id, chapter_title, user_email, user_name, user_role, category, timestamp_sec, content, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                req.course or "KCSM",
+                req.task_id or "",
+                req.chapter_title or "",
+                user["email"],
+                user["name"],
+                user["role"],
+                req.category or "课程内容",
+                req.timestamp_sec,
+                req.content.strip(),
+                now,
+            ),
+        )
+        conn.commit()
+        cid = cur.lastrowid
+        row = conn.execute("SELECT * FROM course_comments WHERE id = ?", (cid,)).fetchone()
+    return {"comment": dict(row)}
+
+
+@router.delete("/comments/{comment_id}")
+def delete_comment(comment_id: int, user: dict = Depends(get_current_user)):
+    with _conn() as conn:
+        row = conn.execute("SELECT user_email FROM course_comments WHERE id = ?", (comment_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="评论不存在")
+        if user["role"] != "admin" and row["user_email"] != user["email"]:
+            raise HTTPException(status_code=403, detail="只能删除自己的评论")
+        conn.execute("DELETE FROM course_comments WHERE id = ?", (comment_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+@router.post("/comments/ai-analyze")
+def analyze_comments_with_ai(req: AnalyzeCommentsReq, _admin: dict = Depends(require_admin)):
+    """管理员专属：将学员评论交给大模型，总结系统体验与课程内容的痛点与改进建议"""
+    init_auth_and_comments_db()
+    sql = "SELECT * FROM course_comments WHERE 1=1"
+    params: list = []
+    if req.course:
+        sql += " AND course = ?"
+        params.append(req.course)
+    if req.task_id:
+        sql += " AND task_id = ?"
+        params.append(req.task_id)
+    sql += " ORDER BY id DESC LIMIT 150"
+    with _conn() as conn:
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    if not rows:
+        raise HTTPException(status_code=400, detail="当前范围内还没有学员评论可供分析")
+
+    lines = []
+    for r in rows:
+        ts_str = ""
+        if r.get("timestamp_sec") is not None:
+            sec = int(r["timestamp_sec"])
+            ts_str = f" @{sec // 60:02d}:{sec % 60:02d}"
+        lines.append(
+            f"- [{r['created_at']}] [{r['category']}] 课程:{r['course']} 章节:{r['chapter_title']}{ts_str} "
+            f"学员:{r['user_name']}({r['user_email']}): {r['content']}"
+        )
+
+    client, model = resolve_llm(req.provider_id, req.model_name, role="compile")
+    prompt = (
+        "你是课程产品经理与教研专家。以下是学员在学习平台中留下的真实评论与反馈：\n\n"
+        + "\n".join(lines)
+        + "\n\n请输出一份结构清晰、可落地的 Markdown 诊断报告，包含：\n"
+        "1. **课程内容与课件问题**（讲不清的知识点、缺失步骤、高频卡点章节/时间点）\n"
+        "2. **学习系统功能与体验问题**（UI/交互/播放/Wiki/问答等痛点）\n"
+        "3. **学员核心诉求与高频疑问汇总**\n"
+        "4. **按优先级排序的改进清单（P0 / P1 / P2）**"
+    )
+    resp = client.chat.completions.create(
+        model=model,
+        temperature=0.2,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return {
+        "report": resp.choices[0].message.content,
+        "comment_count": len(rows),
+        "model": model,
+    }
+

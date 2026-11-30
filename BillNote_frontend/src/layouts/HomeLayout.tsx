@@ -4,6 +4,9 @@ import {
   History as HistoryIcon,
   FilePlus2,
   X,
+  LogOut,
+  Shield,
+  GraduationCap,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -14,6 +17,7 @@ import {
 import { Link } from 'react-router-dom'
 import { ScrollArea } from '@/components/ui/scroll-area.tsx'
 import { useTaskStore } from '@/store/taskStore'
+import { useAuthStore } from '@/store/authStore'
 import logo from '@/assets/icon.svg'
 
 interface IProps {
@@ -26,9 +30,13 @@ type LeftDrawer = 'none' | 'form' | 'history'
 
 const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const currentTask = useTaskStore(state => state.getCurrentTask())
-  // 无任务时默认展开新建表单；已有笔记时默认收起，把主屏幕留给「视频播放 + Wiki + AI 对话」
+  const user = useAuthStore(state => state.user)
+  const logout = useAuthStore(state => state.logout)
+  const isAdmin = user?.role === 'admin'
+
+  // 管理员无任务时默认展开新建表单；学员始终不展开新建表单，默认聚焦课程学习
   const [activeDrawer, setActiveDrawer] = useState<LeftDrawer>(() =>
-    currentTask ? 'none' : 'form',
+    isAdmin && !currentTask ? 'form' : 'none',
   )
 
   const toggleDrawer = (drawer: 'form' | 'history') => {
@@ -53,24 +61,26 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
           <div className="h-px w-6 bg-slate-200" />
 
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => toggleDrawer('form')}
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-                    activeDrawer === 'form'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <FilePlus2 className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">新建笔记 / 前端参数设置</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          {isAdmin && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => toggleDrawer('form')}
+                    className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                      activeDrawer === 'form'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <FilePlus2 className="h-4 w-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right">新建章节 / 前端参数设置（管理员）</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
 
           <TooltipProvider>
             <Tooltip>
@@ -92,19 +102,53 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           </TooltipProvider>
         </div>
 
-        {/* 底部：后端 / 全局设置 */}
+        {/* 底部：管理员设置 + 角色身份 + 退出登录 */}
         <div className="flex flex-col items-center gap-2">
+          {isAdmin && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    to="/settings"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-blue-600"
+                  >
+                    <SlidersHorizontal className="h-4 w-4" />
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent side="right">管理员后台设置（模型/存储/学员管理）</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Link
-                  to="/settings"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-blue-600"
+                <div
+                  className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
+                    isAdmin ? 'bg-violet-100 text-violet-700' : 'bg-emerald-100 text-emerald-700'
+                  }`}
                 >
-                  <SlidersHorizontal className="h-4 w-4" />
-                </Link>
+                  {isAdmin ? <Shield className="h-4 w-4" /> : <GraduationCap className="h-4 w-4" />}
+                </div>
               </TooltipTrigger>
-              <TooltipContent side="right">后端与模型设置</TooltipContent>
+              <TooltipContent side="right">
+                {user?.name} ({isAdmin ? '管理员' : '学员'}) · {user?.email}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">退出登录</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </div>

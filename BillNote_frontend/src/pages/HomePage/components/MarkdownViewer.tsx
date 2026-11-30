@@ -29,6 +29,7 @@ import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
 import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
 import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
+import { CommentsTab } from '@/components/ext/CommentsTab.tsx'
 import { useChatStore } from '@/store/chatStore'
 import { useCourseStore } from '@/store/courseStore'
 
@@ -350,7 +351,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const taskStatus = currentTask?.status || 'PENDING'
   const retryTask = useTaskStore.getState().retryTask
   const isMultiVersion = Array.isArray(currentTask?.markdown)
-  const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript'>('wiki')
+  const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments'>('wiki')
   const [rightFull, setRightFull] = useState(false)
   const addChatMessage = useChatStore(state => state.addMessage)
   const courses = useCourseStore(state => state.courses)
@@ -638,6 +639,15 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   <div className="h-full w-full p-2">
                     <TranscriptViewer />
                   </div>
+                )}
+                {rightTab === 'comments' && currentTask && (
+                  <CommentsTab
+                    courseName={currentCourseName}
+                    taskId={currentTask.id}
+                    chapterTitle={currentTask.audioMeta?.title || '未命名章节'}
+                    providerId={currentTask.formData?.provider_id}
+                    modelName={currentTask.formData?.model_name}
+                  />
                 )}
               </div>
             </ResizablePanel>

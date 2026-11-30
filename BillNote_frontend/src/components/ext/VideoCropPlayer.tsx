@@ -38,6 +38,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   onAnswer,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const lastEmitRef = useRef<number>(0)
   const [localBlobUrl, setLocalBlobUrl] = useState('')
   const resolvedUrl = useMemo(() => resolvePlayableUrl(videoUrl, platform), [videoUrl, platform])
   const playableSrc = localBlobUrl || resolvedUrl
@@ -106,6 +107,19 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             src={playableSrc}
             controls
             crossOrigin="anonymous"
+            onTimeUpdate={() => {
+              const v = videoRef.current
+              if (!v) return
+              ;(window as any).__bilinoteCurrentTime = v.currentTime
+              const now = Date.now()
+              if (now - lastEmitRef.current < 500) return
+              lastEmitRef.current = now
+              window.dispatchEvent(
+                new CustomEvent('bilinote-video-time', {
+                  detail: { sec: v.currentTime, duration: v.duration || 0 },
+                }),
+              )
+            }}
             className="min-h-0 w-full flex-1 object-contain"
           />
           <div className="shrink-0 border-t border-slate-800 bg-slate-900 px-3 py-2">

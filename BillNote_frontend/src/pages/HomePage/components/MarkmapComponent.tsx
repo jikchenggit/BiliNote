@@ -273,6 +273,8 @@ export default function MarkmapEditor({
   // 用于跟踪是否处于全屏状态
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [detailLevel, setDetailLevel] = useState<MindmapDetailLevel>(() => loadMindmapLevel())
+  const [autoFollow, setAutoFollow] = useState(true)
+  const [activeNodeLabel, setActiveNodeLabel] = useState('')
   const [pngAction, setPngAction] = useState<'idle' | 'exporting' | 'copying'>('idle')
   const [pngMessage, setPngMessage] = useState('')
 
@@ -631,6 +633,71 @@ export default function MarkmapEditor({
     mm.setData(root).then(() => mm.fit())
   }, [value, detailLevel])
 
+  // 监听视频播放进度，自动高亮并跟随当前章节对应的思维导图节点
+  useEffect(() => {
+    if (!autoFollow) {
+      setActiveNodeLabel('')
+      svgRef.current?.querySelectorAll('.bilinote-mm-active').forEach(el => {
+        el.classList.remove('bilinote-mm-active')
+      })
+      return
+    }
+
+    const parseTimeFromText = (text: string): number | null => {
+      const m = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+      if (!m) return null
+      return m[3]
+        ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+        : Number(m[1]) * 60 + Number(m[2])
+    }
+
+    const handleVideoTime = (e: Event) => {
+      const detail = (e as CustomEvent<{ sec: number; duration: number }>).detail
+      const svg = svgRef.current
+      if (!svg || !detail) return
+      const { sec, duration } = detail
+
+      const nodeEls = Array.from(svg.querySelectorAll('g.markmap-node'))
+      if (nodeEls.length <= 1) return
+      // 跳过根节点（索引 0）
+      const candidates = nodeEls.slice(1)
+
+      // 策略 1：优先匹配带时间戳的节点
+      let targetEl: Element | null = null
+      let bestTs = -1
+      for (const el of candidates) {
+        const txt = el.textContent || ''
+        const ts = parseTimeFromText(txt)
+        if (ts !== null && ts <= sec && ts >= bestTs) {
+          bestTs = ts
+          targetEl = el
+        }
+      }
+
+      // 策略 2：若笔记节点不含显式时间戳，按播放进度比例映射到各章节节点
+      if (!targetEl && duration > 0) {
+        const ratio = Math.min(Math.max(sec / duration, 0), 0.999)
+        const idx = Math.min(Math.floor(ratio * candidates.length), candidates.length - 1)
+        targetEl = candidates[idx]
+      }
+
+      if (!targetEl) return
+
+      svg.querySelectorAll('.bilinote-mm-active').forEach(el => {
+        el.classList.remove('bilinote-mm-active')
+      })
+      const foDiv = targetEl.querySelector('foreignObject > div') as HTMLElement | null
+      if (foDiv) {
+        foDiv.classList.add('bilinote-mm-active')
+        const label = (foDiv.textContent || '').replace(/\s+/g, ' ').trim()
+        setActiveNodeLabel(label.slice(0, 32))
+      }
+    }
+
+    window.addEventListener('bilinote-video-time', handleVideoTime)
+    return () => window.removeEventListener('bilinote-video-time', handleVideoTime)
+  }, [autoFollow, value, detailLevel])
+
   // 文本输入变化回调（如果你自行添加 textarea 编辑区）
   // const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
   //   onChange(e.target.value)
@@ -638,30 +705,61 @@ export default function MarkmapEditor({
 
   return (
     <div className="relative flex h-full flex-col bg-white">
-      {/* 左上角：思维导图详细程度切换（精简 / 中等 / 详细） */}
-      <div className="absolute top-2 left-2 z-20 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 text-xs shadow-xs backdrop-blur-xs">
-        {(
-          [
-            { key: 'compact', label: '精简', tip: '仅保留章节骨架与核心要点' },
-            { key: 'medium', label: '中等', tip: '保留主要层级与关键条目' },
-            { key: 'detailed', label: '详细', tip: '完整展开全部笔记内容' },
-          ] as const
-        ).map(opt => (
-          <button
-            key={opt.key}
-            type="button"
-            title={opt.tip}
-            onClick={() => handleDetailChange(opt.key)}
-            className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-              detailLevel === opt.key
-                ? 'bg-blue-600 text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            {opt.label}
-          </button>
-        ))}
+      <style>{`
+        .bilinote-mm-active {
+          background: #dbeafe !important;
+          color: #1d4ed8 !important;
+          font-weight: 700 !important;
+          border-radius: 4px;
+          padding: 1px 6px;
+          box-shadow: 0 0 0 1.5px #3b82f6;
+        }
+      `}</style>
+      {/* 左上角：思维导图详细程度切换（精简 / 中等 / 详细） + 自动跟随开关 */}
+      <div className="absolute top-2 left-2 z-20 flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 text-xs shadow-xs backdrop-blur-xs">
+          {(
+            [
+              { key: 'compact', label: '精简', tip: '仅保留章节骨架与核心要点' },
+              { key: 'medium', label: '中等', tip: '保留主要层级与关键条目' },
+              { key: 'detailed', label: '详细', tip: '完整展开全部笔记内容' },
+            ] as const
+          ).map(opt => (
+            <button
+              key={opt.key}
+              type="button"
+              title={opt.tip}
+              onClick={() => handleDetailChange(opt.key)}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                detailLevel === opt.key
+                  ? 'bg-blue-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setAutoFollow(v => !v)}
+          title="开启后，视频播放到哪一段，思维导图自动高亮对应节点"
+          className={`rounded-lg border px-2 py-1 text-xs font-medium shadow-xs transition-colors ${
+            autoFollow
+              ? 'border-blue-300 bg-blue-50 text-blue-700'
+              : 'border-slate-200 bg-white/95 text-slate-500 hover:bg-slate-100'
+          }`}
+        >
+          {autoFollow ? '🎯 自动跟随: 开' : '自动跟随: 关'}
+        </button>
       </div>
+
+      {autoFollow && activeNodeLabel && (
+        <div className="pointer-events-none absolute bottom-2 left-2 z-20 max-w-[85%] truncate rounded-md border border-blue-200 bg-blue-50/95 px-2.5 py-1 text-xs font-medium text-blue-800 shadow-xs">
+          🎯 当前定位：{activeNodeLabel}
+        </div>
+      )}
 
       {/* 全屏/退出全屏 按钮 */}
       <div className="absolute top-2 right-2 z-20 flex space-x-2">

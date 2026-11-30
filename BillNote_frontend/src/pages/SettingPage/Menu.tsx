@@ -5,6 +5,7 @@ import {
   Info,
   Activity,
   FolderOpen,
+  Users,
 } from 'lucide-react'
 import MenuBar, { IMenuProps } from '@/pages/SettingPage/components/menuBar.tsx'
 
@@ -33,6 +34,12 @@ const Menu = () => {
       name: '存储与模型分工',
       icon: <FolderOpen />,
       path: '/settings/storage',
+    },
+    {
+      id: 'users',
+      name: '学员与权限管理',
+      icon: <Users />,
+      path: '/settings/users',
     },
     // //其他配置
     // {
