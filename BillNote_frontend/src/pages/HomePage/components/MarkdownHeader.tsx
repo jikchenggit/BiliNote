@@ -211,6 +211,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('pdf')}
             variant={rightTab === 'pdf' ? 'default' : 'ghost'}
             size="sm"
+            title="查看或绑定当前章节专属的配套 PDF/PPTX 课件"
             className={`h-7 px-2 text-xs ${rightTab === 'pdf' ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''}`}
           >
             <FileText className="mr-1 h-3.5 w-3.5" />
@@ -220,6 +221,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('map')}
             variant={rightTab === 'map' ? 'default' : 'ghost'}
             size="sm"
+            title="当前章节的交互式思维导图（支持精简/中等/详细切换与视频自动跟随）"
             className="h-7 px-2 text-xs"
           >
             <BrainCircuit className="mr-1 h-3.5 w-3.5" />
@@ -229,6 +231,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('wiki')}
             variant={rightTab === 'wiki' ? 'default' : 'ghost'}
             size="sm"
+            title="Obsidian 风格课程自演进知识库（支持双链跳转、随视频自动跟随、课件摄入与 Zip 导出）"
             className={`h-7 px-2 text-xs ${rightTab === 'wiki' ? 'bg-violet-600 text-white hover:bg-violet-700' : ''}`}
           >
             <BookOpen className="mr-1 h-3.5 w-3.5" />
@@ -238,6 +241,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('chat')}
             variant={rightTab === 'chat' ? 'default' : 'ghost'}
             size="sm"
+            title="基于课程 LLM Wiki 与当前章节笔记的 AI 对话（也展示左侧视频暂停框选看图答疑结果）"
             className="h-7 px-2 text-xs"
           >
             <MessageSquare className="mr-1 h-3.5 w-3.5" />
@@ -247,6 +251,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('note')}
             variant={rightTab === 'note' ? 'default' : 'ghost'}
             size="sm"
+            title="查看当前章节生成的结构化 Markdown 笔记（点击时间戳可跳转左侧视频）"
             className="h-7 px-2 text-xs"
           >
             <span>笔记正文</span>
@@ -255,6 +260,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('transcript')}
             variant={rightTab === 'transcript' ? 'default' : 'ghost'}
             size="sm"
+            title="查看视频语音转写逐字稿（点击任意片段直接跳转到对应视频时间点）"
             className="h-7 px-2 text-xs"
           >
             <span>原文参照</span>
@@ -263,6 +269,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('comments')}
             variant={rightTab === 'comments' ? 'default' : 'ghost'}
             size="sm"
+            title="学员记录疑问与反馈（管理员可一键让 AI 总结课程与系统改进清单）"
             className="h-7 px-2 text-xs"
           >
             <MessageCircle className="mr-1 h-3.5 w-3.5" />

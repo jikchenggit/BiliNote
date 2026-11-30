@@ -26,6 +26,11 @@ import {
   ListTree,
   Maximize2,
   Minimize2,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Trash2,
+  HelpCircle,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -51,6 +56,59 @@ interface WikiOverview {
   log: string
   pages: string[]
   raw_files: string[]
+}
+
+interface IngestJob {
+  id: string
+  course: string
+  filename: string
+  stage: 'queued' | 'parsing' | 'compiling' | 'organizing' | 'done' | 'failed'
+  progress: number
+  message: string
+  touched_pages: string[]
+  error: string
+  created_at: string
+  updated_at: string
+}
+
+interface ParsedLogEntry {
+  timestamp: string
+  opType: string
+  source: string
+  summary: string
+  slugs: string[]
+  raw: string
+}
+
+/** 将 log.md 的原始文本解析为结构化时间线卡片（倒序：最新在最前） */
+function parseAuditLog(logMd: string): ParsedLogEntry[] {
+  const entries: ParsedLogEntry[] = []
+  for (const rawLine of (logMd || '').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line.startsWith('- [')) continue
+    const m = line.match(/^-\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*(.+)$/)
+    if (!m) continue
+    const timestamp = m[1].trim()
+    const tag = m[2].trim()
+    const rest = m[3].trim()
+
+    const colonIdx = tag.indexOf(':')
+    const opType = colonIdx >= 0 ? tag.slice(0, colonIdx) : tag
+    const source = colonIdx >= 0 ? tag.slice(colonIdx + 1) : ''
+
+    let summary = rest
+    let slugs: string[] = []
+    const parenMatch = rest.match(/^(.*)\s+\(([^()]+)\)$/)
+    if (parenMatch) {
+      summary = parenMatch[1].trim()
+      slugs = parenMatch[2]
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+    }
+    entries.push({ timestamp, opType, source, summary, slugs, raw: line })
+  }
+  return entries.reverse()
 }
 
 /** 将正文中的 [[slug]] 或 [[slug|显示文本]] 转换为可点击的 Markdown 链接 */
@@ -93,7 +151,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const [autoFollow, setAutoFollow] = useState(true)
   const [followBanner, setFollowBanner] = useState('')
+  const [showHelp, setShowHelp] = useState(false)
+  const [jobs, setJobs] = useState<IngestJob[]>([])
   const lastAutoSwitchRef = useRef<{ slug: string; at: number }>({ slug: '', at: 0 })
+  const prevActiveCountRef = useRef<number>(0)
   const [overview, setOverview] = useState<WikiOverview>({
     index: '',
     log: '',
@@ -214,12 +275,39 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
   }
 
+  const fetchJobs = async () => {
+    try {
+      const res = await fetch(`/api/ext/wiki/jobs?${courseQs}`)
+      if (!res.ok) return
+      const d = await res.json()
+      const list: IngestJob[] = d.jobs || []
+      setJobs(list)
+      const activeCount = list.filter(j => j.stage !== 'done' && j.stage !== 'failed').length
+      // 有摄入任务刚完成时自动刷新 Wiki 目录与词条
+      if (prevActiveCountRef.current > 0 && activeCount < prevActiveCountRef.current) {
+        fetchOverview()
+      }
+      prevActiveCountRef.current = activeCount
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
     setActiveView({ kind: 'index' })
     setHistoryStack([{ kind: 'index' }])
     setHistoryIdx(0)
     fetchOverview()
+    fetchJobs()
   }, [courseName])
+
+  // 当存在进行中的摄入任务时每 2 秒自动轮询进度
+  useEffect(() => {
+    const hasRunning = jobs.some(j => j.stage !== 'done' && j.stage !== 'failed')
+    if (!hasRunning) return
+    const timer = setInterval(fetchJobs, 2000)
+    return () => clearInterval(timer)
+  }, [jobs, courseName])
 
   const pushView = (next: ActiveView) => {
     const trimmed = historyStack.slice(0, historyIdx + 1)
@@ -319,9 +407,27 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         return
       }
       await fetchOverview()
-      alert('课件已归档，后台正在编译 Wiki 词条并更新 index.md，稍后点击刷新查看。')
+      await fetchJobs()
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleDeleteRawFile = async (filename: string) => {
+    if (!window.confirm(`确定删除原始课件「${filename}」吗？删除后可重新上传以触发重新摄入。`)) {
+      return
+    }
+    const res = await fetch(`/api/ext/wiki/raw/${encodeURIComponent(filename)}?${courseQs}`, {
+      method: 'DELETE',
+    })
+    if (res.ok) {
+      if (activeView.kind === 'raw' && activeView.filename === filename) {
+        setActiveView({ kind: 'index' })
+      }
+      await fetchOverview()
+    } else {
+      const d = await res.json().catch(() => ({}))
+      alert(`删除失败：${d.detail || res.statusText}`)
     }
   }
 
@@ -348,7 +454,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         alert(`并入失败：${d.detail || res.statusText}`)
         return
       }
-      alert('已提交后台将当前章节笔记编译并入 Wiki，稍后点击刷新查看。')
+      await fetchJobs()
     } finally {
       setBusy(false)
     }
@@ -666,20 +772,34 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     overview.raw_files.map(name => {
                       const active = activeView.kind === 'raw' && activeView.filename === name
                       return (
-                        <button
+                        <div
                           key={name}
-                          type="button"
-                          onClick={() => openRawFile(name)}
-                          title={name}
-                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
+                          className={`group flex w-full items-center gap-1 rounded-md px-2 py-1 transition-colors ${
                             active
                               ? 'bg-emerald-100 font-medium text-emerald-800'
                               : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                           }`}
                         >
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                          <span className="truncate">{name}</span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => openRawFile(name)}
+                            title={name}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                            <span className="truncate">{name}</span>
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRawFile(name)}
+                              title="删除课件（删除后可重新上传触发重新摄入）"
+                              className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition-opacity hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
                       )
                     })
                   )}
@@ -744,6 +864,19 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               {autoFollow ? '🎯 跟随: 开' : '跟随: 关'}
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShowHelp(v => !v)}
+              title="查看 Wiki 功能使用说明"
+              className={`shrink-0 rounded p-1 transition-colors ${
+                showHelp
+                  ? 'bg-blue-100 text-blue-700'
+                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+
             {onToggleFull && (
               <button
                 type="button"
@@ -757,11 +890,12 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         </div>
 
-        {/* 顶栏 2：obsidian-llm-wiki 核心动作（index.md / 重建索引 / 上传 / 并入 / Lint） */}
+        {/* 顶栏 2：obsidian-llm-wiki 核心动作（index.md / 重建索引 / 传课件 / 笔记入库 / Lint / 导出Zip） */}
         <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
           <button
             type="button"
             onClick={() => openView('index')}
+            title="查看当前课程 Wiki 总目录（index.md），所有词条均可点击跳转"
             className={`flex items-center gap-1 rounded px-2 py-1 ${
               activeView.kind === 'index'
                 ? 'bg-violet-100 font-semibold text-violet-800'
@@ -775,6 +909,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           <button
             type="button"
             onClick={() => openView('log')}
+            title="查看知识库演进时间线（课件摄入、问答反哺、Lint 巡检记录）"
             className={`flex items-center gap-1 rounded px-2 py-1 ${
               activeView.kind === 'log'
                 ? 'bg-violet-100 font-semibold text-violet-800'
@@ -790,7 +925,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               type="button"
               onClick={handleRegenerateIndex}
               disabled={busy}
-              title="扫描 pages 与 raw 重建 index.md 总目录"
+              title="重新扫描所有词条与原始课件，自动整理更新 index.md 总目录"
               className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
             >
               <ListTree className="h-3 w-3" />
@@ -801,7 +936,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           <button
             type="button"
             onClick={() => fetchOverview()}
-            title="刷新"
+            title="刷新目录与词条列表"
             className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
           >
             <RefreshCw className="h-3 w-3" />
@@ -809,7 +944,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
           {isAdmin && (
             <>
-              <label className="ml-auto flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700">
+              <label
+                title="批量上传 PDF/PPTX/MD/TXT 讲义到当前课程 Wiki，自动解析并编译双链词条（不改变章节配套 PDF 绑定）"
+                className="ml-auto flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700"
+              >
                 <Upload className="h-3 w-3" />
                 <span>传课件</span>
                 <input
@@ -817,7 +955,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   multiple
                   accept=".pptx,.pdf,.md,.txt"
                   className="hidden"
-                  onChange={e => uploadDocs(e.target.files)}
+                  onChange={e => {
+                    uploadDocs(e.target.files)
+                    e.target.value = ''
+                  }}
                 />
               </label>
 
@@ -825,16 +966,18 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 type="button"
                 onClick={ingestCurrentVideoNote}
                 disabled={busy || !noteContext}
+                title="将当前正在观看的这节视频生成的笔记正文，直接编译提炼为双链词条写入课程 Wiki（无需 PDF）"
                 className="flex items-center gap-1 rounded bg-violet-600 px-2 py-1 font-medium text-white hover:bg-violet-700 disabled:opacity-40"
               >
                 <FilePlus2 className="h-3 w-3" />
-                <span>并入视频</span>
+                <span>笔记入库</span>
               </button>
 
               <button
                 type="button"
                 onClick={runLint}
                 disabled={busy}
+                title="调用大模型全面巡检 Wiki：修复前后矛盾并自动补齐尚未建页的悬空 [[双链]] 词条"
                 className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
               >
                 <Sparkles className="h-3 w-3" />
@@ -846,13 +989,100 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           <a
             href={`/api/ext/wiki/export-zip?${courseQs}`}
             download={`${courseName}-Obsidian-Wiki.zip`}
-            title="一键打包导出为 Obsidian 知识包 (.zip)"
+            title="一键打包下载当前课程的 Obsidian 知识包（含 index.md、log.md、pages 与 raw 课件）"
             className={`${isAdmin ? '' : 'ml-auto '}flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100`}
           >
             <Download className="h-3 w-3" />
             <span>导出Zip</span>
           </a>
         </div>
+
+        {/* 新手快速使用说明（点击右上角 ? 切换） */}
+        {showHelp && (
+          <div className="border-b border-blue-100 bg-blue-50/70 px-3 py-2.5 text-xs leading-5 text-slate-700">
+            <div className="mb-1 flex items-center justify-between font-semibold text-blue-900">
+              <span>📖 课程演进 Wiki 使用指南</span>
+              <button
+                type="button"
+                onClick={() => setShowHelp(false)}
+                className="text-blue-500 hover:text-blue-800"
+              >
+                收起
+              </button>
+            </div>
+            <ul className="list-disc space-y-0.5 pl-4 text-[11px]">
+              <li>
+                <b>传课件</b>：批量上传 PDF/PPTX 讲义并自动摄入整理进本课程 Wiki（想把 PDF 绑定到当前章节独立阅读，请用上方「配套 PDF」选项卡）。
+              </li>
+              <li>
+                <b>笔记入库</b>：把当前视频生成的笔记正文提炼为 <code className="rounded bg-white px-1">[[双链]]</code> 词条存入 Wiki，没有 PDF 的章节也能沉淀知识。
+              </li>
+              <li>
+                <b>🎯 跟随</b>：开启后播放视频时，讲到对应知识点会自动打开关联 Wiki 词条；点击正文紫色 <code className="rounded bg-white px-1">[[词条]]</code> 可像 Obsidian 一样自由跳转。
+              </li>
+              <li>
+                <b>Lint / 重建索引 / 导出Zip</b>：定期点 Lint 修复矛盾与补全悬空词条；点「导出Zip」可直接导入本地 Obsidian。
+              </li>
+            </ul>
+          </div>
+        )}
+
+        {/* 自动摄入进度任务条（有进行中或刚完成的任务时展示） */}
+        {jobs.length > 0 && (
+          <div className="space-y-1.5 border-b border-slate-200 bg-slate-50/90 px-3 py-2 text-xs">
+            {jobs.slice(0, 2).map(job => (
+              <div
+                key={job.id}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 shadow-2xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 font-medium text-slate-800">
+                    {job.stage === 'done' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    ) : job.stage === 'failed' ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                    ) : (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-violet-600" />
+                    )}
+                    <span className="truncate">{job.filename}</span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-slate-500">
+                    {job.progress}% · {job.updated_at}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      job.stage === 'failed'
+                        ? 'bg-red-500'
+                        : job.stage === 'done'
+                          ? 'bg-emerald-500'
+                          : 'bg-violet-600'
+                    }`}
+                    style={{ width: `${job.progress}%` }}
+                  />
+                </div>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                  <span className="truncate">{job.message}</span>
+                  {job.touched_pages.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {job.touched_pages.slice(0, 4).map(slug => (
+                        <button
+                          key={slug}
+                          type="button"
+                          onClick={() => loadSlug(slug)}
+                          className="rounded bg-violet-50 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 hover:bg-violet-100"
+                        >
+                          [[{slug}]]
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* 自动跟随命中提示条 */}
         {autoFollow && followBanner && (
@@ -898,6 +1128,84 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               title={activeView.filename}
               className="h-full w-full flex-1 border-0"
             />
+          </div>
+        ) : activeView.kind === 'log' ? (
+          <div className="flex-1 overflow-y-auto bg-slate-50/50 px-4 py-4">
+            <div className={isFull ? 'mx-auto max-w-3xl space-y-3' : 'space-y-3'}>
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
+                  <History className="h-4 w-4 text-violet-600" />
+                  <span>知识库演进时间线</span>
+                </h2>
+                <span className="text-xs text-slate-400">
+                  共 {parseAuditLog(overview.log).length} 条记录
+                </span>
+              </div>
+
+              {parseAuditLog(overview.log).length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-400">暂无演进记录</div>
+              ) : (
+                <div className="relative space-y-3 before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-slate-200">
+                  {parseAuditLog(overview.log).map((entry, idx) => {
+                    const badgeStyle =
+                      entry.opType === 'INGEST'
+                        ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: '课件摄入' }
+                        : entry.opType === 'EVOLVE'
+                          ? { cls: 'bg-violet-50 text-violet-700 border-violet-200', label: '问答演进' }
+                          : entry.opType === 'LINT'
+                            ? { cls: 'bg-amber-50 text-amber-800 border-amber-200', label: 'Lint 巡检' }
+                            : entry.opType === 'DELETE-RAW'
+                              ? { cls: 'bg-rose-50 text-rose-700 border-rose-200', label: '删除课件' }
+                              : { cls: 'bg-blue-50 text-blue-700 border-blue-200', label: '重建索引' }
+
+                    return (
+                      <div key={idx} className="relative pl-7">
+                        <span className="absolute top-3 left-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-violet-500 shadow-2xs" />
+                        <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs transition-shadow hover:shadow-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badgeStyle.cls}`}
+                              >
+                                {badgeStyle.label}
+                              </span>
+                              {entry.source && (
+                                <span
+                                  className="max-w-[220px] truncate text-xs font-medium text-slate-700"
+                                  title={entry.source}
+                                >
+                                  {entry.source}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {entry.timestamp}
+                            </span>
+                          </div>
+
+                          <p className="mt-2 text-xs leading-6 text-slate-600">{entry.summary}</p>
+
+                          {entry.slugs.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-100 pt-2">
+                              {entry.slugs.map(slug => (
+                                <button
+                                  key={slug}
+                                  type="button"
+                                  onClick={() => loadSlug(slug)}
+                                  className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700 transition-colors hover:bg-violet-100"
+                                >
+                                  [[{slug}]]
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto px-4 py-4">

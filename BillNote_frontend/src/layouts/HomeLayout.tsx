@@ -1,4 +1,4 @@
-import React, { FC, useState } from 'react'
+import React, { FC, useRef, useState } from 'react'
 import {
   SlidersHorizontal,
   History as HistoryIcon,
@@ -38,6 +38,44 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const [activeDrawer, setActiveDrawer] = useState<LeftDrawer>(() =>
     isAdmin && !currentTask ? 'form' : 'none',
   )
+  const [drawerWidth, setDrawerWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('bilinote-left-drawer-width'))
+      if (saved >= 240 && saved <= 560) return saved
+    } catch {
+      // ignore
+    }
+    return 320
+  })
+  const draggingRef = useRef(false)
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault()
+    draggingRef.current = true
+    const startX = e.clientX
+    const startW = drawerWidth
+
+    const onMove = (ev: MouseEvent) => {
+      if (!draggingRef.current) return
+      const next = Math.min(560, Math.max(240, startW + (ev.clientX - startX)))
+      setDrawerWidth(next)
+    }
+
+    const onUp = (ev: MouseEvent) => {
+      draggingRef.current = false
+      const finalW = Math.min(560, Math.max(240, startW + (ev.clientX - startX)))
+      try {
+        localStorage.setItem('bilinote-left-drawer-width', String(finalW))
+      } catch {
+        // ignore
+      }
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
 
   const toggleDrawer = (drawer: 'form' | 'history') => {
     setActiveDrawer(prev => (prev === drawer ? 'none' : drawer))
@@ -154,9 +192,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
         </div>
       </nav>
 
-      {/* 按需展开的左侧抽屉（前端表单 或 生成历史） */}
+      {/* 按需展开的左侧抽屉（前端表单 或 课程与章节），右侧边支持鼠标拖拽调宽 */}
       {activeDrawer !== 'none' && (
-        <aside className="flex w-72 shrink-0 flex-col border-r border-slate-200 bg-white shadow-xs">
+        <aside
+          style={{ width: `${drawerWidth}px` }}
+          className="relative flex shrink-0 flex-col border-r border-slate-200 bg-white shadow-xs"
+        >
           <header className="flex h-11 shrink-0 items-center justify-between border-b border-slate-100 px-3">
             <span className="text-sm font-semibold text-slate-700">
               {activeDrawer === 'form' ? '新建章节 & 前端设置' : '课程与章节'}
@@ -175,6 +216,15 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
               {activeDrawer === 'form' ? NoteForm : History}
             </div>
           </ScrollArea>
+
+          {/* 右侧拖拽调宽手柄 */}
+          <div
+            onMouseDown={startResize}
+            title="按住左右拖动调整侧栏宽度"
+            className="group absolute top-0 right-0 z-30 flex h-full w-1.5 cursor-col-resize items-center justify-center transition-colors hover:bg-blue-400/70"
+          >
+            <div className="h-8 w-0.5 rounded-full bg-slate-300 group-hover:bg-white" />
+          </div>
         </aside>
       )}
 

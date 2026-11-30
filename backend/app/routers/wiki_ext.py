@@ -37,6 +37,41 @@ wiki_lock = threading.Lock()
 _storage_mgr = StorageConfigManager()
 _roles_mgr = AIRolesConfigManager()
 
+# 摄入任务进度追踪（按时间倒序保留最近 30 条）
+_ingest_jobs: list[dict] = []
+_jobs_lock = threading.Lock()
+
+
+def _create_job(course: str, filename: str) -> str:
+    import uuid
+    job_id = uuid.uuid4().hex[:10]
+    now = datetime.now().strftime("%H:%M:%S")
+    job = {
+        "id": job_id,
+        "course": course,
+        "filename": filename,
+        "stage": "queued",
+        "progress": 10,
+        "message": "已加入摄入队列...",
+        "touched_pages": [],
+        "error": "",
+        "created_at": now,
+        "updated_at": now,
+    }
+    with _jobs_lock:
+        _ingest_jobs.insert(0, job)
+        del _ingest_jobs[30:]
+    return job_id
+
+
+def _update_job(job_id: str, **kwargs) -> None:
+    with _jobs_lock:
+        for j in _ingest_jobs:
+            if j["id"] == job_id:
+                j.update(kwargs)
+                j["updated_at"] = datetime.now().strftime("%H:%M:%S")
+                break
+
 
 def safe_slug(name: str) -> str:
     return re.sub(r"[^\w\u4e00-\u9fa5-]", "_", name.strip())[:60] or "concept"
@@ -177,29 +212,59 @@ def bg_ingest_doc(
     model_name: Optional[str] = None,
     video_context: str = "",
     course: str = "kcsm",
+    job_id: Optional[str] = None,
 ) -> None:
-    """Ingest 算子：将原始课件（及关联的视频笔记）预编译为结构化双链 Wiki 词条"""
-    client, model = resolve_llm(provider_id, model_name, role="compile")
-    _, _, _, index_file, _ = _wiki_paths(course)
-    idx = index_file.read_text(encoding="utf-8")
-    video_block = (
-        f"\n\n配套视频笔记/转写上下文（请与课件内容交叉印证、合并提炼）：\n{video_context[:12000]}"
-        if video_context.strip()
-        else ""
-    )
-    prompt = (
-        f"现有 Wiki 目录：\n{idx}\n\n新上传课件《{filename}》：\n{text[:22000]}{video_block}\n\n"
-        "请提炼 3~8 个核心技术概念/命令/机制词条，用 [[词条名]] 建立交叉双链。"
-        '输出 JSON：{"should_update": true, "log_summary": "编译摘要", '
-        '"pages": [{"slug": "词条标识", "summary": "30字内定义", "content": "## 原理与约束\\n...\\n## 实操与关联\\n参见 [[其他词条]]"}]}'
-    )
-    r = client.chat.completions.create(
-        model=model,
-        temperature=0.2,
-        response_format={"type": "json_object"},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    commit_wiki_changes(json.loads(r.choices[0].message.content), f"INGEST:{filename}", course=course)
+    """Ingest 算子：将原始课件（及关联的视频笔记）预编译为结构化双链 Wiki 词条并整理索引"""
+    try:
+        if job_id:
+            _update_job(job_id, stage="compiling", progress=40, message=f"正在调用大模型编译《{filename}》...")
+        client, model = resolve_llm(provider_id, model_name, role="compile")
+        _, _, _, index_file, _ = _wiki_paths(course)
+        idx = index_file.read_text(encoding="utf-8")
+        video_block = (
+            f"\n\n配套视频笔记/转写上下文（请与课件内容交叉印证、合并提炼）：\n{video_context[:12000]}"
+            if video_context.strip()
+            else ""
+        )
+        prompt = (
+            f"现有 Wiki 目录：\n{idx}\n\n新上传课件《{filename}》：\n{text[:22000]}{video_block}\n\n"
+            "请提炼 3~8 个核心技术概念/命令/机制词条，用 [[词条名]] 建立交叉双链。"
+            '输出 JSON：{"should_update": true, "log_summary": "编译摘要", '
+            '"pages": [{"slug": "词条标识", "summary": "30字内定义", "content": "## 原理与约束\\n...\\n## 实操与关联\\n参见 [[其他词条]]"}]}'
+        )
+        r = client.chat.completions.create(
+            model=model,
+            temperature=0.2,
+            response_format={"type": "json_object"},
+            messages=[{"role": "user", "content": prompt}],
+        )
+        if job_id:
+            _update_job(job_id, stage="organizing", progress=80, message="正在写入双链词条并整理 index.md...")
+        touched = commit_wiki_changes(
+            json.loads(r.choices[0].message.content),
+            f"INGEST:{filename}",
+            course=course,
+        )
+        # 自动整理更新总目录
+        regenerate_index(course=course)
+        if job_id:
+            _update_job(
+                job_id,
+                stage="done",
+                progress=100,
+                message=f"摄入完成，已生成/更新 {len(touched)} 篇词条并整理总目录",
+                touched_pages=touched,
+            )
+    except Exception as e:
+        if job_id:
+            _update_job(
+                job_id,
+                stage="failed",
+                progress=100,
+                message=f"摄入失败：{e}",
+                error=str(e),
+            )
+        raise
 
 
 def bg_evolve_from_qa(
@@ -278,39 +343,72 @@ async def upload_courseware(
     resolve_llm(provider_id, model_name, role="compile")
     _, raw_dir, _, _, _ = _wiki_paths(course)
     names = []
+    job_ids = []
     for f in files:
         name = Path(f.filename or "").name
         if Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
+        job_id = _create_job(course, name)
+        _update_job(job_id, stage="parsing", progress=20, message=f"正在保存并解析课件《{name}》...")
         dest = raw_dir / name
         dest.write_bytes(await f.read())
+        parsed_text = parse_courseware(dest)
         bg.add_task(
             bg_ingest_doc,
             name,
-            parse_courseware(dest),
+            parsed_text,
             provider_id,
             model_name,
             video_context,
             course,
+            job_id,
         )
         names.append(name)
-    return {"ingesting": names, "course": course}
+        job_ids.append(job_id)
+    return {"ingesting": names, "course": course, "job_ids": job_ids}
 
 
 @router.post("/wiki/ingest-note")
 def ingest_current_note(req: WikiNoteIngestReq, bg: BackgroundTasks):
     """将当前视频生成的笔记内容直接编译并入指定课程 Wiki"""
     resolve_llm(req.provider_id, req.model_name, role="compile")
+    label = f"视频笔记-{req.title}"
+    job_id = _create_job(req.course, label)
     bg.add_task(
         bg_ingest_doc,
-        f"视频笔记-{req.title}",
+        label,
         req.content,
         req.provider_id,
         req.model_name,
         "",
         req.course,
+        job_id,
     )
-    return {"ingesting": req.title, "course": req.course}
+    return {"ingesting": req.title, "course": req.course, "job_id": job_id}
+
+
+@router.get("/wiki/jobs")
+def list_ingest_jobs(course: str = Query(default="kcsm")):
+    """获取当前课程的课件自动摄入进度任务列表"""
+    with _jobs_lock:
+        items = [dict(j) for j in _ingest_jobs if j["course"].lower() == (course or "kcsm").lower()]
+    return {"jobs": items[:10]}
+
+
+@router.delete("/wiki/raw/{filename}")
+def delete_raw_file(filename: str, course: str = Query(default="kcsm")):
+    """删除 raw/ 中的原始课件并自动刷新总目录，方便重新上传触发重新摄入"""
+    _, raw_dir, _, _, log_file = _wiki_paths(course)
+    safe_name = Path(filename).name
+    p = (raw_dir / safe_name).resolve()
+    if not p.exists() or p.parent != raw_dir.resolve():
+        raise HTTPException(404, "原始课件不存在")
+    p.unlink()
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(log_file, "a", encoding="utf-8") as lf:
+        lf.write(f"- [{ts}] [DELETE-RAW] 删除原始课件《{safe_name}》\n")
+    regenerate_index(course=course)
+    return {"deleted": safe_name}
 
 
 @router.post("/vlm/ask-frame")

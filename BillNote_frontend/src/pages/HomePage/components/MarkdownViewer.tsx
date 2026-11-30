@@ -399,11 +399,25 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   }, [currentVerId, currentTask?.id])
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(selectedContent)
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(selectedContent)
+      } else {
+        // 局域网 HTTP (如 http://192.168.x.x) 下 navigator.clipboard 不可用，降级用 textarea + execCommand
+        const textarea = document.createElement('textarea')
+        textarea.value = selectedContent
+        textarea.style.position = 'fixed'
+        textarea.style.left = '-9999px'
+        document.body.appendChild(textarea)
+        textarea.focus()
+        textarea.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(textarea)
+        if (!ok) throw new Error('execCommand failed')
+      }
       setCopied(true)
-      toast.success('已复制到剪贴板')
+      toast.success('已复制当前章节笔记 Markdown')
       setTimeout(() => setCopied(false), 2000)
-    } catch (e) {
+    } catch {
       toast.error('复制失败')
     }
   }

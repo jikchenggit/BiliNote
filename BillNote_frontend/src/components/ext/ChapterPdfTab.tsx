@@ -105,7 +105,10 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                 accept=".pdf,.pptx,.md,.txt"
                 className="hidden"
                 disabled={uploading}
-                onChange={e => handleUploadChapterPdf(e.target.files)}
+                onChange={e => {
+                  handleUploadChapterPdf(e.target.files)
+                  e.target.value = ''
+                }}
               />
             </label>
 
