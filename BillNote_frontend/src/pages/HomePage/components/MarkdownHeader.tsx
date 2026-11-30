@@ -27,12 +27,8 @@ interface NoteHeaderProps {
   onCopy: () => void
   onDownload: () => void
   createAt?: string | Date
-  showTranscribe: boolean
-  setShowTranscribe: (show: boolean) => void
-  showChat?: false | 'half' | 'full'
-  setShowChat?: (mode: false | 'half' | 'full') => void
-  viewMode: 'preview' | 'map' | 'wiki'
-  setViewMode: (mode: 'preview' | 'map' | 'wiki') => void
+  rightTab: 'wiki' | 'chat' | 'map' | 'transcript'
+  setRightTab: (tab: 'wiki' | 'chat' | 'map' | 'transcript') => void
 }
 
 export function MarkdownHeader({
@@ -46,12 +42,8 @@ export function MarkdownHeader({
   onCopy,
   onDownload,
   createAt,
-  showTranscribe,
-  setShowTranscribe,
-  showChat,
-  setShowChat,
-  viewMode,
-  setViewMode,
+  rightTab,
+  setRightTab,
 }: NoteHeaderProps) {
   const [copied, setCopied] = useState(false)
 
@@ -129,114 +121,69 @@ export function MarkdownHeader({
         )}
       </div>
 
-      {/* 右侧操作按钮 */}
-      <div className="flex items-center gap-1">
+      {/* 右侧核心工作区切换（演进 Wiki / AI 对话 / 思维导图 / 原文参照） + 导出 */}
+      <div className="flex flex-wrap items-center gap-1">
+        <div className="mr-2 flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
+          <Button
+            onClick={() => setRightTab('wiki')}
+            variant={rightTab === 'wiki' ? 'default' : 'ghost'}
+            size="sm"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'wiki' ? 'bg-violet-600 text-white hover:bg-violet-700' : ''}`}
+          >
+            <BookOpen className="mr-1 h-3.5 w-3.5" />
+            <span>演进 Wiki</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('chat')}
+            variant={rightTab === 'chat' ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+          >
+            <MessageSquare className="mr-1 h-3.5 w-3.5" />
+            <span>AI 对话</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('map')}
+            variant={rightTab === 'map' ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+          >
+            <BrainCircuit className="mr-1 h-3.5 w-3.5" />
+            <span>思维导图</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('transcript')}
+            variant={rightTab === 'transcript' ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+          >
+            <span>原文参照</span>
+          </Button>
+        </div>
+
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
-                onClick={() => {
-                  setViewMode(viewMode === 'map' ? 'preview' : 'map')
-                }}
-                variant={viewMode === 'map' ? 'default' : 'ghost'}
-                size="sm"
-                className="h-8 px-2"
-              >
-                <BrainCircuit className="mr-1.5 h-4 w-4" />
-                <span className="text-sm">{viewMode === 'map' ? 'markdown' : '思维导图'}</span>
+              <Button onClick={handleCopy} variant="ghost" size="sm" className="h-7 px-2 text-xs">
+                <Copy className="mr-1 h-3.5 w-3.5" />
+                <span>{copied ? '已复制' : '复制'}</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>思维导图</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                onClick={() => {
-                  setViewMode(viewMode === 'wiki' ? 'preview' : 'wiki')
-                }}
-                variant={viewMode === 'wiki' ? 'default' : 'ghost'}
-                size="sm"
-                className="h-8 px-2"
-              >
-                <BookOpen className="mr-1.5 h-4 w-4" />
-                <span className="text-sm">演进 Wiki</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Karpathy 自演进课程 Wiki</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button onClick={handleCopy} variant="ghost" size="sm" className="h-8 px-2">
-                <Copy className="mr-1.5 h-4 w-4" />
-                <span className="text-sm">{copied ? '已复制' : '复制'}</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>复制内容</TooltipContent>
+            <TooltipContent>复制笔记 Markdown</TooltipContent>
           </Tooltip>
         </TooltipProvider>
 
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button onClick={onDownload} variant="ghost" size="sm" className="h-8 px-2">
-                <Download className="mr-1.5 h-4 w-4" />
-                <span className="text-sm">导出 Markdown</span>
+              <Button onClick={onDownload} variant="ghost" size="sm" className="h-7 px-2 text-xs">
+                <Download className="mr-1 h-3.5 w-3.5" />
+                <span>导出</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent>下载为 Markdown 文件</TooltipContent>
           </Tooltip>
         </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                onClick={() => {
-                  const next = !showTranscribe
-                  if (next) {
-                    if (viewMode !== 'preview') setViewMode('preview')
-                    if (setShowChat && showChat) setShowChat(false)
-                  }
-                  setShowTranscribe(next)
-                }}
-                variant={showTranscribe ? 'default' : 'ghost'}
-                size="sm"
-                className="h-8 px-2"
-              >
-                <span className="text-sm">原文参照</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>查看视频转写原文</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        {setShowChat && (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  onClick={() => {
-                    const next = showChat ? false : 'half'
-                    if (next) {
-                      if (viewMode !== 'preview') setViewMode('preview')
-                      if (showTranscribe) setShowTranscribe(false)
-                    }
-                    setShowChat(next)
-                  }}
-                  variant={showChat ? 'default' : 'ghost'}
-                  size="sm"
-                  className="h-8 px-2"
-                >
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  <span className="text-sm">AI 问答</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>基于 LLM Wiki 与笔记内容的 AI 问答</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
       </div>
     </div>
   )
