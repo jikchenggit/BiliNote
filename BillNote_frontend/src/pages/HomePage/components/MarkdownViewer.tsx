@@ -25,6 +25,9 @@ import TranscriptViewer from '@/pages/HomePage/components/transcriptViewer.tsx'
 import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent.tsx'
 import ChatPanel from '@/pages/HomePage/components/ChatPanel.tsx'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
+import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
+import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
+import { useChatStore } from '@/store/chatStore'
 
 interface VersionNote {
   ver_id: string
@@ -329,7 +332,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const isMultiVersion = Array.isArray(currentTask?.markdown)
   const [showTranscribe, setShowTranscribe] = useState(false)
   const [showChat, setShowChat] = useState<false | 'half' | 'full'>(false)
-  const [viewMode, setViewMode] = useState<'map' | 'preview'>('preview')
+  const [viewMode, setViewMode] = useState<'map' | 'preview' | 'wiki'>('preview')
+  const addChatMessage = useChatStore(state => state.addMessage)
   const svgRef = useRef<SVGSVGElement>(null)
 
   // 缓存 ReactMarkdown components，仅在 baseURL 变化时重建
@@ -477,7 +481,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         setViewMode={setViewMode}
       />
 
-      {viewMode === 'map' ? (
+      {viewMode === 'wiki' ? (
+        <div className="flex w-full flex-1 overflow-hidden bg-white">
+          <div className="h-full w-full">
+            <KarpathyWikiTab />
+          </div>
+        </div>
+      ) : viewMode === 'map' ? (
         <div className="flex w-full flex-1 overflow-hidden bg-white">
           <div className={'w-full'}>
             <MarkmapEditor
@@ -504,6 +514,25 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     audioMeta={currentTask?.audioMeta}
                     videoUrl={currentTask?.formData?.video_url}
                   />
+                  {currentTask && (
+                    <VideoCropPlayer
+                      videoUrl={currentTask.formData?.video_url}
+                      platform={currentTask.formData?.platform}
+                      lessonTitle={currentTask.audioMeta?.title || '课程视频'}
+                      transcript={currentTask.transcript}
+                      onAnswer={(question, answer) => {
+                        addChatMessage(currentTask.id, {
+                          role: 'user',
+                          content: `[框选视觉提问] ${question}`,
+                        })
+                        addChatMessage(currentTask.id, {
+                          role: 'assistant',
+                          content: answer,
+                        })
+                        setShowChat('half')
+                      }}
+                    />
+                  )}
                 </div>
                 <div className={'markdown-body w-full px-2'}>
                   <ReactMarkdown

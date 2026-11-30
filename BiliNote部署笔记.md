@@ -232,6 +232,153 @@ pnpm dev
 
 ---
 
+### 6. 使用本地 GPU（以 RTX 3090 为例）
+
+本项目只有 **本地 Faster-Whisper 转写** 会用到 GPU。后端通过 `torch.cuda.is_available()` 判断：为真则用 `cuda + float16`，否则自动回退 CPU（`app/utils/env_checker.py`、`app/transcriber/whisper.py`）。所以要点只有一个：==环境里要有「带 CUDA 的 torch」==，而默认依赖里没有 torch，需要额外安装。
+
+> [!info] 3090 的前提
+> RTX 3090（Ampere，24GB 显存）完全满足要求，可放心使用 `large-v3`。需要：
+> - 较新的 NVIDIA 驱动，`nvidia-smi` 能正常输出（驱动支持 CUDA ≥ 12.4）；
+> - **不需要**单独安装 CUDA Toolkit，torch 的 pip 包自带 CUDA 运行库；
+> - ctranslate2 4.6.0 需要 CUDA 12 + cuDNN 9，下面的步骤会由 torch 依赖一并装好。
+
+**① 安装带 CUDA 的 torch**
+
+先确认驱动：
+
+```bash
+nvidia-smi              # 能看到 GeForce RTX 3090 即可
+```
+
+*Linux*：PyPI 上的 torch 2.6.0 默认就是 CUDA 12.4 构建，直接装 `gpu` extra：
+
+```bash
+cd backend
+uv sync --python 3.11 --extra gpu
+```
+
+*Windows*：PyPI 上的 torch 是 **CPU 版**，必须从 PyTorch 官方源装 CUDA 版，并且之后==启动要加 `--no-sync`==，否则 `uv run` 会按锁文件把它换回 CPU 版：
+
+```powershell
+cd backend
+uv sync --python 3.11
+uv pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+uv run --no-sync python main.py
+```
+
+**② 验证 GPU 可用**
+
+```bash
+uv run --no-sync python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+# 期望：2.6.0+cu124 True NVIDIA GeForce RTX 3090
+```
+
+（Linux 上不用 `--no-sync`，直接 `uv run` 即可，下同。）
+
+**③ 在前端选择 GPU 转写**
+
+- 「设置 → 音频转写配置」→ 引擎选 **Faster Whisper（本地）**，模型可选 `large-v3`（首次会从 `HF_ENDPOINT` 下载约 3GB）。
+- 启动后端时日志出现 `CUDA 可用，使用 GPU` 即生效；转写时另开终端 `nvidia-smi` 应能看到 python 进程占用显存。
+
+> [!warning] Linux 上 `Could not load library libcudnn*` / `libcublas.so.12 not found`
+> ctranslate2 找不到 torch 自带的 CUDA 库时，需要把它们加入 `LD_LIBRARY_PATH`：
+> ```bash
+> export LD_LIBRARY_PATH=$(python3 - <<'EOF'
+> import os, nvidia.cublas.lib, nvidia.cudnn.lib
+> print(os.path.dirname(nvidia.cublas.lib.__file__) + ":" + os.path.dirname(nvidia.cudnn.lib.__file__))
+> EOF
+> ):$LD_LIBRARY_PATH
+> ```
+> 需在 `uv run python` 的同一环境里执行；用 systemd 时见下一节，直接写进 `Environment=`。
+
+> [!note] 说明
+> 以上命令基于仓库的依赖锁定（torch 2.6.0 / ctranslate2 4.6.0）整理，我没有在 3090 上实机跑过；若 `torch.cuda.is_available()` 为 `False`，优先检查驱动、是否装成了 CPU 版 torch（Windows 最常见）。
+
+### 7. 配置 systemd 守护进程（Linux）
+
+用 systemd 让后端开机自启、崩溃自动重启，并统一用 `journalctl` 看日志。以下假设：项目在 `/opt/BiliNote`，运行用户为 `bilinote`（可换成你自己的用户），已按上文执行过 `uv sync`。
+
+**① 固定 Python 并安装依赖（让 venv 路径可预期）**
+
+```bash
+cd /opt/BiliNote/backend
+uv sync --python 3.11 --extra gpu      # 没有 GPU 去掉 --extra gpu
+ls .venv/bin/python                    # 确认存在
+```
+
+**② 创建后端服务** `/etc/systemd/system/bilinote-backend.service`
+
+```ini
+[Unit]
+Description=BiliNote Backend (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bilinote
+Group=bilinote
+WorkingDirectory=/opt/BiliNote/backend
+# .env 在项目根目录；前面加 - 表示文件不存在也不报错
+EnvironmentFile=-/opt/BiliNote/.env
+Environment=PYTHONUNBUFFERED=1
+# 直接用 venv 里的 python，运行时不依赖 uv，也不会触发重新同步
+ExecStart=/opt/BiliNote/backend/.venv/bin/python main.py
+# 使用 GPU 时，让 ctranslate2 找到 torch 自带的 CUDA 库（路径中的 python3.11 要和 venv 一致；无 GPU 可删掉这行）
+Environment=LD_LIBRARY_PATH=/opt/BiliNote/backend/.venv/lib/python3.11/site-packages/nvidia/cublas/lib:/opt/BiliNote/backend/.venv/lib/python3.11/site-packages/nvidia/cudnn/lib
+Restart=on-failure
+RestartSec=5
+# 模型下载 / 大视频转写耗时长，放宽停止超时
+TimeoutStopSec=30
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+```
+
+> [!tip] 前置准备
+> ```bash
+> sudo useradd -r -m -s /usr/sbin/nologin bilinote          # 创建专用用户（已有用户可跳过）
+> sudo chown -R bilinote:bilinote /opt/BiliNote              # 后端要写数据库、截图、模型缓存
+> sudo apt install -y ffmpeg                                 # 后端依赖 ffmpeg
+> ```
+> 若 `.env` 里 `FFMPEG_BIN_PATH` 留空，需保证 `ffmpeg` 在 systemd 的 PATH 中（`/usr/bin/ffmpeg` 即可）。
+
+**③ 启用并查看状态**
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now bilinote-backend    # 开机自启并立即启动
+sudo systemctl status bilinote-backend          # 状态
+journalctl -u bilinote-backend -f               # 实时日志（应看到 CUDA 可用，使用 GPU）
+curl http://127.0.0.1:8483/api/sys_health       # 健康检查
+```
+
+常用管理：`sudo systemctl restart bilinote-backend`、`stop`、`disable`。更新代码后：`git pull && cd backend && uv sync --python 3.11 --extra gpu && sudo systemctl restart bilinote-backend`。
+
+**④ 前端：构建静态文件 + nginx 托管（生产推荐，无需为前端再建服务）**
+
+```bash
+cd /opt/BiliNote/BillNote_frontend
+pnpm install --frozen-lockfile
+DOCKER_BUILD=1 pnpm build                        # 产物在 dist/，与 Docker 镜像构建方式一致
+sudo mkdir -p /var/www/bilinote && sudo cp -r dist/* /var/www/bilinote/
+
+# 复用仓库自带的单机版 nginx 配置（/api、/static 已代理到 127.0.0.1:8483）
+sudo cp /opt/BiliNote/nginx/standalone.conf /etc/nginx/conf.d/bilinote.conf
+sudo sed -i 's#/usr/share/nginx/html#/var/www/bilinote#' /etc/nginx/conf.d/bilinote.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+访问 `http://服务器IP/`。若默认站点占用 80 端口，先删除 `/etc/nginx/sites-enabled/default`，或把配置里的 `listen 80;` 改成其它端口。
+
+> [!faq]- 服务起不来 / 反复重启怎么排查
+> - `journalctl -u bilinote-backend -n 100 --no-pager` 看报错。
+> - `status=203/EXEC`：`ExecStart` 路径不存在，确认 `.venv/bin/python` 已创建且运行用户有读取/执行权限。
+> - `Permission denied` 写数据库或模型目录：执行 `chown -R bilinote:bilinote /opt/BiliNote`。
+> - GPU 报 `libcudnn` / `libcublas` 找不到：核对 `LD_LIBRARY_PATH` 里的 `python3.11` 与 `ls .venv/lib/` 是否一致。
+> - 改了 `.env` 后需 `sudo systemctl restart bilinote-backend` 才会生效。
+
 ## 五、环境变量与核心配置速查
 
 配置文件为根目录 `.env`（由 `.env.example` 复制而来）：
@@ -249,9 +396,14 @@ pnpm dev
 | `HF_ENDPOINT` | `https://hf-mirror.com` | 运行时 | HuggingFace 模型下载源，默认走国内镜像；可改为 `https://huggingface.co` |
 | `FFMPEG_BIN_PATH` | 空 | 运行时 | Docker 已内置留空即可；源码部署若未配 PATH 可填绝对路径 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | 空 | 运行时 | 代理兜底配置（容器访问宿主机代理可用 `http://host.docker.internal:7890`） |
+| `DASHSCOPE_API_KEY` | 空 | 运行时 | 旁路二开模块（VLM 框选问答 & 演进 Wiki）使用的阿里云百炼 API Key；留空不影响原版启动 |
+| `VLM_MODEL` | `qwen3-vl-plus` | 运行时 | 框选截图视觉问答模型 |
+| `FAST_LLM` | `qwen-plus` | 运行时 | Wiki 导航问答与 Evolve 异步反哺模型 |
+| `DEEP_LLM` | `qwen-max` | 运行时 | 课件 Ingest 编译与 Lint 全局巡检模型 |
+| `WIKI_STORE_DIR` | `./data/wiki_store` | 运行时 | 自演进 Wiki 知识库落盘目录（Compose 默认挂载 `/app/data/wiki_store`） |
 
 > [!warning] 两类重要提醒
-> 1. **LLM API Key 不要写在 `.env` 里**：部署完成后请在前端「模型供应商」页面录入，系统会自动持久化到 SQLite 数据库。
+> 1. **原版 LLM API Key 请在前端录入**：部署完成后从「模型供应商」页面添加并持久化到 SQLite；唯有**旁路二开模块**（`/api/ext/*`）从 `.env` 读取 `DASHSCOPE_API_KEY`。
 > 2. **区分构建时与运行时变量**：修改 `VITE_*` 必须执行 `docker-compose build frontend && docker-compose up -d` 重新打包，仅 `restart` 不会生效；其他后端变量改完 `docker-compose up -d` 即可。
 
 ---
@@ -279,17 +431,69 @@ pnpm dev
 | 笔记视频截图 | `bilinote-static` → `/app/backend/static` | `./backend/static/screenshots/` |
 | Whisper 模型缓存 | `bilinote-models` → `/app/backend/models` | `./backend/models/` |
 | 上传的本地视频 | 容器内 `/app/backend/uploads` | `./backend/uploads/` |
+| 自演进 Wiki 知识库（`raw/`、`wiki/`） | `bilinote-data` → `/app/backend/data/wiki_store` | `./data/wiki_store/` → `/app/data/wiki_store` |
 
 **彻底重置（Compose 模式）：**
 
 ```bash
 docker-compose down
 rm -f backend/bili_note.db backend/config/transcriber.json
+# 如需一并清空自演进 Wiki，再执行：rm -rf data/wiki_store
 ```
 
 ---
 
-## 八、常见问题排查（FAQ）
+## 八、旁路扩展功能配置与使用（VLM 框选问答 + 自演进 Wiki）
+
+仓库已按低侵入旁路模式集成两项扩展能力：==1080p 视频暂停局部框选视觉问答（VLM）== 与 ==Karpathy 编译式自演进课程 Wiki==。
+
+### 1. 配置百炼 API Key
+
+在项目根目录 `.env` 中填入阿里云百炼密钥（支持 OpenAI 兼容协议，默认接入北京节点 `https://dashscope.aliyuncs.com/compatible-mode/v1`）：
+
+```env
+DASHSCOPE_API_KEY=sk-替换为你的阿里云百炼密钥
+VLM_MODEL=qwen3-vl-plus
+FAST_LLM=qwen-plus
+DEEP_LLM=qwen-max
+```
+
+> [!tip] 生效与反代说明
+> - 修改 `.env` 后重启后端生效：`docker-compose up -d`（systemd 部署执行 `sudo systemctl restart bilinote-backend`）。
+> - 单镜像部署可在 `docker run` 时通过 `-e DASHSCOPE_API_KEY=sk-...` 传入。
+> - 仓库内置 Nginx（`nginx/default.conf`、`nginx/standalone.conf`）已配置 `client_max_body_size 10G;`、`proxy_read_timeout 600s;` 及 `/uploads/` 同源反代（确保 `<video crossOrigin="anonymous">` 截图不跨域）。若外层还套了 **Lucky / 外层 Nginx** 反代，记得把外层的请求体大小限制同步调大或不限制。
+
+### 2. 日常使用流程
+
+1. **上传视频生成基础笔记与导图**
+   - 本地课程视频可直接上传 `.mp4`（可先配合 `pyVideoTrans` 生成字幕），原版流程照常生成图文笔记与右侧 **「思维导图」**。
+2. **提交课件构建初始 Wiki（Ingest）**
+   - 点击笔记顶部操作栏的 **「演进 Wiki」** 按钮切换到 Wiki 视图。
+   - 点击 **「上传课件(Ingest)」** 上传 `.pptx` / `.pdf` / `.md` / `.txt` 讲义；原件归档到 `wiki_store/raw/`，后台由 `qwen-max` 自动编译为带 `[[双链]]` 的词条写入 `wiki/pages/*.md` 并刷新 `index.md` 与 `log.md`。
+3. **暂停框选局部画面提问（VLM + 自动演进）**
+   - 在笔记详情页顶部展开 **「视频播放器 & 暂停框选视觉问答 (VLM)」**：
+     - 本地上传的任务会自动加载视频；
+     - 在线链接任务（B 站 / YouTube 等）也可点击右上角 **「加载本地视频」** 选择本机 `.mp4`。
+   - 播放到报错界面或关键板书处，点击 **「暂停框选提问」**，鼠标拖拽框选局部区域，输入问题后提交。
+   - 系统自动按原片物理分辨率裁切并携带当前时间点前后 ±30 秒字幕与相关 Wiki 词条调用 `qwen3-vl-plus` 解答；**回答会自动写入右侧「AI 问答」聊天面板并展开显示**，同时后台异步将有价值的排错经验反哺写入 Wiki 词条（Evolve）。
+4. **跨章节问答与一致性质检（Lint）**
+   - 在 **「演进 Wiki」** 底部输入框可直接跨章节提问（先读 `index.md` 定位词条再综合解答，并异步反哺）。
+   - 定期点击 **「Lint 自检」**，由 `qwen-max` 巡检词条矛盾并补齐悬空 `[[双链]]` 页面，所有变更记录在 **「演进日志」**（`log.md`）中。
+
+### 3. 旁路接口速查
+
+| 方法与路径 | 说明 |
+| :--- | :--- |
+| `POST /api/ext/wiki/ingest` | 上传 `.pptx` / `.pdf` / `.md` / `.txt` 课件并后台编译词条 |
+| `POST /api/ext/vlm/ask-frame` | 接收裁切图 Base64 + 时间戳 + 字幕上下文，调用 VLM 解答并异步反哺 Wiki |
+| `GET /api/ext/wiki/overview` | 获取 `index.md`、`log.md`、词条列表与原始课件列表 |
+| `GET /api/ext/wiki/page/{slug}` | 读取指定 Wiki 词条 Markdown 正文 |
+| `POST /api/ext/wiki/query` | Index-First 跨章节导航问答并异步反哺 |
+| `POST /api/ext/wiki/lint` | 触发全局一致性巡检与悬空词条补全 |
+
+---
+
+## 九、常见问题排查（FAQ）
 
 > [!faq]- 1. 国内 `docker-compose build` 拉取基础镜像超时（`dial tcp ... i/o timeout`）
 > 三种解决方案（按推荐顺序）：

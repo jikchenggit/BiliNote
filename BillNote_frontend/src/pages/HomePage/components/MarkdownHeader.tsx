@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Copy, Download, BrainCircuit, MessageSquare } from 'lucide-react'
+import { Copy, Download, BrainCircuit, MessageSquare, BookOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -27,9 +27,12 @@ interface NoteHeaderProps {
   onCopy: () => void
   onDownload: () => void
   createAt?: string | Date
+  showTranscribe: boolean
   setShowTranscribe: (show: boolean) => void
   showChat?: false | 'half' | 'full'
   setShowChat?: (mode: false | 'half' | 'full') => void
+  viewMode: 'preview' | 'map' | 'wiki'
+  setViewMode: (mode: 'preview' | 'map' | 'wiki') => void
 }
 
 export function MarkdownHeader({
@@ -133,17 +136,35 @@ export function MarkdownHeader({
             <TooltipTrigger asChild>
               <Button
                 onClick={() => {
-                  setViewMode(viewMode == 'preview' ? 'map' : 'preview')
+                  setViewMode(viewMode === 'map' ? 'preview' : 'map')
                 }}
-                variant="ghost"
+                variant={viewMode === 'map' ? 'default' : 'ghost'}
                 size="sm"
                 className="h-8 px-2"
               >
                 <BrainCircuit className="mr-1.5 h-4 w-4" />
-                <span className="text-sm">{viewMode == 'preview' ? '思维导图' : 'markdown'}</span>
+                <span className="text-sm">{viewMode === 'map' ? 'markdown' : '思维导图'}</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent>思维导图</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                onClick={() => {
+                  setViewMode(viewMode === 'wiki' ? 'preview' : 'wiki')
+                }}
+                variant={viewMode === 'wiki' ? 'default' : 'ghost'}
+                size="sm"
+                className="h-8 px-2"
+              >
+                <BookOpen className="mr-1.5 h-4 w-4" />
+                <span className="text-sm">演进 Wiki</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Karpathy 自演进课程 Wiki</TooltipContent>
           </Tooltip>
         </TooltipProvider>
         <TooltipProvider>
