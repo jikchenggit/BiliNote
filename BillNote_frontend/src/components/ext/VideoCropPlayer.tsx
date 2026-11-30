@@ -174,6 +174,11 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
 
       {playableSrc ? (
         <div className="relative flex min-h-0 flex-1 flex-col bg-black">
+          <style>{`
+            .bilinote-fs-video::-webkit-media-controls-fullscreen-button {
+              display: none !important;
+            }
+          `}</style>
           <video
             ref={videoRef}
             src={playableSrc}
@@ -196,18 +201,18 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                 }),
               )
             }}
-            className="min-h-0 w-full flex-1 object-contain"
+            className="bilinote-fs-video min-h-0 w-full flex-1 object-contain"
           />
 
-          {/* 全屏视频时：右下角悬浮跟随思维导图小窗 */}
-          {isFullscreen && markdown && (
+          {/* 全屏视频时：右上角悬浮跟随思维导图小窗 */}
+          {isFullscreen && (
             showMiniMap ? (
               <div
-                className={`absolute right-4 bottom-20 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 shadow-2xl transition-all ${
-                  miniMapLarge ? 'h-[380px] w-[580px]' : 'h-[250px] w-[390px]'
-                } ${miniMapTranslucent ? 'bg-white/88 backdrop-blur-md' : 'bg-white'}`}
+                className={`absolute top-4 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 shadow-2xl transition-all ${
+                  miniMapLarge ? 'h-[400px] w-[600px]' : 'h-[270px] w-[420px]'
+                } ${miniMapTranslucent ? 'bg-white/90 backdrop-blur-md' : 'bg-white'}`}
               >
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/90 px-2.5 py-1.5 text-xs text-slate-800">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/95 px-2.5 py-1.5 text-xs text-slate-800">
                   <div className="flex items-center gap-1.5 font-semibold text-blue-700">
                     <BrainCircuit className="h-3.5 w-3.5" />
                     <span>思维导图 · 实时跟随</span>
@@ -244,14 +249,20 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                   </div>
                 </div>
                 <div className="min-h-0 flex-1 overflow-hidden">
-                  <MarkmapEditor value={markdown} height="100%" compactOverlay />
+                  {markdown ? (
+                    <MarkmapEditor value={markdown} height="100%" compactOverlay />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                      当前章节暂无思维导图内容
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => setShowMiniMap(true)}
-                className="absolute right-4 bottom-20 z-30 flex items-center gap-1.5 rounded-full border border-blue-400/60 bg-slate-900/85 px-3 py-1.5 text-xs font-medium text-blue-200 shadow-lg backdrop-blur-md hover:bg-slate-800"
+                className="absolute top-4 right-4 z-30 flex items-center gap-1.5 rounded-full border border-blue-400/60 bg-slate-900/85 px-3 py-1.5 text-xs font-medium text-blue-200 shadow-lg backdrop-blur-md hover:bg-slate-800"
               >
                 <BrainCircuit className="h-3.5 w-3.5 text-blue-400" />
                 <span>展开思维导图</span>
