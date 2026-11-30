@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Video, ChevronDown, ChevronUp, FolderOpen } from 'lucide-react'
+import { Video, FolderOpen } from 'lucide-react'
 import { FrameCropOverlay } from '@/components/ext/FrameCropOverlay'
 import type { Transcript } from '@/store/taskStore'
 
@@ -39,11 +39,6 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   const [localBlobUrl, setLocalBlobUrl] = useState('')
   const resolvedUrl = useMemo(() => resolvePlayableUrl(videoUrl, platform), [videoUrl, platform])
   const playableSrc = localBlobUrl || resolvedUrl
-  const [expanded, setExpanded] = useState<boolean>(() => Boolean(resolvedUrl))
-
-  useEffect(() => {
-    if (resolvedUrl) setExpanded(true)
-  }, [resolvedUrl])
 
   useEffect(() => {
     return () => {
@@ -56,7 +51,10 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
     if (!segments?.length) return ''
     return segments
       .filter(s => s.end >= sec - 30 && s.start <= sec + 30)
-      .map(s => `[${Math.floor(s.start / 60)}:${String(Math.floor(s.start % 60)).padStart(2, '0')}] ${s.text}`)
+      .map(
+        s =>
+          `[${Math.floor(s.start / 60)}:${String(Math.floor(s.start % 60)).padStart(2, '0')}] ${s.text}`,
+      )
       .join('\n')
   }
 
@@ -65,68 +63,57 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
     if (!file) return
     if (localBlobUrl) URL.revokeObjectURL(localBlobUrl)
     setLocalBlobUrl(URL.createObjectURL(file))
-    setExpanded(true)
   }
 
   return (
-    <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded(v => !v)}
-          className="flex items-center gap-1.5 text-sm font-medium text-slate-700 hover:text-slate-900"
-        >
-          <Video className="h-4 w-4 text-amber-600" />
-          <span>视频播放器 &amp; 暂停框选视觉问答 (VLM)</span>
-          {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </button>
-
-        <div className="flex items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100">
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span>{playableSrc ? '切换本地视频' : '加载本地视频'}</span>
-            <input
-              type="file"
-              accept="video/*"
-              className="hidden"
-              onChange={handlePickLocalVideo}
-            />
-          </label>
+    <div className="flex h-full w-full flex-col bg-slate-950 text-white">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-100">
+          <Video className="h-4 w-4 shrink-0 text-amber-500" />
+          <span className="truncate">{lessonTitle || '视频播放器 & 暂停框选视觉问答 (VLM)'}</span>
         </div>
+
+        <label className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700">
+          <FolderOpen className="h-3.5 w-3.5" />
+          <span>{playableSrc ? '切换本地视频' : '加载本地视频'}</span>
+          <input
+            type="file"
+            accept="video/*"
+            className="hidden"
+            onChange={handlePickLocalVideo}
+          />
+        </label>
       </div>
 
-      {expanded && (
-        <div className="mt-3">
-          {playableSrc ? (
-            <>
-              <div className="relative overflow-hidden rounded bg-black">
-                <video
-                  ref={videoRef}
-                  src={playableSrc}
-                  controls
-                  crossOrigin="anonymous"
-                  className="max-h-[420px] w-full"
-                />
-                <div className="mt-2">
-                  <FrameCropOverlay
-                    videoRef={videoRef}
-                    lessonTitle={lessonTitle}
-                    providerId={providerId}
-                    modelName={modelName}
-                    getNearbySubtitle={getNearbySubtitle}
-                    onAnswer={onAnswer}
-                  />
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="rounded border border-dashed border-slate-300 bg-white p-4 text-center text-xs text-slate-500">
-              当前任务为在线视频链接，点击右上角「加载本地视频」选择本地 .mp4 文件即可启用暂停框选提问。
-            </div>
-          )}
+      {playableSrc ? (
+        <div className="relative flex min-h-0 flex-1 flex-col bg-black">
+          <video
+            ref={videoRef}
+            src={playableSrc}
+            controls
+            crossOrigin="anonymous"
+            className="min-h-0 w-full flex-1 object-contain"
+          />
+          <div className="shrink-0 border-t border-slate-800 bg-slate-900 px-3 py-2">
+            <FrameCropOverlay
+              videoRef={videoRef}
+              lessonTitle={lessonTitle}
+              providerId={providerId}
+              modelName={modelName}
+              getNearbySubtitle={getNearbySubtitle}
+              onAnswer={onAnswer}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-slate-950 p-6 text-center text-sm text-slate-400">
+          <Video className="h-10 w-10 text-slate-600" />
+          <p>当前任务为在线视频链接</p>
+          <p className="text-xs text-slate-500">
+            点击右上角「加载本地视频」选择本机 .mp4 即可全屏播放并启用暂停框选提问
+          </p>
         </div>
       )}
     </div>
   )
 }
-

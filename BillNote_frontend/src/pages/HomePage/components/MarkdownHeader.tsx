@@ -27,8 +27,8 @@ interface NoteHeaderProps {
   onCopy: () => void
   onDownload: () => void
   createAt?: string | Date
-  rightTab: 'wiki' | 'chat' | 'map' | 'transcript'
-  setRightTab: (tab: 'wiki' | 'chat' | 'map' | 'transcript') => void
+  rightTab: 'wiki' | 'chat' | 'note' | 'map' | 'transcript'
+  setRightTab: (tab: 'wiki' | 'chat' | 'note' | 'map' | 'transcript') => void
 }
 
 export function MarkdownHeader({
@@ -141,6 +141,14 @@ export function MarkdownHeader({
           >
             <MessageSquare className="mr-1 h-3.5 w-3.5" />
             <span>AI 对话</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('note')}
+            variant={rightTab === 'note' ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+          >
+            <span>笔记正文</span>
           </Button>
           <Button
             onClick={() => setRightTab('map')}

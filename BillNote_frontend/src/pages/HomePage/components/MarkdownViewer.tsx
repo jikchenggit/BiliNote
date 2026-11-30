@@ -331,7 +331,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const taskStatus = currentTask?.status || 'PENDING'
   const retryTask = useTaskStore.getState().retryTask
   const isMultiVersion = Array.isArray(currentTask?.markdown)
-  const [rightTab, setRightTab] = useState<'wiki' | 'chat' | 'map' | 'transcript'>('wiki')
+  const [rightTab, setRightTab] = useState<'wiki' | 'chat' | 'note' | 'map' | 'transcript'>('wiki')
   const [chatFull, setChatFull] = useState(false)
   const addChatMessage = useChatStore(state => state.addMessage)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -491,67 +491,42 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       ) : (
         <div className="flex-1 overflow-hidden bg-white">
           <ResizablePanelGroup direction="horizontal" className="h-full w-full">
-            {/* 左主区：视频播放（含暂停框选 VLM） + 笔记正文 */}
-            <ResizablePanel defaultSize={46} minSize={28}>
-              <ScrollArea className="h-full w-full">
-                <div className="p-3">
-                  {currentTask && (
-                    <VideoCropPlayer
-                      videoUrl={currentTask.formData?.video_url}
-                      platform={currentTask.formData?.platform}
-                      lessonTitle={currentTask.audioMeta?.title || '课程视频'}
-                      providerId={currentTask.formData?.provider_id}
-                      modelName={currentTask.formData?.model_name}
-                      transcript={currentTask.transcript}
-                      onAnswer={(question, answer) => {
-                        addChatMessage(currentTask.id, {
-                          role: 'user',
-                          content: `[框选视觉提问] ${question}`,
-                        })
-                        addChatMessage(currentTask.id, {
-                          role: 'assistant',
-                          content: answer,
-                        })
-                        setChatFull(false)
-                        setRightTab('chat')
-                      }}
-                    />
-                  )}
-
-                  <VideoBanner
-                    audioMeta={currentTask?.audioMeta}
-                    videoUrl={currentTask?.formData?.video_url}
+            {/* 左主区：全高视频播放器（含暂停框选 VLM） */}
+            <ResizablePanel defaultSize={48} minSize={28}>
+              <div className="h-full w-full overflow-hidden">
+                {currentTask ? (
+                  <VideoCropPlayer
+                    videoUrl={currentTask.formData?.video_url}
+                    platform={currentTask.formData?.platform}
+                    lessonTitle={currentTask.audioMeta?.title || '课程视频'}
+                    providerId={currentTask.formData?.provider_id}
+                    modelName={currentTask.formData?.model_name}
+                    transcript={currentTask.transcript}
+                    onAnswer={(question, answer) => {
+                      addChatMessage(currentTask.id, {
+                        role: 'user',
+                        content: `[框选视觉提问] ${question}`,
+                      })
+                      addChatMessage(currentTask.id, {
+                        role: 'assistant',
+                        content: answer,
+                      })
+                      setChatFull(false)
+                      setRightTab('chat')
+                    }}
                   />
-
-                  {selectedContent && selectedContent !== 'loading' && selectedContent !== 'empty' ? (
-                    <div className="markdown-body w-full px-1">
-                      <ReactMarkdown
-                        remarkPlugins={remarkPlugins}
-                        rehypePlugins={rehypePlugins}
-                        components={markdownComponents}
-                      >
-                        {selectedContent.replace(/^>\s*来源链接：[^\n]*\n*/m, '')}
-                      </ReactMarkdown>
-                    </div>
-                  ) : (
-                    <div className="flex py-16 items-center justify-center">
-                      <div className="w-[300px] text-center">
-                        <div className="bg-primary-light mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
-                          <ArrowRight className="text-primary h-6 w-6" />
-                        </div>
-                        <p className="mb-1 text-sm text-neutral-600">点击左侧「新建笔记」开始生成</p>
-                        <p className="text-xs text-neutral-500">支持本地视频、哔哩哔哩、YouTube 等</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </ScrollArea>
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sm text-slate-400">
+                    点击左侧「新建笔记」上传或输入视频链接
+                  </div>
+                )}
+              </div>
             </ResizablePanel>
 
             <ResizableHandle withHandle />
 
-            {/* 右主区：演进 Wiki / AI 对话 / 思维导图 / 原文参照 */}
-            <ResizablePanel defaultSize={54} minSize={32}>
+            {/* 右主区：演进 Wiki / AI 对话 / 笔记正文 / 思维导图 / 原文参照 */}
+            <ResizablePanel defaultSize={52} minSize={32}>
               <div className="h-full w-full overflow-hidden">
                 {rightTab === 'wiki' && (
                   <KarpathyWikiTab
@@ -567,6 +542,36 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     mode="half"
                     onModeChange={m => setChatFull(m === 'full')}
                   />
+                )}
+                {rightTab === 'note' && (
+                  <ScrollArea className="h-full w-full">
+                    <div className="p-4">
+                      <VideoBanner
+                        audioMeta={currentTask?.audioMeta}
+                        videoUrl={currentTask?.formData?.video_url}
+                      />
+                      {selectedContent && selectedContent !== 'loading' && selectedContent !== 'empty' ? (
+                        <div className="markdown-body w-full">
+                          <ReactMarkdown
+                            remarkPlugins={remarkPlugins}
+                            rehypePlugins={rehypePlugins}
+                            components={markdownComponents}
+                          >
+                            {selectedContent.replace(/^>\s*来源链接：[^\n]*\n*/m, '')}
+                          </ReactMarkdown>
+                        </div>
+                      ) : (
+                        <div className="flex py-16 items-center justify-center">
+                          <div className="w-[300px] text-center">
+                            <div className="bg-primary-light mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
+                              <ArrowRight className="text-primary h-6 w-6" />
+                            </div>
+                            <p className="mb-1 text-sm text-neutral-600">暂无笔记正文</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </ScrollArea>
                 )}
                 {rightTab === 'map' && (
                   <MarkmapEditor
