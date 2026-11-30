@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Download, ExternalLink, FileText, Upload, Unlink } from 'lucide-react'
+import { Download, ExternalLink, FileText, Upload, Unlink, MoveHorizontal } from 'lucide-react'
 import { useCourseStore } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 
@@ -26,6 +26,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   const [rawFiles, setRawFiles] = useState<string[]>([])
   const [uploading, setUploading] = useState(false)
   const [textPreview, setTextPreview] = useState('')
+  const [fitReloadKey, setFitReloadKey] = useState(0)
 
   const courseQs = `course=${encodeURIComponent(courseName)}`
 
@@ -139,6 +140,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
   const fileUrl = `/api/ext/wiki/raw/${encodeURIComponent(boundFile)}?${courseQs}`
   const isPdf = boundFile.toLowerCase().endsWith('.pdf')
+  const pdfEmbedUrl = `${fileUrl}#view=FitH&navpanes=0`
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-slate-100">
@@ -147,6 +149,17 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
           {boundFile}
         </span>
         <div className="flex shrink-0 items-center gap-1">
+          {isPdf && (
+            <button
+              type="button"
+              onClick={() => setFitReloadKey(k => k + 1)}
+              title="重新适应当前窗口宽度"
+              className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+            >
+              <MoveHorizontal className="h-3 w-3" />
+              <span>适应宽度</span>
+            </button>
+          )}
           <a
             href={fileUrl}
             target="_blank"
@@ -179,7 +192,12 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
       </div>
 
       {isPdf ? (
-        <iframe src={fileUrl} title={boundFile} className="h-full w-full flex-1 border-0" />
+        <iframe
+          key={`${boundFile}-${fitReloadKey}`}
+          src={pdfEmbedUrl}
+          title={boundFile}
+          className="h-full w-full flex-1 border-0"
+        />
       ) : (
         <pre className="flex-1 overflow-auto whitespace-pre-wrap bg-white p-4 text-xs leading-6 text-slate-700">
           {textPreview || '正在加载课件内容...'}

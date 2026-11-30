@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Video, FolderOpen } from 'lucide-react'
+import {
+  Video,
+  FolderOpen,
+  Maximize2,
+  Minimize2,
+  BrainCircuit,
+  ChevronDown,
+  Expand,
+  Shrink,
+} from 'lucide-react'
 import { FrameCropOverlay } from '@/components/ext/FrameCropOverlay'
+import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent.tsx'
 import type { Transcript } from '@/store/taskStore'
 
 interface VideoCropPlayerProps {
@@ -11,6 +21,7 @@ interface VideoCropPlayerProps {
   providerId?: string
   modelName?: string
   transcript?: Transcript
+  markdown?: string
   onAnswer: (question: string, answer: string, previewB64: string) => void
 }
 
@@ -35,13 +46,43 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   providerId,
   modelName,
   transcript,
+  markdown = '',
   onAnswer,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const lastEmitRef = useRef<number>(0)
   const [localBlobUrl, setLocalBlobUrl] = useState('')
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [showMiniMap, setShowMiniMap] = useState(true)
+  const [miniMapLarge, setMiniMapLarge] = useState(false)
+  const [miniMapTranslucent, setMiniMapTranslucent] = useState(true)
+
   const resolvedUrl = useMemo(() => resolvePlayableUrl(videoUrl, platform), [videoUrl, platform])
   const playableSrc = localBlobUrl || resolvedUrl
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsEl = document.fullscreenElement
+      setIsFullscreen(Boolean(fsEl && containerRef.current && fsEl === containerRef.current))
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  const toggleContainerFullscreen = async () => {
+    const el = containerRef.current
+    if (!el) return
+    try {
+      if (document.fullscreenElement === el) {
+        await document.exitFullscreen()
+      } else {
+        await el.requestFullscreen()
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     const onSeek = (e: Event) => {
@@ -81,23 +122,54 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   }
 
   return (
-    <div className="flex h-full w-full flex-col bg-slate-950 text-white">
+    <div ref={containerRef} className="flex h-full w-full flex-col bg-slate-950 text-white">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-100">
           <Video className="h-4 w-4 shrink-0 text-amber-500" />
           <span className="truncate">{lessonTitle || '视频播放器 & 暂停框选视觉问答 (VLM)'}</span>
         </div>
 
-        <label className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700">
-          <FolderOpen className="h-3.5 w-3.5" />
-          <span>{playableSrc ? '切换本地视频' : '加载本地视频'}</span>
-          <input
-            type="file"
-            accept="video/*"
-            className="hidden"
-            onChange={handlePickLocalVideo}
-          />
-        </label>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {playableSrc && (
+            <button
+              type="button"
+              onClick={toggleContainerFullscreen}
+              title={
+                isFullscreen
+                  ? '退出全屏 (Esc)'
+                  : '进入全屏模式并在右下角同步展示跟随式思维导图（也可双击视频画面）'
+              }
+              className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                isFullscreen
+                  ? 'border-blue-500 bg-blue-600 text-white hover:bg-blue-700'
+                  : 'border-indigo-500/60 bg-indigo-600/20 text-indigo-200 hover:bg-indigo-600/40'
+              }`}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span>退出全屏</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span>全屏+导图</span>
+                </>
+              )}
+            </button>
+          )}
+
+          <label className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700">
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>{playableSrc ? '切换本地视频' : '加载本地视频'}</span>
+            <input
+              type="file"
+              accept="video/*"
+              className="hidden"
+              onChange={handlePickLocalVideo}
+            />
+          </label>
+        </div>
       </div>
 
       {playableSrc ? (
@@ -106,7 +178,12 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             ref={videoRef}
             src={playableSrc}
             controls
+            controlsList="nofullscreen"
             crossOrigin="anonymous"
+            onDoubleClick={e => {
+              e.preventDefault()
+              toggleContainerFullscreen()
+            }}
             onTimeUpdate={() => {
               const v = videoRef.current
               if (!v) return
@@ -122,6 +199,67 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             }}
             className="min-h-0 w-full flex-1 object-contain"
           />
+
+          {/* 全屏视频时：右下角悬浮跟随思维导图小窗 */}
+          {isFullscreen && markdown && (
+            showMiniMap ? (
+              <div
+                className={`absolute right-4 bottom-20 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 shadow-2xl transition-all ${
+                  miniMapLarge ? 'h-[380px] w-[580px]' : 'h-[250px] w-[390px]'
+                } ${miniMapTranslucent ? 'bg-white/88 backdrop-blur-md' : 'bg-white'}`}
+              >
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/90 px-2.5 py-1.5 text-xs text-slate-800">
+                  <div className="flex items-center gap-1.5 font-semibold text-blue-700">
+                    <BrainCircuit className="h-3.5 w-3.5" />
+                    <span>思维导图 · 实时跟随</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setMiniMapTranslucent(v => !v)}
+                      title="切换半透明 / 实体背景"
+                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-200/80"
+                    >
+                      {miniMapTranslucent ? '半透' : '实体'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMiniMapLarge(v => !v)}
+                      title={miniMapLarge ? '缩小导图小窗' : '放大导图小窗'}
+                      className="rounded p-1 text-slate-600 hover:bg-slate-200/80"
+                    >
+                      {miniMapLarge ? (
+                        <Shrink className="h-3.5 w-3.5" />
+                      ) : (
+                        <Expand className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowMiniMap(false)}
+                      title="收起导图小窗"
+                      className="rounded p-1 text-slate-600 hover:bg-slate-200/80"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <MarkmapEditor value={markdown} height="100%" compactOverlay />
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowMiniMap(true)}
+                className="absolute right-4 bottom-20 z-30 flex items-center gap-1.5 rounded-full border border-blue-400/60 bg-slate-900/85 px-3 py-1.5 text-xs font-medium text-blue-200 shadow-lg backdrop-blur-md hover:bg-slate-800"
+              >
+                <BrainCircuit className="h-3.5 w-3.5 text-blue-400" />
+                <span>展开思维导图</span>
+              </button>
+            )
+          )}
+
           <div className="shrink-0 border-t border-slate-800 bg-slate-900 px-3 py-2">
             <FrameCropOverlay
               videoRef={videoRef}

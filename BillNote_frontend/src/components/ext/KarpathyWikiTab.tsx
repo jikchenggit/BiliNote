@@ -34,6 +34,7 @@ import {
   HelpCircle,
   Pause,
   Play,
+  XCircle,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -309,7 +310,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   // 当存在进行中的摄入任务时每 2 秒自动轮询进度
   useEffect(() => {
     const hasRunning = jobs.some(
-      j => j.stage !== 'done' && j.stage !== 'failed' && j.stage !== 'paused',
+      j =>
+        j.stage !== 'done' &&
+        j.stage !== 'failed' &&
+        j.stage !== 'paused' &&
+        j.stage !== 'cancelled',
     )
     if (!hasRunning) return
     const timer = setInterval(fetchJobs, 2000)
@@ -320,6 +325,17 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     const action = job.stage === 'paused' ? 'resume' : 'pause'
     try {
       await fetch(`/api/ext/wiki/jobs/${encodeURIComponent(job.id)}/${action}`, {
+        method: 'POST',
+      })
+      await fetchJobs()
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleCancelJob = async (job: IngestJob) => {
+    try {
+      await fetch(`/api/ext/wiki/jobs/${encodeURIComponent(job.id)}/cancel`, {
         method: 'POST',
       })
       await fetchJobs()
@@ -1073,6 +1089,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                     ) : job.stage === 'failed' ? (
                       <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                    ) : job.stage === 'cancelled' ? (
+                      <XCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                     ) : job.stage === 'paused' ? (
                       <Pause className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                     ) : (
@@ -1081,30 +1099,44 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     <span className="truncate">{job.filename}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {isAdmin && job.stage !== 'done' && job.stage !== 'failed' && (
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePauseJob(job)}
-                        title={job.stage === 'paused' ? '继续该课件摄入' : '暂停该课件摄入'}
-                        className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                          job.stage === 'paused'
-                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                            : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                        }`}
-                      >
-                        {job.stage === 'paused' ? (
-                          <>
-                            <Play className="h-2.5 w-2.5" />
-                            <span>继续摄入</span>
-                          </>
-                        ) : (
-                          <>
-                            <Pause className="h-2.5 w-2.5" />
-                            <span>暂停摄入</span>
-                          </>
-                        )}
-                      </button>
-                    )}
+                    {isAdmin &&
+                      job.stage !== 'done' &&
+                      job.stage !== 'failed' &&
+                      job.stage !== 'cancelled' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePauseJob(job)}
+                            title={job.stage === 'paused' ? '继续该课件摄入' : '暂停该课件摄入'}
+                            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                              job.stage === 'paused'
+                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            }`}
+                          >
+                            {job.stage === 'paused' ? (
+                              <>
+                                <Play className="h-2.5 w-2.5" />
+                                <span>继续</span>
+                              </>
+                            ) : (
+                              <>
+                                <Pause className="h-2.5 w-2.5" />
+                                <span>暂停</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCancelJob(job)}
+                            title="彻底取消该摄入任务（不再写入 Wiki）"
+                            className="inline-flex items-center gap-0.5 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-600 transition-colors hover:bg-red-100"
+                          >
+                            <XCircle className="h-2.5 w-2.5" />
+                            <span>取消摄入</span>
+                          </button>
+                        </>
+                      )}
                     <span className="font-mono text-[11px] text-slate-500">
                       {job.progress}% · {job.updated_at}
                     </span>
@@ -1115,11 +1147,13 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     className={`h-full rounded-full transition-all duration-300 ${
                       job.stage === 'failed'
                         ? 'bg-red-500'
-                        : job.stage === 'done'
-                          ? 'bg-emerald-500'
-                          : job.stage === 'paused'
-                            ? 'bg-amber-500'
-                            : 'bg-violet-600'
+                        : job.stage === 'cancelled'
+                          ? 'bg-slate-400'
+                          : job.stage === 'done'
+                            ? 'bg-emerald-500'
+                            : job.stage === 'paused'
+                              ? 'bg-amber-500'
+                              : 'bg-violet-600'
                     }`}
                     style={{ width: `${job.progress}%` }}
                   />
@@ -1186,7 +1220,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               </div>
             </div>
             <iframe
-              src={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}?${courseQs}`}
+              src={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}?${courseQs}#view=FitH&navpanes=0`}
               title={activeView.filename}
               className="h-full w-full flex-1 border-0"
             />

@@ -489,6 +489,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const isMultiVersion = Array.isArray(currentTask?.markdown)
   const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments'>('wiki')
   const [rightFull, setRightFull] = useState(false)
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false)
   const addChatMessage = useChatStore(state => state.addMessage)
   const courses = useCourseStore(state => state.courses)
   const activeCourseId = useCourseStore(state => state.activeCourseId)
@@ -937,8 +938,12 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         <div className="flex-1 overflow-hidden bg-white">
           <ResizablePanelGroup direction="horizontal" className="h-full w-full">
             {/* 左主区：全高视频播放器（含暂停框选 VLM） */}
-            <ResizablePanel defaultSize={68} minSize={30}>
-              <div className="h-full w-full overflow-hidden">
+            <ResizablePanel defaultSize={68} minSize={20}>
+              <div
+                className={`h-full w-full overflow-hidden ${
+                  isDraggingSplit ? 'pointer-events-none select-none' : ''
+                }`}
+              >
                 {currentTask ? (
                   <VideoCropPlayer
                     videoUrl={currentTask.formData?.video_url}
@@ -948,6 +953,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     providerId={currentTask.formData?.provider_id}
                     modelName={currentTask.formData?.model_name}
                     transcript={currentTask.transcript}
+                    markdown={selectedContent}
                     onAnswer={(question, answer) => {
                       addChatMessage(currentTask.id, {
                         role: 'user',
@@ -969,11 +975,19 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               </div>
             </ResizablePanel>
 
-            <ResizableHandle withHandle />
+            <ResizableHandle
+              withHandle
+              onDragging={dragging => setIsDraggingSplit(dragging)}
+              className="w-1.5 bg-slate-200 transition-colors hover:bg-blue-400 active:bg-blue-500"
+            />
 
             {/* 右主区：配套 PDF / 思维导图 / 演进 Wiki / AI 对话 / 笔记正文 / 原文参照 */}
-            <ResizablePanel defaultSize={32} minSize={22}>
-              <div className="h-full w-full overflow-hidden">
+            <ResizablePanel defaultSize={32} minSize={20}>
+              <div
+                className={`h-full w-full overflow-hidden ${
+                  isDraggingSplit ? 'pointer-events-none select-none' : ''
+                }`}
+              >
                 {rightTab === 'pdf' && currentTask && (
                   <ChapterPdfTab
                     taskId={currentTask.id}

@@ -247,7 +247,7 @@ export interface MarkmapEditorProps {
   /** 要渲染的 Markdown 文本 */
   value: string
   /** 内容变化时的回调 */
-  onChange: (value: string) => void
+  onChange?: (value: string) => void
   /** Toolbar 上要展示的 item id 列表，默认使用 Toolbar.defaultItems */
   toolbarItems?: string[]
   /** 自定义按钮列表，会依次注册 */
@@ -256,6 +256,8 @@ export interface MarkmapEditorProps {
   height?: string
   /** 文档标题，用于导出HTML时的文件名 */
   title?: string
+  /** 全屏视频右下角悬浮小窗模式（隐藏导出按钮，紧凑布局） */
+  compactOverlay?: boolean
 }
 
 export default function MarkmapEditor({
@@ -265,6 +267,7 @@ export default function MarkmapEditor({
   customButtons = [],
   height = '600px',
   title = 'mindmap',
+  compactOverlay = false,
 }: MarkmapEditorProps) {
   const svgRef = useRef<SVGSVGElement>(null)
   const mmRef = useRef<Markmap | undefined>()
@@ -762,58 +765,60 @@ export default function MarkmapEditor({
       )}
 
       {/* 全屏/退出全屏 按钮 */}
-      <div className="absolute top-2 right-2 z-20 flex space-x-2">
-        <button
-          onClick={exportXMind}
-          className="rounded p-1 hover:bg-gray-200"
-          title="导出XMind格式"
-        >
-          🧠
-        </button>
-        <button
-          onClick={exportSvg}
-          className="rounded p-1 hover:bg-gray-200"
-          title="导出SVG矢量图（可无限放大）"
-        >
-          📐
-        </button>
-        <button
-          onClick={exportPng}
-          className="rounded p-1 hover:bg-gray-200"
-          title="导出PNG图片"
-          disabled={pngAction !== 'idle'}
-        >
-          {pngAction === 'exporting' ? '⏳' : '🖼️'}
-        </button>
-        <button
-          onClick={copyPng}
-          className="rounded p-1 hover:bg-gray-200"
-          title="复制PNG图片"
-          disabled={pngAction !== 'idle'}
-        >
-          {pngAction === 'copying' ? '⏳' : '📋'}
-        </button>
-        <button
-          onClick={exportHtml}
-          className="rounded p-1 hover:bg-gray-200"
-          title="导出HTML（可交互）"
-        >
-          💾
-        </button>
-        {isFullscreen ? (
+      {!compactOverlay && (
+        <div className="absolute top-2 right-2 z-20 flex space-x-2">
           <button
-            onClick={exitFullscreen}
+            onClick={exportXMind}
             className="rounded p-1 hover:bg-gray-200"
-            title="退出全屏"
+            title="导出XMind格式"
           >
-            🗗
+            🧠
           </button>
-        ) : (
-          <button onClick={enterFullscreen} className="rounded p-1 hover:bg-gray-200" title="全屏">
-            🗖
+          <button
+            onClick={exportSvg}
+            className="rounded p-1 hover:bg-gray-200"
+            title="导出SVG矢量图（可无限放大）"
+          >
+            📐
           </button>
-        )}
-      </div>
+          <button
+            onClick={exportPng}
+            className="rounded p-1 hover:bg-gray-200"
+            title="导出PNG图片"
+            disabled={pngAction !== 'idle'}
+          >
+            {pngAction === 'exporting' ? '⏳' : '🖼️'}
+          </button>
+          <button
+            onClick={copyPng}
+            className="rounded p-1 hover:bg-gray-200"
+            title="复制PNG图片"
+            disabled={pngAction !== 'idle'}
+          >
+            {pngAction === 'copying' ? '⏳' : '📋'}
+          </button>
+          <button
+            onClick={exportHtml}
+            className="rounded p-1 hover:bg-gray-200"
+            title="导出HTML（可交互）"
+          >
+            💾
+          </button>
+          {isFullscreen ? (
+            <button
+              onClick={exitFullscreen}
+              className="rounded p-1 hover:bg-gray-200"
+              title="退出全屏"
+            >
+              🗗
+            </button>
+          ) : (
+            <button onClick={enterFullscreen} className="rounded p-1 hover:bg-gray-200" title="全屏">
+              🗖
+            </button>
+          )}
+        </div>
+      )}
       {pngMessage && (
         <div className="absolute top-11 right-2 z-20 rounded bg-white/95 px-2 py-1 text-xs text-gray-600 shadow">
           {pngMessage}

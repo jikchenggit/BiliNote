@@ -41,7 +41,12 @@ _roles_mgr = AIRolesConfigManager()
 _ingest_jobs: list[dict] = []
 _jobs_lock = threading.Lock()
 _paused_wiki_jobs: set[str] = set()
+_cancelled_wiki_jobs: set[str] = set()
 _wiki_pause_cond = threading.Condition()
+
+
+class _WikiJobCancelled(Exception):
+    pass
 
 
 def _wait_if_wiki_paused(job_id: Optional[str], resume_stage: str, resume_progress: int, resume_message: str) -> None:
@@ -49,11 +54,17 @@ def _wait_if_wiki_paused(job_id: Optional[str], resume_stage: str, resume_progre
         return
     was_paused = False
     with _wiki_pause_cond:
+        if job_id in _cancelled_wiki_jobs:
+            raise _WikiJobCancelled()
         while job_id in _paused_wiki_jobs:
+            if job_id in _cancelled_wiki_jobs:
+                raise _WikiJobCancelled()
             if not was_paused:
                 was_paused = True
                 _update_job(job_id, stage="paused", message="已暂停摄入，点击「继续」恢复")
             _wiki_pause_cond.wait(timeout=1.0)
+        if job_id in _cancelled_wiki_jobs:
+            raise _WikiJobCancelled()
     if was_paused:
         _update_job(job_id, stage=resume_stage, progress=resume_progress, message=resume_message)
 
@@ -273,6 +284,10 @@ def bg_ingest_doc(
                 message=f"摄入完成，已生成/更新 {len(touched)} 篇词条并整理总目录",
                 touched_pages=touched,
             )
+    except _WikiJobCancelled:
+        if job_id:
+            _update_job(job_id, stage="cancelled", message="已取消摄入")
+        return
     except Exception as e:
         if job_id:
             _update_job(
@@ -450,6 +465,27 @@ def resume_ingest_job(job_id: str):
     if found["stage"] == "paused":
         _update_job(job_id, stage="compiling", message="已恢复摄入，继续处理...")
     return {"job_id": job_id, "stage": "compiling"}
+
+
+@router.post("/wiki/jobs/{job_id}/cancel")
+def cancel_ingest_job(job_id: str):
+    """取消指定的 Wiki 摄入任务（终止写入并标记为已取消）"""
+    found = None
+    with _jobs_lock:
+        for j in _ingest_jobs:
+            if j["id"] == job_id:
+                found = j
+                break
+    if not found:
+        raise HTTPException(404, "摄入任务不存在")
+    if found["stage"] in ("done", "failed", "cancelled"):
+        return {"job_id": job_id, "stage": found["stage"]}
+    with _wiki_pause_cond:
+        _cancelled_wiki_jobs.add(job_id)
+        _paused_wiki_jobs.discard(job_id)
+        _wiki_pause_cond.notify_all()
+    _update_job(job_id, stage="cancelled", message="已取消摄入")
+    return {"job_id": job_id, "stage": "cancelled"}
 
 
 @router.delete("/wiki/raw/{filename}")
