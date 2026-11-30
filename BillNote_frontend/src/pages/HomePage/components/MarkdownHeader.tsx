@@ -1,11 +1,23 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { Copy, Download, BrainCircuit, MessageSquare, BookOpen, FileText } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Copy,
+  Download,
+  BrainCircuit,
+  MessageSquare,
+  BookOpen,
+  FileText,
+  ChevronLeft,
+  ChevronRight,
+  BookMarked,
+  Layers,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { Badge } from '@/components/ui/badge'
+import { useTaskStore } from '@/store/taskStore'
+import { useCourseStore } from '@/store/courseStore'
 
 interface VersionNote {
   ver_id: string
@@ -16,8 +28,9 @@ interface VersionNote {
 
 interface NoteHeaderProps {
   currentTask?: {
+    id?: string
     markdown: VersionNote[] | string
-  }
+  } | null
   isMultiVersion: boolean
   currentVerId: string
   setCurrentVerId: (id: string) => void
@@ -36,19 +49,48 @@ export function MarkdownHeader({
   isMultiVersion,
   currentVerId,
   setCurrentVerId,
-  modelName,
-  style,
   noteStyles,
   onCopy,
   onDownload,
-  createAt,
   rightTab,
   setRightTab,
 }: NoteHeaderProps) {
   const [copied, setCopied] = useState(false)
 
+  const tasks = useTaskStore(state => state.tasks)
+  const currentTaskId = useTaskStore(state => state.currentTaskId)
+  const setCurrentTask = useTaskStore(state => state.setCurrentTask)
+
+  const { courses, activeCourseId, taskCourseMap, setActiveCourse } = useCourseStore()
+  const defaultCourseId = courses[0]?.id || 'kcsm'
+
+  const activeCourse = useMemo(() => {
+    const cid = (currentTaskId && taskCourseMap[currentTaskId]) || activeCourseId
+    return courses.find(c => c.id === cid) || courses[0] || { id: 'kcsm', name: 'KCSM' }
+  }, [currentTaskId, taskCourseMap, activeCourseId, courses])
+
+  const courseChapters = useMemo(() => {
+    return tasks.filter(t => {
+      const cid = taskCourseMap[t.id]
+      const resolved = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
+      return resolved === activeCourse.id
+    })
+  }, [tasks, taskCourseMap, courses, defaultCourseId, activeCourse.id])
+
+  const currentIdx = useMemo(
+    () => courseChapters.findIndex(t => t.id === currentTaskId),
+    [courseChapters, currentTaskId],
+  )
+
+  const hasPrev = currentIdx > 0
+  const hasNext = currentIdx >= 0 && currentIdx < courseChapters.length - 1
+
+  const versions: VersionNote[] = Array.isArray(currentTask?.markdown)
+    ? currentTask!.markdown
+    : []
+
   useEffect(() => {
-    let timer: NodeJS.Timeout
+    let timer: ReturnType<typeof setTimeout>
     if (copied) {
       timer = setTimeout(() => setCopied(false), 2000)
     }
@@ -60,70 +102,110 @@ export function MarkdownHeader({
     setCopied(true)
   }
 
-  const styleName = noteStyles.find(v => v.value === style)?.label || style
-
-  const reversedMarkdown: VersionNote[] = Array.isArray(currentTask?.markdown)
-    ? [...currentTask!.markdown].reverse()
-    : []
-
-  const formatDate = (date: string | Date | undefined) => {
-    if (!date) return ''
-    const d = typeof date === 'string' ? new Date(date) : date
-    if (isNaN(d.getTime())) return ''
-    return d
-      .toLocaleString('zh-CN', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-      .replace(/\//g, '-')
+  const handleSwitchCourse = (courseId: string) => {
+    setActiveCourse(courseId)
+    const firstInCourse = tasks.find(t => {
+      const cid = taskCourseMap[t.id]
+      const resolved = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
+      return resolved === courseId
+    })
+    if (firstInCourse) setCurrentTask(firstInCourse.id)
   }
 
-  return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-white/95 px-4 py-2 backdrop-blur-sm">
-      {/* 左侧区域：版本 + 标签 + 创建时间 */}
-      <div className="flex flex-wrap items-center gap-3">
-        {isMultiVersion && (
-          <Select value={currentVerId} onValueChange={setCurrentVerId}>
-            <SelectTrigger className="h-8 w-[160px] text-sm">
-              <div className="flex items-center">
-                {(() => {
-                  const idx = currentTask?.markdown.findIndex(v => v.ver_id === currentVerId)
-                  return idx !== -1 ? `版本（${currentVerId.slice(-6)}）` : ''
-                })()}
-              </div>
-            </SelectTrigger>
+  const getStyleLabel = (s?: string) => noteStyles.find(v => v.value === s)?.label || s || '默认'
 
-            <SelectContent>
-              {(currentTask?.markdown || []).map((v, idx) => {
-                const shortId = v.ver_id.slice(-6)
-                return (
-                  <SelectItem key={v.ver_id} value={v.ver_id}>
-                    {`版本（${shortId}）`}
-                  </SelectItem>
-                )
-              })}
-            </SelectContent>
-          </Select>
+  return (
+    <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-white/95 px-3 py-1.5 backdrop-blur-sm">
+      {/* 左侧区域：课程切换 + 上一节/章节下拉/下一节 + 按需版本切换 */}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {/* 课程标签/选择器 */}
+        {courses.length > 1 ? (
+          <select
+            value={activeCourse.id}
+            onChange={e => handleSwitchCourse(e.target.value)}
+            title="切换课程"
+            className="h-7 rounded-md border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 outline-none hover:bg-blue-100"
+          >
+            {courses.map(c => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="inline-flex h-7 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800">
+            <BookMarked className="h-3.5 w-3.5" />
+            <span>{activeCourse.name}</span>
+          </span>
         )}
 
-        <Badge variant="secondary" className="bg-pink-100 text-pink-700 hover:bg-pink-200">
-          {modelName}
-        </Badge>
-        <Badge variant="secondary" className="bg-cyan-100 text-cyan-700 hover:bg-cyan-200">
-          {styleName}
-        </Badge>
+        {/* 上一节 / 章节列表 / 下一节 */}
+        <div className="flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 p-0.5">
+          <button
+            type="button"
+            disabled={!hasPrev}
+            onClick={() => hasPrev && setCurrentTask(courseChapters[currentIdx - 1].id)}
+            title="上一节"
+            className="flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-30"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
 
-        {createAt && (
-          <div className="text-muted-foreground text-sm">创建时间: {formatDate(createAt)}</div>
+          <select
+            value={currentTaskId || ''}
+            onChange={e => e.target.value && setCurrentTask(e.target.value)}
+            title="快速切换章节"
+            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-slate-800 outline-none"
+          >
+            {courseChapters.length === 0 ? (
+              <option value="">暂无章节</option>
+            ) : (
+              courseChapters.map((ch, idx) => (
+                <option key={ch.id} value={ch.id}>
+                  {idx + 1}. {ch.audioMeta.title || '未命名章节'}
+                </option>
+              ))
+            )}
+          </select>
+
+          <button
+            type="button"
+            disabled={!hasNext}
+            onClick={() => hasNext && setCurrentTask(courseChapters[currentIdx + 1].id)}
+            title="下一节"
+            className="flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-30"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* 仅当同一章节存在 >=2 个版本时显示紧凑版本切换 */}
+        {isMultiVersion && versions.length > 1 && (
+          <Select value={currentVerId} onValueChange={setCurrentVerId}>
+            <SelectTrigger className="h-7 w-auto gap-1 px-2 text-xs text-slate-600">
+              <Layers className="h-3 w-3 text-slate-400" />
+              <span>
+                {(() => {
+                  const idx = versions.findIndex(v => v.ver_id === currentVerId)
+                  const cur = versions[idx]
+                  return idx !== -1 ? `v${idx + 1} · ${getStyleLabel(cur?.style)}` : '版本'
+                })()}
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              {versions.map((v, idx) => (
+                <SelectItem key={v.ver_id} value={v.ver_id} className="text-xs">
+                  {`v${idx + 1} · ${getStyleLabel(v.style)} (${v.model_name || '默认模型'})`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
       </div>
 
       {/* 右侧章节选项卡（配套 PDF / 思维导图 / 演进 Wiki / AI 对话 / 笔记正文 / 原文参照） */}
       <div className="flex flex-wrap items-center gap-1">
-        <div className="mr-2 flex flex-wrap items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
+        <div className="mr-1 flex flex-wrap items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
           <Button
             onClick={() => setRightTab('pdf')}
             variant={rightTab === 'pdf' ? 'default' : 'ghost'}
