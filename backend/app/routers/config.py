@@ -461,7 +461,7 @@ async def deploy_status():
     """
     import os
 
-    # CUDA 状态
+    # CUDA 状态（优先 torch，未装 torch 时回退 ctranslate2 检测）
     try:
         import torch
         cuda_available = torch.cuda.is_available()
@@ -472,11 +472,17 @@ async def deploy_status():
             "gpu_name": torch.cuda.get_device_name(0) if cuda_available else None,
         }
     except Exception:
+        ct2_cuda = False
+        try:
+            import ctranslate2
+            ct2_cuda = ctranslate2.get_cuda_device_count() > 0
+        except Exception:
+            pass
         cuda_info = {
-            "available": False,
+            "available": ct2_cuda,
             "torch_installed": False,
-            "version": None,
-            "gpu_name": None,
+            "version": "ctranslate2-cuda" if ct2_cuda else None,
+            "gpu_name": "NVIDIA GPU (via CTranslate2)" if ct2_cuda else None,
         }
 
     # Whisper 模型 / 转写器配置 + 本地下载状态
