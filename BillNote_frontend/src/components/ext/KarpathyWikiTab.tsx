@@ -20,6 +20,8 @@ import {
   Upload,
   FilePlus2,
   Link2,
+  ExternalLink,
+  Download,
 } from 'lucide-react'
 import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent'
 
@@ -35,6 +37,7 @@ type ActiveView =
   | { kind: 'log' }
   | { kind: 'mindmap' }
   | { kind: 'page'; slug: string }
+  | { kind: 'raw'; filename: string }
   | { kind: 'qa'; question: string; answer: string; cited: string[] }
 
 interface WikiOverview {
@@ -154,6 +157,24 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
   }
 
+  const openRawFile = async (filename: string, recordHistory = true) => {
+    const isPdf = filename.toLowerCase().endsWith('.pdf')
+    if (!isPdf) {
+      setLoadingPage(true)
+      try {
+        const res = await fetch(`/api/ext/wiki/raw-text/${encodeURIComponent(filename)}`)
+        const d = await res.json()
+        setPageContent(res.ok ? `# ${filename}\n\n${d.content}` : `无法预览：${d.detail || res.statusText}`)
+      } catch (e) {
+        setPageContent(`加载失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setLoadingPage(false)
+      }
+    }
+    if (recordHistory) pushView({ kind: 'raw', filename })
+    else setActiveView({ kind: 'raw', filename })
+  }
+
   const navigateHistory = async (delta: -1 | 1) => {
     const targetIdx = historyIdx + delta
     if (targetIdx < 0 || targetIdx >= historyStack.length) return
@@ -161,6 +182,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     setHistoryIdx(targetIdx)
     if (target.kind === 'page') {
       await loadSlug(target.slug, false)
+    } else if (target.kind === 'raw') {
+      await openRawFile(target.filename, false)
     } else {
       setActiveView(target)
     }
@@ -288,7 +311,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const rawDisplayMd = useMemo(() => {
     if (activeView.kind === 'index') return overview.index || '## 课程自演进知识图谱总目录\n\n暂无词条。'
     if (activeView.kind === 'log') return overview.log || '## 知识库演进审计账本\n\n暂无演进记录。'
-    if (activeView.kind === 'page') return pageContent
+    if (activeView.kind === 'page' || activeView.kind === 'raw') return pageContent
     if (activeView.kind === 'qa') {
       const citedLine = activeView.cited.length
         ? `> 命中词条：${activeView.cited.map(s => `[[${s}]]`).join(' · ')}\n\n`
@@ -306,6 +329,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (activeView.kind === 'log') return 'wiki / log.md'
     if (activeView.kind === 'mindmap') return 'wiki / 知识图谱导图'
     if (activeView.kind === 'page') return `wiki / pages / ${activeView.slug}.md`
+    if (activeView.kind === 'raw') return `raw / ${activeView.filename}`
     return `wiki / 问答 / ${activeView.question.slice(0, 24)}`
   }, [activeView])
 
@@ -534,16 +558,25 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   {overview.raw_files.length === 0 ? (
                     <div className="px-2 py-1 text-slate-400">未上传课件</div>
                   ) : (
-                    overview.raw_files.map(name => (
-                      <div
-                        key={name}
-                        title={name}
-                        className="flex items-center gap-1.5 rounded px-2 py-1 text-slate-500"
-                      >
-                        <FileText className="h-3 w-3 shrink-0 text-emerald-500" />
-                        <span className="truncate">{name}</span>
-                      </div>
-                    ))
+                    overview.raw_files.map(name => {
+                      const active = activeView.kind === 'raw' && activeView.filename === name
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => openRawFile(name)}
+                          title={name}
+                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'bg-emerald-100 font-medium text-emerald-800'
+                              : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                          }`}
+                        >
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          <span className="truncate">{name}</span>
+                        </button>
+                      )
+                    })
                   )}
                 </div>
               )}
@@ -633,7 +666,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         </div>
 
-        {/* 内容区：Obsidian 阅读视图 或 Markmap 图谱视图 */}
+        {/* 内容区：Markmap 图谱 / PDF 内嵌阅读器 / Obsidian Markdown 阅读视图 */}
         {activeView.kind === 'mindmap' ? (
           <div className="flex-1 overflow-hidden bg-white">
             <MarkmapEditor
@@ -641,6 +674,36 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               onChange={() => {}}
               height="100%"
               title="课程自演进 Wiki 知识图谱"
+            />
+          </div>
+        ) : activeView.kind === 'raw' && activeView.filename.toLowerCase().endsWith('.pdf') ? (
+          <div className="flex flex-1 flex-col overflow-hidden bg-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-600">
+              <span className="truncate font-medium">{activeView.filename}</span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>新标签页打开</span>
+                </a>
+                <a
+                  href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
+                  download={activeView.filename}
+                  className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>下载</span>
+                </a>
+              </div>
+            </div>
+            <iframe
+              src={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
+              title={activeView.filename}
+              className="h-full w-full flex-1 border-0"
             />
           </div>
         ) : (

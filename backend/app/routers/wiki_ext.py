@@ -10,7 +10,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
+from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks
+from fastapi.responses import FileResponse
+import mimetypes
 from pydantic import BaseModel, Field
 from openai import OpenAI
 from pypdf import PdfReader
@@ -341,6 +344,33 @@ def get_page(slug: str):
     if not p.exists():
         raise HTTPException(404, "词条尚未建页")
     return {"slug": p.stem, "content": p.read_text(encoding="utf-8")}
+
+
+@router.get("/wiki/raw/{filename}")
+def get_raw_file(filename: str):
+    """在线预览或下载 raw/ 中的原始课件（PDF 默认 inline 内嵌预览）"""
+    safe_name = Path(filename).name
+    p = (RAW_DIR / safe_name).resolve()
+    if not p.exists() or p.parent != RAW_DIR.resolve():
+        raise HTTPException(404, "原始课件不存在")
+    media_type, _ = mimetypes.guess_type(str(p))
+    if p.suffix.lower() == ".pdf":
+        media_type = "application/pdf"
+    return FileResponse(
+        path=str(p),
+        media_type=media_type or "application/octet-stream",
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(safe_name)}"},
+    )
+
+
+@router.get("/wiki/raw-text/{filename}")
+def get_raw_text(filename: str):
+    """提取 raw/ 中非 PDF 课件（.pptx/.md/.txt）的文本供阅读区预览"""
+    safe_name = Path(filename).name
+    p = (RAW_DIR / safe_name).resolve()
+    if not p.exists() or p.parent != RAW_DIR.resolve():
+        raise HTTPException(404, "原始课件不存在")
+    return {"filename": safe_name, "content": parse_courseware(p)}
 
 
 @router.post("/wiki/query")
