@@ -4,6 +4,7 @@ import { useCourseStore } from '@/store/courseStore'
 
 interface ChapterPdfTabProps {
   taskId: string
+  courseName?: string
   providerId?: string
   modelName?: string
   noteContext?: string
@@ -11,6 +12,7 @@ interface ChapterPdfTabProps {
 
 export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   taskId,
+  courseName = 'kcsm',
   providerId,
   modelName,
   noteContext = '',
@@ -23,9 +25,11 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   const [uploading, setUploading] = useState(false)
   const [textPreview, setTextPreview] = useState('')
 
+  const courseQs = `course=${encodeURIComponent(courseName)}`
+
   const loadRawFiles = async () => {
     try {
-      const res = await fetch('/api/ext/wiki/overview')
+      const res = await fetch(`/api/ext/wiki/overview?${courseQs}`)
       if (res.ok) {
         const d = await res.json()
         setRawFiles(d.raw_files || [])
@@ -37,24 +41,25 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
   useEffect(() => {
     loadRawFiles()
-  }, [taskId])
+  }, [taskId, courseName])
 
   useEffect(() => {
     if (!boundFile || boundFile.toLowerCase().endsWith('.pdf')) {
       setTextPreview('')
       return
     }
-    fetch(`/api/ext/wiki/raw-text/${encodeURIComponent(boundFile)}`)
+    fetch(`/api/ext/wiki/raw-text/${encodeURIComponent(boundFile)}?${courseQs}`)
       .then(r => r.json())
       .then(d => setTextPreview(d.content || ''))
       .catch(() => setTextPreview('无法读取课件文本'))
-  }, [boundFile])
+  }, [boundFile, courseName])
 
   const handleUploadChapterPdf = async (files: FileList | null) => {
     const file = files?.[0]
     if (!file) return
     const fd = new FormData()
     fd.append('files', file)
+    fd.append('course', courseName)
     if (providerId) fd.append('provider_id', providerId)
     if (modelName) fd.append('model_name', modelName)
     if (noteContext) fd.append('video_context', noteContext)
@@ -121,7 +126,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
     )
   }
 
-  const fileUrl = `/api/ext/wiki/raw/${encodeURIComponent(boundFile)}`
+  const fileUrl = `/api/ext/wiki/raw/${encodeURIComponent(boundFile)}?${courseQs}`
   const isPdf = boundFile.toLowerCase().endsWith('.pdf')
 
   return (

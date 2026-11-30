@@ -30,6 +30,7 @@ import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
 import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
 import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
 import { useChatStore } from '@/store/chatStore'
+import { useCourseStore } from '@/store/courseStore'
 
 interface VersionNote {
   ver_id: string
@@ -104,16 +105,33 @@ function createMarkdownComponents(baseURL: string) {
         (children[0] as string).startsWith('原片 @')
 
       if (isOriginLink) {
-        const timeMatch = (children[0] as string).match(/原片 @ (\d{2}:\d{2})/)
-        const timeText = timeMatch ? timeMatch[1] : '原片'
+        const timeMatch = (children[0] as string).match(/原片 @ (\d{1,2}):(\d{2})(?::(\d{2}))?/)
+        const timeText = timeMatch
+          ? timeMatch[3]
+            ? `${timeMatch[1]}:${timeMatch[2]}:${timeMatch[3]}`
+            : `${timeMatch[1]}:${timeMatch[2]}`
+          : '原片'
+        const targetSec = timeMatch
+          ? timeMatch[3]
+            ? Number(timeMatch[1]) * 3600 + Number(timeMatch[2]) * 60 + Number(timeMatch[3])
+            : Number(timeMatch[1]) * 60 + Number(timeMatch[2])
+          : null
+
+        const isExternalHttp = typeof href === 'string' && /^https?:\/\//i.test(href)
 
         return (
           <span className="origin-link my-2 inline-flex">
             <a
               href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-100"
+              target={isExternalHttp ? '_blank' : undefined}
+              rel={isExternalHttp ? 'noopener noreferrer' : undefined}
+              onClick={e => {
+                if (targetSec !== null) {
+                  window.dispatchEvent(new CustomEvent('bilinote-video-seek', { detail: targetSec }))
+                  if (!isExternalHttp) e.preventDefault()
+                }
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-100"
               {...props}
             >
               <Play className="h-3.5 w-3.5" />
@@ -335,6 +353,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript'>('wiki')
   const [rightFull, setRightFull] = useState(false)
   const addChatMessage = useChatStore(state => state.addMessage)
+  const courses = useCourseStore(state => state.courses)
+  const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const currentCourseName = useMemo(() => {
+    const cid = (currentTask?.id && taskCourseMap[currentTask.id]) || activeCourseId
+    return courses.find(c => c.id === cid)?.name || 'KCSM'
+  }, [currentTask?.id, taskCourseMap, activeCourseId, courses])
   const svgRef = useRef<SVGSVGElement>(null)
 
   // 缓存 ReactMarkdown components，仅在 baseURL 变化时重建
@@ -485,6 +510,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         <div className="flex-1 overflow-hidden bg-white">
           <ChatPanel
             taskId={currentTask.id}
+            courseName={currentCourseName}
             mode="full"
             onModeChange={m => setRightFull(m === 'full')}
           />
@@ -492,6 +518,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       ) : rightFull && rightTab === 'wiki' ? (
         <div className="flex-1 overflow-hidden bg-white">
           <KarpathyWikiTab
+            courseName={currentCourseName}
             providerId={currentTask?.formData?.provider_id}
             modelName={currentTask?.formData?.model_name}
             lessonTitle={currentTask?.audioMeta?.title || ''}
@@ -511,6 +538,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     videoUrl={currentTask.formData?.video_url}
                     platform={currentTask.formData?.platform}
                     lessonTitle={currentTask.audioMeta?.title || '课程视频'}
+                    courseName={currentCourseName}
                     providerId={currentTask.formData?.provider_id}
                     modelName={currentTask.formData?.model_name}
                     transcript={currentTask.transcript}
@@ -543,6 +571,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 {rightTab === 'pdf' && currentTask && (
                   <ChapterPdfTab
                     taskId={currentTask.id}
+                    courseName={currentCourseName}
                     providerId={currentTask.formData?.provider_id}
                     modelName={currentTask.formData?.model_name}
                     noteContext={selectedContent}
@@ -550,6 +579,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 )}
                 {rightTab === 'wiki' && (
                   <KarpathyWikiTab
+                    courseName={currentCourseName}
                     providerId={currentTask?.formData?.provider_id}
                     modelName={currentTask?.formData?.model_name}
                     lessonTitle={currentTask?.audioMeta?.title || ''}
@@ -561,6 +591,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 {rightTab === 'chat' && currentTask && (
                   <ChatPanel
                     taskId={currentTask.id}
+                    courseName={currentCourseName}
                     mode="half"
                     onModeChange={m => setRightFull(m === 'full')}
                   />

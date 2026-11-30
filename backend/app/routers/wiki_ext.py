@@ -1,19 +1,24 @@
 """
-BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 自演进课程 Wiki 引擎
-直接复用 BiliNote 前端「设置 → 模型供应商」中配置的供应商与模型（SQLite），无需额外配置独立 API Key。
+BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级自演进 LLM Wiki 引擎
+- 统一复用 BiliNote 前端「设置 → 模型供应商」与「多模型角色分工」（VLM / Wiki 编译 / Wiki 对话）
+- 支持按课程隔离 Wiki 知识库（默认课程 kcsm 复用根目录，保持已有词条平滑兼容）
+- 支持一键导出 Obsidian 知识包 (.zip)
 """
+import io
 import os
 import re
 import json
+import zipfile
+import mimetypes
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from dotenv import load_dotenv
 from urllib.parse import quote
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks
-from fastapi.responses import FileResponse
-import mimetypes
+
+from dotenv import load_dotenv
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks, Query
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from openai import OpenAI
 from pypdf import PdfReader
@@ -21,33 +26,62 @@ from pptx import Presentation
 
 from app.db.provider_dao import get_enabled_providers, get_provider_by_id
 from app.db.model_dao import get_all_models
+from app.services.storage_config_manager import StorageConfigManager
+from app.services.ai_roles_manager import AIRolesConfigManager
 
 load_dotenv()
 
 router = APIRouter(prefix="/api/ext", tags=["Wiki-And-VLM"])
 
-WIKI_STORE = Path(os.getenv("WIKI_STORE_DIR", "./data/wiki_store"))
-RAW_DIR, PAGES_DIR = WIKI_STORE / "raw", WIKI_STORE / "wiki" / "pages"
-INDEX_FILE, LOG_FILE = WIKI_STORE / "wiki" / "index.md", WIKI_STORE / "wiki" / "log.md"
-
-for d in (RAW_DIR, PAGES_DIR):
-    d.mkdir(parents=True, exist_ok=True)
-if not INDEX_FILE.exists():
-    INDEX_FILE.write_text("## 课程自演进知识图谱总目录 (index.md)\n\n", encoding="utf-8")
-if not LOG_FILE.exists():
-    LOG_FILE.write_text("## 知识库演进审计账本 (log.md)\n\n", encoding="utf-8")
-
 wiki_lock = threading.Lock()
+_storage_mgr = StorageConfigManager()
+_roles_mgr = AIRolesConfigManager()
+
+
+def safe_slug(name: str) -> str:
+    return re.sub(r"[^\w\u4e00-\u9fa5-]", "_", name.strip())[:60] or "concept"
+
+
+def _wiki_paths(course: str = "kcsm") -> tuple[Path, Path, Path, Path, Path]:
+    """按课程动态读取当前配置的 Wiki 目录；默认课程 kcsm/default 复用根目录，兼容已有词条。"""
+    base = Path(_storage_mgr.get_raw_config()["wiki_store_dir"])
+    norm_course = (course or "").strip()
+    if norm_course and norm_course.lower() not in {"default", "kcsm"}:
+        store = base / "courses" / safe_slug(norm_course)
+    else:
+        store = base
+    raw_dir = store / "raw"
+    pages_dir = store / "wiki" / "pages"
+    index_file = store / "wiki" / "index.md"
+    log_file = store / "wiki" / "log.md"
+    for d in (raw_dir, pages_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    if not index_file.exists():
+        title = norm_course or "KCSM"
+        index_file.write_text(f"## {title} 课程自演进知识图谱总目录 (index.md)\n\n", encoding="utf-8")
+    if not log_file.exists():
+        log_file.write_text("## 知识库演进审计账本 (log.md)\n\n", encoding="utf-8")
+    return store, raw_dir, pages_dir, index_file, log_file
+
+
+# 启动时初始化默认目录
+_wiki_paths()
 
 
 def resolve_llm(
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
+    role: str = "chat",
 ) -> tuple[OpenAI, str]:
-    """统一复用 BiliNote 数据库中已配置的模型供应商与模型。"""
+    """按「多模型角色分工 → 请求指定模型 → 数据库默认启用供应商」优先级解析 LLM。"""
+    roles = _roles_mgr.get_roles()
+    role_cfg = roles.get(role) or {}
+    eff_provider_id = role_cfg.get("provider_id") or provider_id
+    eff_model_name = role_cfg.get("model_name") or model_name
+
     provider = None
-    if provider_id:
-        p = get_provider_by_id(provider_id)
+    if eff_provider_id:
+        p = get_provider_by_id(eff_provider_id)
         if p and getattr(p, "api_key", None):
             provider = p
 
@@ -63,7 +97,7 @@ def resolve_llm(
             detail="尚未配置可用的模型供应商，请先在前端「设置 → 模型供应商」中添加并启用供应商及 API Key",
         )
 
-    resolved_model = (model_name or "").strip()
+    resolved_model = (eff_model_name or "").strip()
     if not resolved_model:
         all_models = get_all_models()
         matched = [m for m in all_models if m.provider_id == provider.id]
@@ -79,10 +113,6 @@ def resolve_llm(
 
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url)
     return client, resolved_model
-
-
-def safe_slug(name: str) -> str:
-    return re.sub(r"[^\w\u4e00-\u9fa5-]", "_", name.strip())[:60] or "concept"
 
 
 def parse_courseware(path: Path) -> str:
@@ -106,33 +136,34 @@ def parse_courseware(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", errors="replace")
 
 
-def commit_wiki_changes(data: dict, op_tag: str) -> list[str]:
+def commit_wiki_changes(data: dict, op_tag: str, course: str = "kcsm") -> list[str]:
     """原子更新 wiki/pages/*.md、刷新 index.md 目录并追加 log.md 审计记录"""
     if not data.get("should_update", True) or not data.get("pages"):
         return []
     touched = []
     with wiki_lock:
+        _, _, pages_dir, index_file, log_file = _wiki_paths(course)
         catalog = {
             m.group(1): m.group(2)
-            for line in INDEX_FILE.read_text(encoding="utf-8").splitlines()
+            for line in index_file.read_text(encoding="utf-8").splitlines()
             if (m := re.match(r"^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$", line.strip()))
         }
         for p in data["pages"]:
             slug = safe_slug(p.get("slug") or "concept")
             body = (p.get("content") or "").strip()
             if body:
-                (PAGES_DIR / f"{slug}.md").write_text(body + "\n", encoding="utf-8")
+                (pages_dir / f"{slug}.md").write_text(body + "\n", encoding="utf-8")
                 catalog[slug] = (p.get("summary") or "课程核心词条").replace("\n", " ").strip()
                 touched.append(slug)
 
-        INDEX_FILE.write_text(
+        index_file.write_text(
             "## 课程自演进知识图谱总目录 (index.md)\n\n"
             + "\n".join(f"- [[{k}]] | {catalog[k]}" for k in sorted(catalog))
             + "\n",
             encoding="utf-8",
         )
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with open(LOG_FILE, "a", encoding="utf-8") as lf:
+        with open(log_file, "a", encoding="utf-8") as lf:
             lf.write(
                 f"- [{ts}] [{op_tag}] {data.get('log_summary', '更新词条')} ({', '.join(touched)})\n"
             )
@@ -145,10 +176,12 @@ def bg_ingest_doc(
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
     video_context: str = "",
+    course: str = "kcsm",
 ) -> None:
     """Ingest 算子：将原始课件（及关联的视频笔记）预编译为结构化双链 Wiki 词条"""
-    client, model = resolve_llm(provider_id, model_name)
-    idx = INDEX_FILE.read_text(encoding="utf-8")
+    client, model = resolve_llm(provider_id, model_name, role="compile")
+    _, _, _, index_file, _ = _wiki_paths(course)
+    idx = index_file.read_text(encoding="utf-8")
     video_block = (
         f"\n\n配套视频笔记/转写上下文（请与课件内容交叉印证、合并提炼）：\n{video_context[:12000]}"
         if video_context.strip()
@@ -166,7 +199,7 @@ def bg_ingest_doc(
         response_format={"type": "json_object"},
         messages=[{"role": "user", "content": prompt}],
     )
-    commit_wiki_changes(json.loads(r.choices[0].message.content), f"INGEST:{filename}")
+    commit_wiki_changes(json.loads(r.choices[0].message.content), f"INGEST:{filename}", course=course)
 
 
 def bg_evolve_from_qa(
@@ -175,13 +208,15 @@ def bg_evolve_from_qa(
     answer: str,
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
+    course: str = "kcsm",
 ) -> None:
     """Evolve 自演进算子：异步提炼学员高价值追问与排错案例，反哺写入 Wiki 词条"""
-    client, model = resolve_llm(provider_id, model_name)
-    idx = INDEX_FILE.read_text(encoding="utf-8")
+    client, model = resolve_llm(provider_id, model_name, role="chat")
+    _, _, pages_dir, index_file, _ = _wiki_paths(course)
+    idx = index_file.read_text(encoding="utf-8")
     hit_pages = "\n".join(
         f"=== [[{p.stem}]] ===\n{p.read_text(encoding='utf-8')}"
-        for p in PAGES_DIR.glob("*.md")
+        for p in pages_dir.glob("*.md")
         if p.stem.lower() in (question + answer).lower()
     )[:8000]
     prompt = (
@@ -195,7 +230,7 @@ def bg_evolve_from_qa(
         response_format={"type": "json_object"},
         messages=[{"role": "user", "content": prompt}],
     )
-    commit_wiki_changes(json.loads(r.choices[0].message.content), f"EVOLVE:{source}")
+    commit_wiki_changes(json.loads(r.choices[0].message.content), f"EVOLVE:{source}", course=course)
 
 
 class FrameAskReq(BaseModel):
@@ -206,6 +241,7 @@ class FrameAskReq(BaseModel):
     question: str = Field(..., min_length=2)
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
+    course: str = "kcsm"
 
 
 class WikiQueryReq(BaseModel):
@@ -213,11 +249,13 @@ class WikiQueryReq(BaseModel):
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
     note_context: str = ""
+    course: str = "kcsm"
 
 
 class WikiLintReq(BaseModel):
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
+    course: str = "kcsm"
 
 
 class WikiNoteIngestReq(BaseModel):
@@ -225,6 +263,7 @@ class WikiNoteIngestReq(BaseModel):
     content: str = Field(..., min_length=10)
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
+    course: str = "kcsm"
 
 
 @router.post("/wiki/ingest")
@@ -234,14 +273,16 @@ async def upload_courseware(
     provider_id: Optional[str] = Form(default=None),
     model_name: Optional[str] = Form(default=None),
     video_context: str = Form(default=""),
+    course: str = Form(default="kcsm"),
 ):
-    resolve_llm(provider_id, model_name)
+    resolve_llm(provider_id, model_name, role="compile")
+    _, raw_dir, _, _, _ = _wiki_paths(course)
     names = []
     for f in files:
         name = Path(f.filename or "").name
         if Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
-        dest = RAW_DIR / name
+        dest = raw_dir / name
         dest.write_bytes(await f.read())
         bg.add_task(
             bg_ingest_doc,
@@ -250,26 +291,36 @@ async def upload_courseware(
             provider_id,
             model_name,
             video_context,
+            course,
         )
         names.append(name)
-    return {"ingesting": names}
+    return {"ingesting": names, "course": course}
 
 
 @router.post("/wiki/ingest-note")
 def ingest_current_note(req: WikiNoteIngestReq, bg: BackgroundTasks):
-    """将当前视频生成的笔记内容直接编译并入 Wiki"""
-    resolve_llm(req.provider_id, req.model_name)
-    bg.add_task(bg_ingest_doc, f"视频笔记-{req.title}", req.content, req.provider_id, req.model_name, "")
-    return {"ingesting": req.title}
+    """将当前视频生成的笔记内容直接编译并入指定课程 Wiki"""
+    resolve_llm(req.provider_id, req.model_name, role="compile")
+    bg.add_task(
+        bg_ingest_doc,
+        f"视频笔记-{req.title}",
+        req.content,
+        req.provider_id,
+        req.model_name,
+        "",
+        req.course,
+    )
+    return {"ingesting": req.title, "course": req.course}
 
 
 @router.post("/vlm/ask-frame")
 def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
-    client, model = resolve_llm(req.provider_id, req.model_name)
+    client, model = resolve_llm(req.provider_id, req.model_name, role="vlm")
+    _, _, pages_dir, _, _ = _wiki_paths(req.course)
     ts = f"{int(req.timestamp_sec // 60):02d}:{int(req.timestamp_sec % 60):02d}"
     wiki_ctx = "\n".join(
         p.read_text(encoding="utf-8")[:1000]
-        for p in PAGES_DIR.glob("*.md")
+        for p in pages_dir.glob("*.md")
         if p.stem.lower() in (req.question + req.subtitle_context).lower()
     )
     r = client.chat.completions.create(
@@ -300,38 +351,42 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
         ans,
         req.provider_id,
         req.model_name,
+        req.course,
     )
-    return {"answer": ans}
+    return {"answer": ans, "model": model}
 
 
 @router.get("/wiki/overview")
-def get_overview():
+def get_overview(course: str = Query(default="kcsm")):
+    store, raw_dir, pages_dir, index_file, log_file = _wiki_paths(course)
     return {
-        "index": INDEX_FILE.read_text(encoding="utf-8"),
-        "log": LOG_FILE.read_text(encoding="utf-8"),
-        "pages": sorted(p.stem for p in PAGES_DIR.glob("*.md")),
-        "raw_files": sorted(p.name for p in RAW_DIR.iterdir()),
+        "course": course,
+        "store_path": str(store.resolve()),
+        "index": index_file.read_text(encoding="utf-8"),
+        "log": log_file.read_text(encoding="utf-8"),
+        "pages": sorted(p.stem for p in pages_dir.glob("*.md")),
+        "raw_files": sorted(p.name for p in raw_dir.iterdir() if p.is_file()),
     }
 
 
 @router.post("/wiki/regenerate-index")
-def regenerate_index():
+def regenerate_index(course: str = Query(default="kcsm")):
     """参考 obsidian-llm-wiki：扫描 pages/ 与 raw/ 重新生成结构化 index.md 总目录"""
     with wiki_lock:
+        _, raw_dir, pages_dir, index_file, log_file = _wiki_paths(course)
         old_catalog = {
             m.group(1): m.group(2)
-            for line in INDEX_FILE.read_text(encoding="utf-8").splitlines()
+            for line in index_file.read_text(encoding="utf-8").splitlines()
             if (m := re.match(r"^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$", line.strip()))
         }
-        pages = sorted(PAGES_DIR.glob("*.md"))
-        raws = sorted(p.name for p in RAW_DIR.iterdir() if p.is_file())
+        pages = sorted(pages_dir.glob("*.md"))
+        raws = sorted(p.name for p in raw_dir.iterdir() if p.is_file())
 
         page_lines = []
         for p in pages:
             slug = p.stem
             summary = old_catalog.get(slug)
             if not summary:
-                # 取正文首行非标题文本作为摘要
                 for ln in p.read_text(encoding="utf-8").splitlines():
                     s = ln.strip().lstrip("-* ").strip()
                     if s and not s.startswith("#") and not s.startswith(">"):
@@ -343,7 +398,7 @@ def regenerate_index():
         raw_lines = [f"- `{name}`" for name in raws] or ["- （暂无上传课件）"]
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         new_index = (
-            "## 课程自演进知识图谱总目录 (index.md)\n\n"
+            f"## {course} 课程自演进知识图谱总目录 (index.md)\n\n"
             f"> 共收录词条 **{len(pages)}** 篇 · 原始课件 **{len(raws)}** 份 · 更新于 `{ts}`\n\n"
             "### 📚 词条目录 (pages)\n\n"
             + ("\n".join(page_lines) if page_lines else "- （暂无词条）")
@@ -351,26 +406,57 @@ def regenerate_index():
             + "\n".join(raw_lines)
             + "\n"
         )
-        INDEX_FILE.write_text(new_index, encoding="utf-8")
-        with open(LOG_FILE, "a", encoding="utf-8") as lf:
+        index_file.write_text(new_index, encoding="utf-8")
+        with open(log_file, "a", encoding="utf-8") as lf:
             lf.write(f"- [{ts}] [REGENERATE-INDEX] 重建总目录（{len(pages)} 篇词条，{len(raws)} 份课件）\n")
     return {"index": new_index, "pages_count": len(pages), "raw_count": len(raws)}
 
 
+@router.get("/wiki/export-zip")
+def export_wiki_zip(
+    course: str = Query(default="kcsm"),
+    include_raw: bool = Query(default=True),
+):
+    """一键打包当前课程的 Obsidian 知识包（index.md + log.md + pages/*.md + 可选 raw/*）"""
+    _, raw_dir, pages_dir, index_file, log_file = _wiki_paths(course)
+    buf = io.BytesIO()
+    folder = safe_slug(course or "KCSM")
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if index_file.exists():
+            zf.write(index_file, f"{folder}/index.md")
+        if log_file.exists():
+            zf.write(log_file, f"{folder}/log.md")
+        for p in sorted(pages_dir.glob("*.md")):
+            zf.write(p, f"{folder}/pages/{p.name}")
+        if include_raw:
+            for r in sorted(raw_dir.iterdir()):
+                if r.is_file():
+                    zf.write(r, f"{folder}/raw/{r.name}")
+    buf.seek(0)
+    zip_name = f"{folder}-Obsidian-Wiki.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_name)}"},
+    )
+
+
 @router.get("/wiki/page/{slug}")
-def get_page(slug: str):
-    p = PAGES_DIR / f"{safe_slug(slug)}.md"
+def get_page(slug: str, course: str = Query(default="kcsm")):
+    _, _, pages_dir, _, _ = _wiki_paths(course)
+    p = pages_dir / f"{safe_slug(slug)}.md"
     if not p.exists():
         raise HTTPException(404, "词条尚未建页")
     return {"slug": p.stem, "content": p.read_text(encoding="utf-8")}
 
 
 @router.get("/wiki/raw/{filename}")
-def get_raw_file(filename: str):
+def get_raw_file(filename: str, course: str = Query(default="kcsm")):
     """在线预览或下载 raw/ 中的原始课件（PDF 默认 inline 内嵌预览）"""
+    _, raw_dir, _, _, _ = _wiki_paths(course)
     safe_name = Path(filename).name
-    p = (RAW_DIR / safe_name).resolve()
-    if not p.exists() or p.parent != RAW_DIR.resolve():
+    p = (raw_dir / safe_name).resolve()
+    if not p.exists() or p.parent != raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
     media_type, _ = mimetypes.guess_type(str(p))
     if p.suffix.lower() == ".pdf":
@@ -383,11 +469,12 @@ def get_raw_file(filename: str):
 
 
 @router.get("/wiki/raw-text/{filename}")
-def get_raw_text(filename: str):
+def get_raw_text(filename: str, course: str = Query(default="kcsm")):
     """提取 raw/ 中非 PDF 课件（.pptx/.md/.txt）的文本供阅读区预览"""
+    _, raw_dir, _, _, _ = _wiki_paths(course)
     safe_name = Path(filename).name
-    p = (RAW_DIR / safe_name).resolve()
-    if not p.exists() or p.parent != RAW_DIR.resolve():
+    p = (raw_dir / safe_name).resolve()
+    if not p.exists() or p.parent != raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
     return {"filename": safe_name, "content": parse_courseware(p)}
 
@@ -395,8 +482,9 @@ def get_raw_text(filename: str):
 @router.post("/wiki/query")
 def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
     """Index-First 导航问答：先读 index.md 筛选目标页，综合解答后异步反哺"""
-    client, model = resolve_llm(req.provider_id, req.model_name)
-    idx = INDEX_FILE.read_text(encoding="utf-8")
+    client, model = resolve_llm(req.provider_id, req.model_name, role="chat")
+    _, _, pages_dir, index_file, _ = _wiki_paths(req.course)
+    idx = index_file.read_text(encoding="utf-8")
     pick = client.chat.completions.create(
         model=model,
         temperature=0,
@@ -410,9 +498,9 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
     )
     slugs = json.loads(pick.choices[0].message.content).get("slugs") or []
     docs = "\n".join(
-        f"=== [[{s}]] ===\n{(PAGES_DIR / f'{safe_slug(s)}.md').read_text(encoding='utf-8')}"
+        f"=== [[{s}]] ===\n{(pages_dir / f'{safe_slug(s)}.md').read_text(encoding='utf-8')}"
         for s in slugs
-        if (PAGES_DIR / f"{safe_slug(s)}.md").exists()
+        if (pages_dir / f"{safe_slug(s)}.md").exists()
     )
     note_block = f"\n\n当前视频笔记内容：\n{req.note_context[:8000]}" if req.note_context else ""
     ans = client.chat.completions.create(
@@ -432,8 +520,9 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
         ans,
         req.provider_id,
         req.model_name,
+        req.course,
     )
-    return {"answer": ans, "cited": slugs}
+    return {"answer": ans, "cited": slugs, "model": model}
 
 
 @router.post("/wiki/lint")
@@ -441,11 +530,13 @@ def lint_wiki(req: Optional[WikiLintReq] = None):
     """Lint 算子：全局扫描消除词条矛盾并补齐悬空双链页面"""
     pid = req.provider_id if req else None
     mname = req.model_name if req else None
-    client, model = resolve_llm(pid, mname)
-    idx = INDEX_FILE.read_text(encoding="utf-8")
+    course = req.course if req else "kcsm"
+    client, model = resolve_llm(pid, mname, role="compile")
+    _, _, pages_dir, index_file, _ = _wiki_paths(course)
+    idx = index_file.read_text(encoding="utf-8")
     body = "\n".join(
         f"=== [[{p.stem}]] ===\n{p.read_text(encoding='utf-8')[:1500]}"
-        for p in sorted(PAGES_DIR.glob("*.md"))[:20]
+        for p in sorted(pages_dir.glob("*.md"))[:20]
     )
     r = client.chat.completions.create(
         model=model,
@@ -458,4 +549,4 @@ def lint_wiki(req: Optional[WikiLintReq] = None):
             }
         ],
     )
-    return {"updated": commit_wiki_changes(json.loads(r.choices[0].message.content), "LINT")}
+    return {"updated": commit_wiki_changes(json.loads(r.choices[0].message.content), "LINT", course=course)}

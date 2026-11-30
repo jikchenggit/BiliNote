@@ -18,6 +18,7 @@ import { generateNote } from '@/services/note.ts'
 import { uploadFile } from '@/services/upload.ts'
 import { useTaskStore } from '@/store/taskStore'
 import { useModelStore } from '@/store/modelStore'
+import { useCourseStore } from '@/store/courseStore'
 import {
   Tooltip,
   TooltipContent,
@@ -130,27 +131,64 @@ const CheckboxGroup = ({
   </div>
 )
 
+const FORM_DEFAULTS_KEY = 'bilinote-noteform-defaults'
+
+function loadSavedDefaults(): Partial<NoteFormValues> {
+  try {
+    const raw = localStorage.getItem(FORM_DEFAULTS_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveFormDefaults(values: Partial<NoteFormValues>) {
+  try {
+    const toSave = {
+      platform: values.platform,
+      quality: values.quality,
+      model_name: values.model_name,
+      style: values.style,
+      format: values.format,
+      extras: values.extras,
+      video_understanding: values.video_understanding,
+      video_interval: values.video_interval,
+      grid_size: values.grid_size,
+    }
+    localStorage.setItem(FORM_DEFAULTS_KEY, JSON.stringify(toSave))
+  } catch {
+    // ignore
+  }
+}
+
 /* -------------------- 主组件 -------------------- */
 const NoteForm = () => {
   const navigate = useNavigate();
   const [isUploading, setIsUploading] = useState(false)
+  const [uploadProgressText, setUploadProgressText] = useState('')
   const [uploadSuccess, setUploadSuccess] = useState(false)
   /* ---- 全局状态 ---- */
   const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask } =
     useTaskStore()
   const { loadEnabledModels, modelList, showFeatureHint, setShowFeatureHint } = useModelStore()
+  const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const assignTaskToCourse = useCourseStore(state => state.assignTaskToCourse)
+
+  const savedDefaults = loadSavedDefaults()
 
   /* ---- 表单 ---- */
   const form = useForm<NoteFormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      platform: 'bilibili',
-      quality: 'medium',
-      model_name: modelList[0]?.model_name || '',
-      style: 'minimal',
-      video_interval: 6,
-      grid_size: [2, 2],
-      format: [],
+      platform: savedDefaults.platform || 'local',
+      quality: savedDefaults.quality || 'medium',
+      model_name: savedDefaults.model_name || modelList[0]?.model_name || '',
+      style: savedDefaults.style || 'minimal',
+      video_interval: savedDefaults.video_interval ?? 6,
+      grid_size: savedDefaults.grid_size || [2, 2],
+      format: savedDefaults.format || [],
+      extras: savedDefaults.extras || '',
+      video_understanding: savedDefaults.video_understanding ?? false,
     },
   })
   const currentTask = getCurrentTask()
@@ -205,28 +243,88 @@ const NoteForm = () => {
     const formData = new FormData()
     formData.append('file', file)
     setIsUploading(true)
+    setUploadProgressText(`正在上传：${file.name}`)
     setUploadSuccess(false)
 
     try {
-  
-      const  data  = await uploadFile(formData)
-        cb(data.url)
-        setUploadSuccess(true)
+      const data = await uploadFile(formData)
+      cb(data.url)
+      setUploadSuccess(true)
     } catch (err) {
       console.error('上传失败:', err)
-      // message.error('上传失败，请重试')
+      toast.error(`上传失败：${file.name}`)
     } finally {
       setIsUploading(false)
+      setUploadProgressText('')
+    }
+  }
+
+  /** 批量上传多个本地视频并自动依次提交生成笔记，归入当前选中课程 */
+  const handleBatchUpload = async (fileList: FileList | File[], cb: (url: string) => void) => {
+    const files = Array.from(fileList)
+    if (files.length === 0) return
+    if (files.length === 1) {
+      await handleFileUpload(files[0], cb)
+      return
+    }
+
+    const values = form.getValues()
+    const matchedModel = modelList.find(m => m.model_name === values.model_name) || modelList[0]
+    if (!matchedModel) {
+      toast.error('请先在「设置 → AI 模型设置」中配置至少一个可用模型')
+      return
+    }
+
+    saveFormDefaults(values)
+    setIsUploading(true)
+    setUploadSuccess(false)
+    let okCount = 0
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        setUploadProgressText(`批量上传并排队 (${i + 1}/${files.length})：${file.name}`)
+        const fd = new FormData()
+        fd.append('file', file)
+        const uploaded = await uploadFile(fd)
+        cb(uploaded.url)
+
+        const payload: any = {
+          ...values,
+          platform: 'local',
+          video_url: uploaded.url,
+          model_name: matchedModel.model_name,
+          provider_id: matchedModel.provider_id,
+          task_id: '',
+        }
+        const data = await generateNote(payload)
+        addPendingTask(data.task_id, 'local', payload)
+        assignTaskToCourse(data.task_id, activeCourseId)
+        okCount += 1
+      }
+      setUploadSuccess(true)
+      toast.success(`已成功批量上传并排队生成 ${okCount} 节视频笔记`)
+    } catch (err) {
+      console.error('批量上传失败:', err)
+      toast.error(`批量上传中断（已完成 ${okCount}/${files.length} 个）`)
+    } finally {
+      setIsUploading(false)
+      setUploadProgressText('')
     }
   }
 
   const onSubmit = async (values: NoteFormValues) => {
-    console.log('Not even go here')
-    const payload: NoteFormValues = {
+    saveFormDefaults(values)
+    const matchedModel = modelList.find(m => m.model_name === values.model_name) || modelList[0]
+    if (!matchedModel) {
+      toast.error('请先选择可用模型')
+      return
+    }
+    const payload: any = {
       ...values,
       video_url:
         values.platform === 'local' ? values.video_url : withScheme(values.video_url || ''),
-      provider_id: modelList.find(m => m.model_name === values.model_name)!.provider_id,
+      provider_id: matchedModel.provider_id,
       task_id: currentTaskId || '',
     }
     if (currentTaskId) {
@@ -234,10 +332,10 @@ const NoteForm = () => {
       return
     }
 
-    // message.success('已提交任务')
     try {
       const data = await generateNote(payload)
       addPendingTask(data.task_id, values.platform, payload)
+      assignTaskToCourse(data.task_id, activeCourseId)
     } catch (e: any) {
       // 就绪门禁：本地转写模型还没下载好。后端返回 reason='transcriber_model_not_ready'，
       // 引导用户去「设置 → 音频转写配置」下载，而不是留一个静默失败的任务。
@@ -260,30 +358,59 @@ const NoteForm = () => {
     // message.error('请完善所有必填项后再提交')
   }
   const handleCreateNew = () => {
-    // 🔁 这里清空当前任务状态
-    // 比如调用 resetCurrentTask() 或者 navigate 到一个新页面
     setCurrentTask(null)
+    setUploadSuccess(false)
+    const saved = loadSavedDefaults()
+    form.reset({
+      platform: saved.platform || 'local',
+      video_url: '',
+      quality: saved.quality || 'medium',
+      model_name: saved.model_name || modelList[0]?.model_name || '',
+      style: saved.style || 'minimal',
+      video_interval: saved.video_interval ?? 6,
+      grid_size: saved.grid_size || [2, 2],
+      format: saved.format || [],
+      extras: saved.extras || '',
+      video_understanding: saved.video_understanding ?? false,
+    })
   }
+
+  const handleSaveDefaults = () => {
+    saveFormDefaults(form.getValues())
+    toast.success('已保存为默认参数')
+  }
+
   const FormButton = () => {
     const label = generating ? '正在生成…' : editing ? '重新生成' : '生成笔记'
 
     return (
-      <div className="flex gap-2">
-        <Button
-          type="submit"
-          className={!editing ? 'w-full' : 'w-2/3' + ' bg-primary'}
-          disabled={generating}
-        >
-          {generating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {label}
-        </Button>
-
-        {editing && (
-          <Button type="button" variant="outline" className="w-1/3" onClick={handleCreateNew}>
-            <Plus className="mr-2 h-4 w-4" />
-            新建笔记
+      <div className="space-y-1.5">
+        <div className="flex gap-2">
+          <Button
+            type="submit"
+            className={!editing ? 'w-full' : 'w-2/3' + ' bg-primary'}
+            disabled={generating || isUploading}
+          >
+            {generating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {label}
           </Button>
-        )}
+
+          {editing && (
+            <Button type="button" variant="outline" className="w-1/3" onClick={handleCreateNew}>
+              <Plus className="mr-1 h-4 w-4" />
+              新建章节
+            </Button>
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={handleSaveDefaults}
+          className="h-6 w-full text-xs text-slate-500 hover:text-slate-800"
+        >
+          保存当前选项为默认设置
+        </Button>
       </div>
     )
   }
@@ -366,28 +493,32 @@ const NoteForm = () => {
                       }}
                       onDrop={e => {
                         e.preventDefault()
-                        const file = e.dataTransfer.files?.[0]
-                        if (file) handleFileUpload(file, field.onChange)
+                        if (e.dataTransfer.files?.length) {
+                          handleBatchUpload(e.dataTransfer.files, field.onChange)
+                        }
                       }}
                       onClick={() => {
                         const input = document.createElement('input')
                         input.type = 'file'
                         input.accept = 'video/*'
+                        input.multiple = true
                         input.onchange = e => {
-                          const file = (e.target as HTMLInputElement).files?.[0]
-                          if (file) handleFileUpload(file, field.onChange)
+                          const files = (e.target as HTMLInputElement).files
+                          if (files?.length) handleBatchUpload(files, field.onChange)
                         }
                         input.click()
                       }}
                     >
                       {isUploading ? (
-                        <p className="text-center text-sm text-blue-500">上传中，请稍候…</p>
+                        <p className="px-3 text-center text-xs text-blue-600">
+                          {uploadProgressText || '上传中，请稍候…'}
+                        </p>
                       ) : uploadSuccess ? (
-                        <p className="text-center text-sm text-green-500">上传成功！</p>
+                        <p className="text-center text-sm text-green-600">上传成功！支持继续拖入多个视频</p>
                       ) : (
                         <p className="text-center text-sm text-gray-500">
-                          拖拽文件到这里上传 <br />
-                          <span className="text-xs text-gray-400">或点击选择文件</span>
+                          拖拽单个或多个视频到这里上传 <br />
+                          <span className="text-xs text-gray-400">支持多选自动排队生成章节笔记</span>
                         </p>
                       )}
                     </div>

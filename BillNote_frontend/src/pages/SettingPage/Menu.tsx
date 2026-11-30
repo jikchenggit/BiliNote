@@ -4,6 +4,7 @@ import {
   HardDriveDownload,
   Info,
   Activity,
+  FolderOpen,
 } from 'lucide-react'
 import MenuBar, { IMenuProps } from '@/pages/SettingPage/components/menuBar.tsx'
 
@@ -26,6 +27,12 @@ const Menu = () => {
       name: '下载配置',
       icon: <HardDriveDownload />,
       path: '/settings/download',
+    },
+    {
+      id: 'storage',
+      name: '存储与模型分工',
+      icon: <FolderOpen />,
+      path: '/settings/storage',
     },
     // //其他配置
     // {

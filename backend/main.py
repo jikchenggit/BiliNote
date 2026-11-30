@@ -22,13 +22,20 @@ from ffmpeg_helper import ensure_ffmpeg_or_raise
 logger = get_logger(__name__)
 load_dotenv()
 
-# 读取 .env 中的路径
-static_path = os.getenv('STATIC', '/static')
-out_dir = os.getenv('OUT_DIR', './static/screenshots')
+# 读取 .env 及 config/storage.json 中的路径
+from app.services.storage_config_manager import StorageConfigManager
 
-# 自动创建本地目录（static 和 static/screenshots）
+_storage_cfg = StorageConfigManager().get_raw_config()
+os.environ.setdefault("NOTE_OUTPUT_DIR", _storage_cfg["note_output_dir"])
+os.environ.setdefault("OUT_DIR", _storage_cfg["screenshots_dir"])
+os.environ.setdefault("WIKI_STORE_DIR", _storage_cfg["wiki_store_dir"])
+
+static_path = os.getenv('STATIC', '/static')
+out_dir = _storage_cfg["screenshots_dir"]
+
+# 自动创建本地目录（static、screenshots 和 uploads）
 static_dir = "static"
-uploads_dir = "uploads"
+uploads_dir = _storage_cfg["uploads_dir"]
 if not os.path.exists(static_dir):
     os.makedirs(static_dir)
 if not os.path.exists(uploads_dir):

@@ -36,9 +36,9 @@ const TranscriptViewer = () => {
     return `${mins}:${secs.toString().padStart(2, "0")}`
   }
 
-  const handleSegmentClick = (index: number) => {
+  const handleSegmentClick = (index: number, startSec: number) => {
     setActiveSegment(index)
-    // Here you could add functionality to play the audio from this segment
+    window.dispatchEvent(new CustomEvent('bilinote-video-seek', { detail: startSec }))
   }
 
   const scrollToSegment = (index: number) => {
@@ -69,21 +69,15 @@ const TranscriptViewer = () => {
                         key={index}
                         ref={(el) => (segmentRefs.current[index] = el)}
                         className={cn(
-                            "group grid grid-cols-[80px_1fr] gap-2 rounded-md p-2 transition-colors hover:bg-slate-50",
-                            activeSegment === index && "bg-slate-100",
+                            "group grid cursor-pointer grid-cols-[80px_1fr] gap-2 rounded-md p-2 transition-colors hover:bg-slate-50",
+                            activeSegment === index && "bg-blue-50",
                         )}
-                        onClick={() => handleSegmentClick(index)}
+                        onClick={() => handleSegmentClick(index, segment.start)}
                     >
                       <div className="flex items-center gap-1 text-xs text-slate-500">
-                        <button
-                            className="invisible rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 group-hover:visible"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              // Add play functionality here
-                            }}
-                        >
-                          {/*<Play className="h-3 w-3" />*/}
-                        </button>
+                        <span className="invisible text-blue-600 group-hover:visible">
+                          <Play className="h-3 w-3" />
+                        </span>
                         <span>{formatTime(segment.start)}</span>
                       </div>
 

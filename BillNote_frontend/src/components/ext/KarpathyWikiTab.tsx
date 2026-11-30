@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
+  courseName?: string
   providerId?: string
   modelName?: string
   lessonTitle?: string
@@ -76,6 +77,7 @@ function extractWikilinks(md: string): string[] {
 }
 
 export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
+  courseName = 'kcsm',
   providerId,
   modelName,
   lessonTitle = '',
@@ -83,6 +85,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   isFull = false,
   onToggleFull,
 }) => {
+  const courseQs = `course=${encodeURIComponent(courseName)}`
   const [overview, setOverview] = useState<WikiOverview>({
     index: '',
     log: '',
@@ -113,7 +116,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
   const fetchOverview = async (): Promise<WikiOverview | null> => {
     try {
-      const res = await fetch('/api/ext/wiki/overview')
+      const res = await fetch(`/api/ext/wiki/overview?${courseQs}`)
       const r = await res.json()
       if (!res.ok) return null
       setOverview(r)
@@ -124,8 +127,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   }
 
   useEffect(() => {
+    setActiveView({ kind: 'index' })
+    setHistoryStack([{ kind: 'index' }])
+    setHistoryIdx(0)
     fetchOverview()
-  }, [])
+  }, [courseName])
 
   const pushView = (next: ActiveView) => {
     const trimmed = historyStack.slice(0, historyIdx + 1)
@@ -139,7 +145,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     setLoadingPage(true)
     if (!isFull) setSidebarOpen(false)
     try {
-      const res = await fetch(`/api/ext/wiki/page/${encodeURIComponent(slug)}`)
+      const res = await fetch(`/api/ext/wiki/page/${encodeURIComponent(slug)}?${courseQs}`)
       const d = await res.json()
       if (res.ok) {
         setPageContent(`# ${d.slug}\n\n${d.content}`)
@@ -163,7 +169,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (!isPdf) {
       setLoadingPage(true)
       try {
-        const res = await fetch(`/api/ext/wiki/raw-text/${encodeURIComponent(filename)}`)
+        const res = await fetch(`/api/ext/wiki/raw-text/${encodeURIComponent(filename)}?${courseQs}`)
         const d = await res.json()
         setPageContent(res.ok ? `# ${filename}\n\n${d.content}` : `无法预览：${d.detail || res.statusText}`)
       } catch (e) {
@@ -199,7 +205,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const handleRegenerateIndex = async () => {
     setBusy(true)
     try {
-      const res = await fetch('/api/ext/wiki/regenerate-index', { method: 'POST' })
+      const res = await fetch(`/api/ext/wiki/regenerate-index?${courseQs}`, { method: 'POST' })
       if (res.ok) {
         await openView('index')
       }
@@ -212,6 +218,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (!files?.length) return
     const fd = new FormData()
     Array.from(files).forEach(f => fd.append('files', f))
+    fd.append('course', courseName)
     if (providerId) fd.append('provider_id', providerId)
     if (modelName) fd.append('model_name', modelName)
     if (noteContext) fd.append('video_context', noteContext)
@@ -245,6 +252,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           content: noteContext,
           provider_id: providerId,
           model_name: modelName,
+          course: courseName,
         }),
       })
       const d = await res.json()
@@ -272,6 +280,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           provider_id: providerId,
           model_name: modelName,
           note_context: noteContext,
+          course: courseName,
         }),
       })
       const d = await res.json()
@@ -304,6 +313,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         body: JSON.stringify({
           provider_id: providerId,
           model_name: modelName,
+          course: courseName,
         }),
       })
       const d = await res.json()
@@ -720,6 +730,16 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <Sparkles className="h-3 w-3" />
             <span>Lint</span>
           </button>
+
+          <a
+            href={`/api/ext/wiki/export-zip?${courseQs}`}
+            download={`${courseName}-Obsidian-Wiki.zip`}
+            title="一键打包导出为 Obsidian 知识包 (.zip)"
+            className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100"
+          >
+            <Download className="h-3 w-3" />
+            <span>导出Zip</span>
+          </a>
         </div>
 
         {/* 内容区 */}
@@ -729,7 +749,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               <span className="truncate font-medium">{activeView.filename}</span>
               <div className="flex shrink-0 items-center gap-1.5">
                 <a
-                  href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
+                  href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}?${courseQs}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
@@ -738,7 +758,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   <span>新窗口</span>
                 </a>
                 <a
-                  href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
+                  href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}?${courseQs}`}
                   download={activeView.filename}
                   className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
                 >
@@ -748,7 +768,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               </div>
             </div>
             <iframe
-              src={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
+              src={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}?${courseQs}`}
               title={activeView.filename}
               className="h-full w-full flex-1 border-0"
             />

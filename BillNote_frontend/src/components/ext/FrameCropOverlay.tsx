@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react'
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>
   lessonTitle: string
+  courseName?: string
   providerId?: string
   modelName?: string
   getNearbySubtitle?: (sec: number) => string
@@ -12,6 +13,7 @@ interface Props {
 export const FrameCropOverlay: React.FC<Props> = ({
   videoRef,
   lessonTitle,
+  courseName = 'kcsm',
   providerId,
   modelName,
   getNearbySubtitle,
@@ -80,6 +82,7 @@ export const FrameCropOverlay: React.FC<Props> = ({
           question,
           provider_id: providerId,
           model_name: modelName,
+          course: courseName,
         }),
       })
       const data = await res.json()

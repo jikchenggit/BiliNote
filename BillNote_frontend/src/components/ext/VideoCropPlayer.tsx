@@ -7,6 +7,7 @@ interface VideoCropPlayerProps {
   videoUrl?: string
   platform?: string
   lessonTitle: string
+  courseName?: string
   providerId?: string
   modelName?: string
   transcript?: Transcript
@@ -30,6 +31,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   videoUrl,
   platform,
   lessonTitle,
+  courseName = 'kcsm',
   providerId,
   modelName,
   transcript,
@@ -39,6 +41,18 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   const [localBlobUrl, setLocalBlobUrl] = useState('')
   const resolvedUrl = useMemo(() => resolvePlayableUrl(videoUrl, platform), [videoUrl, platform])
   const playableSrc = localBlobUrl || resolvedUrl
+
+  useEffect(() => {
+    const onSeek = (e: Event) => {
+      const sec = Number((e as CustomEvent<number>).detail)
+      const v = videoRef.current
+      if (!v || Number.isNaN(sec)) return
+      v.currentTime = Math.max(0, sec)
+      v.play().catch(() => {})
+    }
+    window.addEventListener('bilinote-video-seek', onSeek)
+    return () => window.removeEventListener('bilinote-video-seek', onSeek)
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -98,6 +112,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             <FrameCropOverlay
               videoRef={videoRef}
               lessonTitle={lessonTitle}
+              courseName={courseName}
               providerId={providerId}
               modelName={modelName}
               getNearbySubtitle={getNearbySubtitle}

@@ -14,6 +14,7 @@ type ChatMode = 'half' | 'full'
 
 interface ChatPanelProps {
   taskId: string
+  courseName?: string
   mode: ChatMode
   onModeChange: (mode: ChatMode) => void
 }
@@ -46,7 +47,7 @@ function SourceBadges({ sources }: { sources: ChatSource[] }) {
   )
 }
 
-export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps) {
+export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeChange }: ChatPanelProps) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -91,6 +92,7 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
             provider_id: providerId,
             model_name: modelName,
             note_context: noteContext,
+            course: courseName,
           }),
         })
         const data = await res.json()

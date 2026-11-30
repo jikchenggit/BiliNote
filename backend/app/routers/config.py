@@ -517,3 +517,62 @@ async def deploy_status():
         "whisper": whisper_info,
         "ffmpeg": {"available": ffmpeg_ok},
     })
+
+
+from app.services.storage_config_manager import StorageConfigManager
+from app.services.ai_roles_manager import AIRolesConfigManager
+
+storage_config_manager = StorageConfigManager()
+ai_roles_manager = AIRolesConfigManager()
+
+
+class StoragePathsRequest(BaseModel):
+    uploads_dir: Optional[str] = None
+    note_output_dir: Optional[str] = None
+    wiki_store_dir: Optional[str] = None
+    screenshots_dir: Optional[str] = None
+
+
+@router.get("/storage_paths")
+async def get_storage_paths():
+    """查询视频、笔记、Wiki 知识库与截图的实际落盘路径与占用统计"""
+    return R.success(data=storage_config_manager.get_status())
+
+
+@router.post("/storage_paths")
+async def update_storage_paths(req: StoragePathsRequest):
+    """更新视频、笔记、Wiki 知识库与截图的存储目录"""
+    try:
+        updates = {k: v for k, v in req.model_dump().items() if v is not None}
+        data = storage_config_manager.update_config(updates)
+        return R.success(data=data, msg="存储路径已保存（Wiki 目录立即生效，视频/笔记目录重启后端后生效）")
+    except Exception as e:
+        return R.error(f"保存存储路径失败: {e}")
+
+
+class RoleModelPair(BaseModel):
+    provider_id: str = ""
+    model_name: str = ""
+
+
+class AIRolesRequest(BaseModel):
+    vlm: Optional[RoleModelPair] = None
+    compile: Optional[RoleModelPair] = None
+    chat: Optional[RoleModelPair] = None
+
+
+@router.get("/ai_roles")
+async def get_ai_roles():
+    """获取多模型角色分工配置（VLM 视觉问答 / Wiki 编译 / Wiki 对话）"""
+    return R.success(data=ai_roles_manager.get_roles())
+
+
+@router.post("/ai_roles")
+async def update_ai_roles(req: AIRolesRequest):
+    """保存多模型角色分工配置"""
+    try:
+        payload = {k: v.model_dump() for k, v in req.model_dump().items() if v is not None}
+        data = ai_roles_manager.update_roles(payload)
+        return R.success(data=data, msg="模型角色分工已保存并立即生效")
+    except Exception as e:
+        return R.error(f"保存模型角色分工失败: {e}")
