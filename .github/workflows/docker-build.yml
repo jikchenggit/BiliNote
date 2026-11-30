@@ -59,6 +59,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VITE_APP_VERSION=${{ steps.app-version.outputs.version }}
+            PIP_INDEX=https://pypi.org/simple
+            APT_MIRROR=deb.debian.org
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64,linux/arm64
