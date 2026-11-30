@@ -159,8 +159,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [followBanner, setFollowBanner] = useState('')
   const [showHelp, setShowHelp] = useState(false)
   const [jobs, setJobs] = useState<IngestJob[]>([])
-  const lastAutoSwitchRef = useRef<{ slug: string; at: number }>({ slug: '', at: 0 })
+  const [dismissedJobIds, setDismissedJobIds] = useState<Record<string, boolean>>({})
+  const lastAutoSwitchRef = useRef<{ slug: string; at: number; sec: number }>({
+    slug: '',
+    at: 0,
+    sec: -1,
+  })
   const prevActiveCountRef = useRef<number>(0)
+  const completedTimersRef = useRef<Record<string, number>>({})
   const [overview, setOverview] = useState<WikiOverview>({
     index: '',
     log: '',
@@ -183,8 +189,13 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
   const pageSet = useMemo(() => new Set(overview.pages), [overview.pages])
 
-  // 为每个 Wiki 词条构建关键词索引（词条 slug 拆分词 + index.md 中的中文摘要关键词）
+  // 为每个 Wiki 词条构建关键词索引（词条 slug 拆分词 + index.md 中文二/三字词段 + 英文缩写）
   const pageKeywords = useMemo(() => {
+    const STOP_ZH = new Set([
+      '课程', '说明', '介绍', '系统', '功能', '工具', '环境', '平台', '使用',
+      '进行', '通过', '以及', '可以', '需要', '支持', '包括', '主要', '核心',
+      '相关', '操作', '方法', '步骤', '流程', '内容', '文档', '课件', '笔记',
+    ])
     const summaryMap: Record<string, string> = {}
     for (const line of (overview.index || '').split(/\r?\n/)) {
       const m = line.trim().match(/^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$/)
@@ -196,53 +207,85 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         .split(/[-_\s]+/)
         .filter(t => t.length >= 2 && !/^\d+$/.test(t))
       const summary = summaryMap[slug] || ''
-      // 提取摘要中的英文缩写(>=2字母)和连续中文词段(2~6字)
-      const summaryEn = (summary.match(/[a-zA-Z]{2,}/g) || []).map(s => s.toLowerCase())
-      const summaryZh = (summary.match(/[\u4e00-\u9fa5]{2,6}/g) || []).filter(
-        w => !['课程', '说明', '介绍', '系统', '功能', '工具', '环境', '平台', '使用'].includes(w),
-      )
+      const summaryEn = (summary.match(/[a-zA-Z][a-zA-Z0-9]{1,}/g) || []).map(s => s.toLowerCase())
+
+      // 从中文短语切片提取 2~3 字核心词，大幅提高与 ASR 语音转写的命中率
+      const zhTerms = new Set<string>()
+      const zhChunks = `${slug} ${summary}`.match(/[\u4e00-\u9fa5]{2,}/g) || []
+      for (const chunk of zhChunks) {
+        if (chunk.length <= 4 && !STOP_ZH.has(chunk)) {
+          zhTerms.add(chunk)
+        }
+        for (let i = 0; i <= chunk.length - 2; i++) {
+          const bi = chunk.slice(i, i + 2)
+          if (!STOP_ZH.has(bi)) zhTerms.add(bi)
+        }
+        for (let i = 0; i <= chunk.length - 3; i++) {
+          const tri = chunk.slice(i, i + 3)
+          if (!STOP_ZH.has(tri)) zhTerms.add(tri)
+        }
+      }
+
       return {
         slug,
         slugLower,
         tokens: Array.from(new Set([...slugTokens, ...summaryEn])),
-        zhTerms: Array.from(new Set(summaryZh)),
+        zhTerms: Array.from(zhTerms),
       }
     })
   }, [overview.pages, overview.index])
 
-  // 监听视频播放进度：根据当前时间点前后字幕自动匹配并打开对应 Wiki 词条
+  // 监听视频播放进度：根据当前时间点前后字幕快速匹配并自动打开对应 Wiki 词条
   useEffect(() => {
-    if (!autoFollow || pageKeywords.length === 0 || !transcript?.segments?.length) {
+    if (!autoFollow || pageKeywords.length === 0) {
       return
     }
 
-    const handleVideoTime = (e: Event) => {
-      const detail = (e as CustomEvent<{ sec: number; duration: number }>).detail
-      if (!detail) return
-      const { sec } = detail
-
-      // 冷却 4 秒避免频繁跳动
+    const matchAndOpenAt = (sec: number, force = false) => {
       const now = Date.now()
-      if (now - lastAutoSwitchRef.current.at < 4000) return
+      const jumped = Math.abs(sec - lastAutoSwitchRef.current.sec) >= 5
+      // 正常播放冷却 2 秒；用户拖拽进度条跳转时立即响应
+      if (!force && !jumped && now - lastAutoSwitchRef.current.at < 2000) return
 
-      const nearbyText = transcript.segments
-        .filter(s => s.end >= sec - 10 && s.start <= sec + 8)
+      const segments = transcript?.segments || []
+      const centerText = segments
+        .filter(s => s.end >= sec - 5 && s.start <= sec + 5)
         .map(s => s.text)
         .join(' ')
-      if (!nearbyText.trim()) return
+      const outerText = segments
+        .filter(s => s.end >= sec - 14 && s.start <= sec + 12)
+        .map(s => s.text)
+        .join(' ')
 
-      const nearbyLower = nearbyText.toLowerCase()
+      const titleFallback = lessonTitle || ''
+      const centerLower = centerText.toLowerCase()
+      const outerLower = `${outerText} ${titleFallback}`.toLowerCase()
+      if (!outerLower.trim()) return
+
       let bestSlug = ''
       let bestScore = 0
 
       for (const item of pageKeywords) {
         let score = 0
-        if (nearbyLower.includes(item.slugLower)) score += 10
+        if (centerLower.includes(item.slugLower)) score += 14
+        else if (outerLower.includes(item.slugLower)) score += 8
+
         for (const tok of item.tokens) {
-          if (tok.length >= 3 && nearbyLower.includes(tok)) score += 4
+          const w = tok.length >= 3 ? 5 : 3
+          if (centerLower.includes(tok)) score += w * 1.5
+          else if (outerLower.includes(tok)) score += w
         }
         for (const zh of item.zhTerms) {
-          if (nearbyText.includes(zh)) score += 3
+          const w = zh.length >= 3 ? 4 : 2.5
+          if (centerText.includes(zh)) score += w * 1.5
+          else if (outerText.includes(zh)) score += w
+        }
+        // 轻度结合当前章节标题加权，避免开场空白/过渡段长时间不触发
+        if (titleFallback) {
+          const titleLower = titleFallback.toLowerCase()
+          for (const tok of item.tokens) {
+            if (tok.length >= 3 && titleLower.includes(tok)) score += 1.5
+          }
         }
         if (score > bestScore) {
           bestScore = score
@@ -250,8 +293,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         }
       }
 
-      if (bestScore >= 4 && bestSlug && bestSlug !== lastAutoSwitchRef.current.slug) {
-        lastAutoSwitchRef.current = { slug: bestSlug, at: now }
+      if (bestScore >= 3 && bestSlug && bestSlug !== lastAutoSwitchRef.current.slug) {
+        lastAutoSwitchRef.current = { slug: bestSlug, at: now, sec }
         const mm = String(Math.floor(sec / 60)).padStart(2, '0')
         const ss = String(Math.floor(sec % 60)).padStart(2, '0')
         setFollowBanner(`已随视频 @${mm}:${ss} 自动打开 [[${bestSlug}]]`)
@@ -259,9 +302,21 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       }
     }
 
+    const handleVideoTime = (e: Event) => {
+      const detail = (e as CustomEvent<{ sec: number; duration: number }>).detail
+      if (!detail) return
+      matchAndOpenAt(detail.sec, false)
+    }
+
+    // 开启跟随或刚加载完 Wiki 时，立刻按当前播放时间点匹配一次
+    const initSec = Number((window as any).__bilinoteCurrentTime || 0)
+    if (initSec > 0 || lessonTitle) {
+      matchAndOpenAt(initSec, true)
+    }
+
     window.addEventListener('bilinote-video-time', handleVideoTime)
     return () => window.removeEventListener('bilinote-video-time', handleVideoTime)
-  }, [autoFollow, pageKeywords, transcript])
+  }, [autoFollow, pageKeywords, transcript, lessonTitle])
 
   const filteredPages = useMemo(() => {
     const q = searchText.trim().toLowerCase()
@@ -320,6 +375,33 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     const timer = setInterval(fetchJobs, 2000)
     return () => clearInterval(timer)
   }, [jobs, courseName])
+
+  // 摄入完成或已取消的任务 6 秒后自动隐藏，避免长期占据阅读区
+  useEffect(() => {
+    for (const job of jobs) {
+      if (
+        (job.stage === 'done' || job.stage === 'cancelled') &&
+        !dismissedJobIds[job.id] &&
+        !completedTimersRef.current[job.id]
+      ) {
+        completedTimersRef.current[job.id] = window.setTimeout(() => {
+          setDismissedJobIds(prev => ({ ...prev, [job.id]: true }))
+          delete completedTimersRef.current[job.id]
+        }, 6000)
+      }
+    }
+  }, [jobs, dismissedJobIds])
+
+  useEffect(() => {
+    return () => {
+      Object.values(completedTimersRef.current).forEach(t => window.clearTimeout(t))
+    }
+  }, [])
+
+  const visibleJobs = useMemo(
+    () => jobs.filter(j => !dismissedJobIds[j.id]).slice(0, 3),
+    [jobs, dismissedJobIds],
+  )
 
   const handleTogglePauseJob = async (job: IngestJob) => {
     const action = job.stage === 'paused' ? 'resume' : 'pause'
@@ -1075,10 +1157,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         )}
 
-        {/* 自动摄入进度任务条（有进行中或刚完成的任务时展示） */}
-        {jobs.length > 0 && (
+        {/* 自动摄入进度任务条（仅显示未隐藏的任务，完成后 6 秒自动消失，也可手动关闭） */}
+        {visibleJobs.length > 0 && (
           <div className="space-y-1.5 border-b border-slate-200 bg-slate-50/90 px-3 py-2 text-xs">
-            {jobs.slice(0, 2).map(job => (
+            {visibleJobs.map(job => (
               <div
                 key={job.id}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 shadow-2xs"
@@ -1140,6 +1222,16 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     <span className="font-mono text-[11px] text-slate-500">
                       {job.progress}% · {job.updated_at}
                     </span>
+                    {(job.stage === 'done' || job.stage === 'failed' || job.stage === 'cancelled') && (
+                      <button
+                        type="button"
+                        onClick={() => setDismissedJobIds(prev => ({ ...prev, [job.id]: true }))}
+                        title="关闭此进度条"
+                        className="rounded px-1 py-0.5 text-[11px] text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">

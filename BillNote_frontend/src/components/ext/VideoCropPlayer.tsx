@@ -178,7 +178,6 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             ref={videoRef}
             src={playableSrc}
             controls
-            controlsList="nofullscreen"
             crossOrigin="anonymous"
             onDoubleClick={e => {
               e.preventDefault()

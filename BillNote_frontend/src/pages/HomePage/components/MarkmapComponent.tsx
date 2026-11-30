@@ -612,10 +612,20 @@ export default function MarkmapEditor({
     }
   };
 
-  // 初始化 Markmap 实例 + Toolbar
+  // 初始化 Markmap 实例 + 现代化配色与舒展间距
   useEffect(() => {
     if (!svgRef.current || mmRef.current) return
-    const mm = Markmap.create(svgRef.current)
+    const PALETTE = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#0891b2', '#e11d48']
+    const mm = Markmap.create(svgRef.current, {
+      color: (node: any) => PALETTE[(node?.state?.id ?? node?.depth ?? 0) % PALETTE.length],
+      colorFreezeLevel: 2,
+      paddingX: 16,
+      spacingHorizontal: 64,
+      spacingVertical: 12,
+      maxWidth: 320,
+      duration: 280,
+      fitRatio: 0.96,
+    })
     mmRef.current = mm
 
     if (toolbarRef.current) {
@@ -707,15 +717,64 @@ export default function MarkmapEditor({
   // }
 
   return (
-    <div className="relative flex h-full flex-col bg-white">
+    <div
+      className="relative flex h-full flex-col"
+      style={{
+        backgroundColor: '#f8fafc',
+        backgroundImage: 'radial-gradient(#cbd5e1 1px, transparent 1px)',
+        backgroundSize: '20px 20px',
+      }}
+    >
       <style>{`
+        .bilinote-markmap-svg path.markmap-link {
+          stroke-width: 2.2px !important;
+          opacity: 0.82;
+        }
+        .bilinote-markmap-svg circle.markmap-node-circle {
+          r: 4.5;
+          stroke-width: 2px;
+        }
+        .bilinote-markmap-svg .markmap-foreign {
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+          font-size: 14px;
+          line-height: 1.5;
+          color: #1e293b;
+        }
+        .bilinote-markmap-svg g[data-depth="0"] foreignObject > div {
+          background: linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%);
+          color: #ffffff !important;
+          font-size: 16px;
+          font-weight: 700;
+          padding: 6px 14px;
+          border-radius: 10px;
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+          display: inline-block;
+        }
+        .bilinote-markmap-svg g[data-depth="1"] foreignObject > div {
+          background: #ffffff;
+          border: 1.5px solid #cbd5e1;
+          color: #0f172a;
+          font-size: 14.5px;
+          font-weight: 600;
+          padding: 3px 10px;
+          border-radius: 8px;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+          display: inline-block;
+        }
+        .bilinote-markmap-svg code {
+          background: #e2e8f0;
+          color: #0f172a;
+          padding: 1px 5px;
+          border-radius: 4px;
+          font-size: 12.5px;
+        }
         .bilinote-mm-active {
           background: #dbeafe !important;
           color: #1d4ed8 !important;
           font-weight: 700 !important;
-          border-radius: 4px;
-          padding: 1px 6px;
-          box-shadow: 0 0 0 1.5px #3b82f6;
+          border-radius: 6px;
+          padding: 2px 8px !important;
+          box-shadow: 0 0 0 2px #3b82f6 !important;
         }
       `}</style>
       {/* 左上角：思维导图详细程度切换（精简 / 中等 / 详细） + 自动跟随开关 */}
@@ -829,7 +888,39 @@ export default function MarkmapEditor({
       {/* <textarea value={value} onChange={handleChange} className="mb-2 p-2 border rounded" /> */}
 
       {/* 思维导图区 */}
-      <svg ref={svgRef} className="w-full flex-1" style={{ height, overflow: 'auto' }} />
+      <svg
+        ref={svgRef}
+        className="bilinote-markmap-svg w-full flex-1"
+        style={{ height, overflow: 'auto' }}
+      />
+
+      {/* 右下角快捷缩放与适应画面工具条 */}
+      <div className="absolute right-2.5 bottom-2.5 z-20 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 p-1 text-xs shadow-sm backdrop-blur-xs">
+        <button
+          type="button"
+          onClick={() => mmRef.current?.rescale(1.25)}
+          title="放大思维导图"
+          className="flex h-6 w-6 items-center justify-center rounded font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          onClick={() => mmRef.current?.rescale(0.8)}
+          title="缩小思维导图"
+          className="flex h-6 w-6 items-center justify-center rounded font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          onClick={() => mmRef.current?.fit()}
+          title="自适应铺满画布"
+          className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-blue-600"
+        >
+          适应画面
+        </button>
+      </div>
 
       {/* 如果你还想保留 markmap-toolbar */}
       {/* <div ref={toolbarRef} className="absolute right-2 bottom-2 z-10" /> */}
