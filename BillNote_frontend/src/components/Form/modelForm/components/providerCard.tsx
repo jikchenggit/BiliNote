@@ -1,6 +1,5 @@
 import { Switch } from '@/components/ui/switch'
 import { FC } from 'react'
-import styles from './index.module.css'
 import { useNavigate, useParams } from 'react-router-dom'
 import AILogo from '@/components/Form/modelForm/Icons'
 import { useProviderStore } from '@/store/providerStore'
@@ -39,24 +38,27 @@ const ProviderCard: FC<IProviderCardProps> = ({
 
   return (
     <div
-      className={
-        styles.card +
-        ' flex h-14 cursor-pointer items-center justify-between rounded border border-[#f3f3f3] p-2' +
-        (isActive ? ' bg-[#F0F0F0] font-semibold text-blue-600' : '')
-      }
-      // 整行可点跳转到对应供应商编辑页（之前 onClick 只挂在 icon+名字那一小块 div 上，
-      // 名字和开关之间的空白区域点不动）
+      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition-all ${
+        isActive
+          ? 'border-blue-300 bg-blue-50/90 text-blue-700 shadow-2xs ring-1 ring-blue-100'
+          : 'border-slate-200/80 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+      }`}
       onClick={() => navigate(`/settings/model/${id}`)}
     >
-      <div className="flex items-center text-lg">
-        <div className="flex h-9 w-9 items-center">
-          <AILogo name={Icon} />
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100/80">
+          <AILogo name={Icon} size={18} />
         </div>
-        <div className="font-semibold">{providerName}</div>
+        <div
+          className="truncate text-[13px] font-semibold"
+          title={providerName}
+        >
+          {providerName}
+        </div>
       </div>
 
       {/* Switch 自己的点击不应该冒泡触发整行跳转 */}
-      <div onClick={e => e.stopPropagation()}>
+      <div className="shrink-0" onClick={e => e.stopPropagation()}>
         <Switch
           checked={isChecked}
           onCheckedChange={handleToggle}
