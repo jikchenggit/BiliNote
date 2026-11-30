@@ -8,7 +8,7 @@ tags:
   - 工具/AI视频笔记
   - 项目/BiliNote
 version: v2.4.4
-repo: https://github.com/JefferyHcool/BiliNote
+repo: https://github.com/jikchenggit/BiliNote
 date: 2026-11-30
 status: ready
 ---
@@ -17,7 +17,7 @@ status: ready
 
 > [!abstract] 项目简介
 > **BiliNote**（当前版本 `v2.4.4`）是一款开源 AI 视频笔记生成工具，支持 Bilibili、YouTube、抖音、快手及本地视频，自动提取字幕/音频转写并调用大模型（OpenAI / DeepSeek / Qwen 等）生成结构化 Markdown 笔记，支持自动截图、原片时间戳跳转与基于 RAG 的 AI 问答。
-> - 官方仓库：[JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)
+> - 源码仓库：[jikchenggit/BiliNote（master 分支）](https://github.com/jikchenggit/BiliNote/tree/refs/heads/master)（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）
 > - 在线文档：[docs.bilinote.app](https://docs.bilinote.app/)
 
 ---
@@ -30,7 +30,7 @@ status: ready
 | **Docker Compose (CPU)** | 需要改代码、定制配置或本地构建 | `http://localhost:3015` | 镜像内置 | 三容器架构（Nginx + Frontend + Backend），目录直接绑挂宿主机 |
 | **Docker Compose (GPU)** | 拥有 NVIDIA 显卡，需本地跑 `medium`/`large-v3` Whisper | `http://localhost:3015` | 需 CUDA ≥ 12.4 + Container Toolkit | 自动检测 CUDA 加速转写，回退 CPU |
 | **源码部署** | 二次开发 / Apple Silicon 使用 `mlx-whisper` | `http://localhost:3015` | 需手动安装 Python 3.11 / Node 20 / pnpm 9 / FFmpeg | 启动灵活，支持热更新 |
-| **桌面客户端** | 不想折腾 Docker 的个人用户 | 本地客户端 | 内置 | [GitHub Releases](https://github.com/JefferyHcool/BiliNote/releases) 下载（Windows 路径==不能含中文==） |
+| **桌面客户端** | 不想折腾 Docker 的个人用户 | 本地客户端 | 内置 | [GitHub Releases](https://github.com/jikchenggit/BiliNote/releases) 下载（Windows 路径==不能含中文==） |
 
 ### 架构对比
 
@@ -59,7 +59,7 @@ flowchart LR
 
 ```bash
 # 1. 拉取最新镜像
-docker pull ghcr.io/jefferyhcool/bilinote:latest
+docker pull ghcr.io/jikchenggit/bilinote:latest
 
 # 2. 启动容器（挂载 4 个持久化数据卷）
 docker run -d -p 80:80 \
@@ -69,7 +69,7 @@ docker run -d -p 80:80 \
   -v bilinote-models:/app/backend/models \
   --restart unless-stopped \
   --name bilinote \
-  ghcr.io/jefferyhcool/bilinote:latest
+  ghcr.io/jikchenggit/bilinote:latest
 ```
 
 - 默认访问地址：`http://localhost`（如需更换宿主机端口，把 `-p 80:80` 改为如 `-p 8080:80`）。
@@ -80,7 +80,7 @@ docker run -d -p 80:80 \
 
 > [!tip] 如何升级到新版本
 > ```bash
-> docker pull ghcr.io/jefferyhcool/bilinote:latest
+> docker pull ghcr.io/jikchenggit/bilinote:latest
 > docker rm -f bilinote
 > # 使用上面相同的 docker run 命令重新启动，数据和配置自动保留
 > ```
@@ -92,7 +92,7 @@ docker run -d -p 80:80 \
 ### 1. 标准 CPU 部署
 
 ```bash
-git clone https://github.com/JefferyHcool/BiliNote.git
+git clone https://github.com/jikchenggit/BiliNote.git
 cd BiliNote
 
 # 首次部署必须创建 .env，否则 BACKEND_PORT / APP_PORT 为空会导致启动失败
@@ -156,34 +156,69 @@ sudo apt install ffmpeg
 # Windows：从 https://ffmpeg.org/download.html 下载并配置系统环境变量 PATH
 ```
 
-### 2. 克隆与配置
+### 2. 安装 uv
+
+[uv](https://docs.astral.sh/uv/) 是 Astral 出品的 Python 包与环境管理器（Rust 编写，比 pip 快很多），后端依赖由它统一管理。选下面任一方式安装：
 
 ```bash
-git clone https://github.com/JefferyHcool/BiliNote.git
+# Windows (PowerShell)
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+# 或：winget install --id=astral-sh.uv -e   /   scoop install uv
+
+# macOS / Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# 或（macOS）：brew install uv
+
+# 通用：已有 Python 时
+pip install uv        # 或 pipx install uv
+```
+
+安装后**重新打开终端**，验证：
+
+```bash
+uv --version          # 输出 uv x.y.z 即成功
+```
+
+> [!tip] 国内网络加速
+> - uv 官方安装脚本托管在 GitHub/astral.sh，下载慢时可用 `pip install uv -i https://pypi.tuna.tsinghua.edu.cn/simple` 代替。
+> - 依赖镜像：设置环境变量 `UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple`（PowerShell：`$env:UV_DEFAULT_INDEX="..."`），或写入 `~/.config/uv/uv.toml`（Windows：`%APPDATA%\uv\uv.toml`）：
+>   ```toml
+>   [[index]]
+>   url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+>   default = true
+>   ```
+> - Python 解释器由 uv 自动下载（来自 GitHub），网络不通时可先自行安装 Python 3.10–3.12，uv 会自动发现并使用。
+
+> [!info] 升级 / 卸载
+> `uv self update` 升级；通过 pip 安装的用 `pip install -U uv`。
+
+### 3. 克隆与配置
+
+```bash
+git clone https://github.com/jikchenggit/BiliNote.git
 cd BiliNote
 cp .env.example .env
 ```
 
-### 3. 启动后端（FastAPI + uv）
+### 4. 启动后端（FastAPI + uv）
 
-后端依赖已改由 [uv](https://docs.astral.sh/uv/) 管理（`backend/pyproject.toml` + `backend/uv.lock`），无需手动建 venv / pip。
+后端依赖由 uv 管理（`backend/pyproject.toml` + `backend/uv.lock`），无需手动建 venv / pip。
 
 ```bash
-# 安装 uv（任选其一）
-#   Windows: powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-#   macOS/Linux: curl -LsSf https://astral.sh/uv/install.sh | sh
-
 cd backend
 uv sync                  # 自动创建 .venv，按 uv.lock 安装依赖（Python 3.10–3.12，缺失会自动下载）
-uv run python main.py    # 默认监听 http://0.0.0.0:8483
+uv run python main.py    # 默认监听 http://0.0.0.0:8483，无需手动 activate
 ```
 
+> [!warning] 必须在 `backend/` 目录下执行
+> `pyproject.toml` / `uv.lock` 在 `backend/` 里，不在仓库根目录。在根目录运行会报 `error: No pyproject.toml found in current directory or any parent directory`。
+> 要么先 `cd backend`，要么在任意位置用 `uv sync --project backend` / `uv run --project backend python backend/main.py`。
+
 > [!tip] uv 常用命令
-> - 国内镜像：`UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple uv sync`
 > - GPU 检测依赖：`uv sync --extra gpu`；桌面端打包：`uv sync --group build`
 > - 跑测试：`uv run pytest`；加依赖：`uv add <pkg>`
 
-### 4. 启动前端（Vite + React 19）
+### 5. 启动前端（Vite + React 19）
 
 ```bash
 cd BillNote_frontend
@@ -258,7 +293,7 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 
 > [!faq]- 1. 国内 `docker-compose build` 拉取基础镜像超时（`dial tcp ... i/o timeout`）
 > 三种解决方案（按推荐顺序）：
-> 1. **直接用预构建镜像**：放弃本地 build，改用方式一的 `docker pull ghcr.io/jefferyhcool/bilinote:latest`。
+> 1. **直接用预构建镜像**：放弃本地 build，改用方式一的 `docker pull ghcr.io/jikchenggit/bilinote:latest`。
 > 2. **配置 Docker 镜像加速**：在 `~/.docker/daemon.json`（Linux 为 `/etc/docker/daemon.json`）添加可用加速源并重启 Docker：
 >    ```json
 >    {
