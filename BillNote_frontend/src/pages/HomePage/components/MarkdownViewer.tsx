@@ -524,6 +524,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             modelName={currentTask?.formData?.model_name}
             lessonTitle={currentTask?.audioMeta?.title || ''}
             noteContext={selectedContent}
+            transcript={currentTask?.transcript}
             isFull
             onToggleFull={() => setRightFull(false)}
           />
@@ -585,6 +586,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     modelName={currentTask?.formData?.model_name}
                     lessonTitle={currentTask?.audioMeta?.title || ''}
                     noteContext={selectedContent}
+                    transcript={currentTask?.transcript}
                     isFull={false}
                     onToggleFull={() => setRightFull(true)}
                   />

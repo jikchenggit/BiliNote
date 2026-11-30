@@ -156,6 +156,12 @@ class LoginReq(BaseModel):
     password: str
 
 
+class RegisterReq(BaseModel):
+    email: str
+    name: Optional[str] = None
+    password: str = Field(..., min_length=6)
+
+
 class ChangePasswordReq(BaseModel):
     old_password: str
     new_password: str = Field(..., min_length=6)
@@ -203,6 +209,42 @@ def login(req: LoginReq):
             "email": row["email"],
             "name": row["name"],
             "role": row["role"],
+        },
+    }
+
+
+@router.post("/auth/register")
+def register(req: RegisterReq):
+    """学员邮箱自助注册（固定为 student 角色；管理员需在后台分配）"""
+    init_auth_and_comments_db()
+    email = req.email.strip().lower()
+    if not email or "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="请输入有效的邮箱地址")
+    name = (req.name or "").strip() or email.split("@")[0]
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as conn:
+        exists = conn.execute("SELECT id FROM auth_users WHERE email = ?", (email,)).fetchone()
+        if exists:
+            raise HTTPException(status_code=400, detail="该邮箱已被注册，请直接登录")
+        cur = conn.execute(
+            """
+            INSERT INTO auth_users (email, name, role, password_hash, enabled, created_at)
+            VALUES (?, ?, 'student', ?, 1, ?)
+            """,
+            (email, name, _hash_password(req.password), now),
+        )
+        conn.commit()
+        uid = cur.lastrowid
+
+    exp = (datetime.utcnow() + timedelta(hours=TOKEN_EXPIRE_HOURS)).isoformat()
+    token = _sign_token({"uid": uid, "email": email, "role": "student", "exp": exp})
+    return {
+        "token": token,
+        "user": {
+            "id": uid,
+            "email": email,
+            "name": name,
+            "role": "student",
         },
     }
 

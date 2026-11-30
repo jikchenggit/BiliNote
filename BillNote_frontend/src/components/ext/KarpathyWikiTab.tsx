@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useAuthStore } from '@/store/authStore'
+import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,6 +34,7 @@ interface KarpathyWikiTabProps {
   modelName?: string
   lessonTitle?: string
   noteContext?: string
+  transcript?: Transcript
   isFull?: boolean
   onToggleFull?: () => void
 }
@@ -83,11 +85,15 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   modelName,
   lessonTitle = '',
   noteContext = '',
+  transcript,
   isFull = false,
   onToggleFull,
 }) => {
   const courseQs = `course=${encodeURIComponent(courseName)}`
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+  const [autoFollow, setAutoFollow] = useState(true)
+  const [followBanner, setFollowBanner] = useState('')
+  const lastAutoSwitchRef = useRef<{ slug: string; at: number }>({ slug: '', at: 0 })
   const [overview, setOverview] = useState<WikiOverview>({
     index: '',
     log: '',
@@ -109,6 +115,86 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [loadingPage, setLoadingPage] = useState(false)
 
   const pageSet = useMemo(() => new Set(overview.pages), [overview.pages])
+
+  // 为每个 Wiki 词条构建关键词索引（词条 slug 拆分词 + index.md 中的中文摘要关键词）
+  const pageKeywords = useMemo(() => {
+    const summaryMap: Record<string, string> = {}
+    for (const line of (overview.index || '').split(/\r?\n/)) {
+      const m = line.trim().match(/^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$/)
+      if (m) summaryMap[m[1].trim()] = m[2].trim()
+    }
+    return overview.pages.map(slug => {
+      const slugLower = slug.toLowerCase()
+      const slugTokens = slugLower
+        .split(/[-_\s]+/)
+        .filter(t => t.length >= 2 && !/^\d+$/.test(t))
+      const summary = summaryMap[slug] || ''
+      // 提取摘要中的英文缩写(>=2字母)和连续中文词段(2~6字)
+      const summaryEn = (summary.match(/[a-zA-Z]{2,}/g) || []).map(s => s.toLowerCase())
+      const summaryZh = (summary.match(/[\u4e00-\u9fa5]{2,6}/g) || []).filter(
+        w => !['课程', '说明', '介绍', '系统', '功能', '工具', '环境', '平台', '使用'].includes(w),
+      )
+      return {
+        slug,
+        slugLower,
+        tokens: Array.from(new Set([...slugTokens, ...summaryEn])),
+        zhTerms: Array.from(new Set(summaryZh)),
+      }
+    })
+  }, [overview.pages, overview.index])
+
+  // 监听视频播放进度：根据当前时间点前后字幕自动匹配并打开对应 Wiki 词条
+  useEffect(() => {
+    if (!autoFollow || pageKeywords.length === 0 || !transcript?.segments?.length) {
+      return
+    }
+
+    const handleVideoTime = (e: Event) => {
+      const detail = (e as CustomEvent<{ sec: number; duration: number }>).detail
+      if (!detail) return
+      const { sec } = detail
+
+      // 冷却 4 秒避免频繁跳动
+      const now = Date.now()
+      if (now - lastAutoSwitchRef.current.at < 4000) return
+
+      const nearbyText = transcript.segments
+        .filter(s => s.end >= sec - 10 && s.start <= sec + 8)
+        .map(s => s.text)
+        .join(' ')
+      if (!nearbyText.trim()) return
+
+      const nearbyLower = nearbyText.toLowerCase()
+      let bestSlug = ''
+      let bestScore = 0
+
+      for (const item of pageKeywords) {
+        let score = 0
+        if (nearbyLower.includes(item.slugLower)) score += 10
+        for (const tok of item.tokens) {
+          if (tok.length >= 3 && nearbyLower.includes(tok)) score += 4
+        }
+        for (const zh of item.zhTerms) {
+          if (nearbyText.includes(zh)) score += 3
+        }
+        if (score > bestScore) {
+          bestScore = score
+          bestSlug = item.slug
+        }
+      }
+
+      if (bestScore >= 4 && bestSlug && bestSlug !== lastAutoSwitchRef.current.slug) {
+        lastAutoSwitchRef.current = { slug: bestSlug, at: now }
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0')
+        const ss = String(Math.floor(sec % 60)).padStart(2, '0')
+        setFollowBanner(`已随视频 @${mm}:${ss} 自动打开 [[${bestSlug}]]`)
+        loadSlug(bestSlug, false)
+      }
+    }
+
+    window.addEventListener('bilinote-video-time', handleVideoTime)
+    return () => window.removeEventListener('bilinote-video-time', handleVideoTime)
+  }, [autoFollow, pageKeywords, transcript])
 
   const filteredPages = useMemo(() => {
     const q = searchText.trim().toLowerCase()
@@ -641,16 +727,34 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             </span>
           </div>
 
-          {onToggleFull && (
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              onClick={onToggleFull}
-              title={isFull ? '退出全屏阅读' : '全屏阅读 Wiki'}
-              className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              onClick={() => {
+                setAutoFollow(v => !v)
+                setFollowBanner('')
+              }}
+              title="开启后，视频讲到哪个知识点自动打开对应 Wiki 词条"
+              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                autoFollow
+                  ? 'border-violet-300 bg-violet-50 text-violet-700'
+                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-100'
+              }`}
             >
-              {isFull ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              {autoFollow ? '🎯 跟随: 开' : '跟随: 关'}
             </button>
-          )}
+
+            {onToggleFull && (
+              <button
+                type="button"
+                onClick={onToggleFull}
+                title={isFull ? '退出全屏阅读' : '全屏阅读 Wiki'}
+                className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                {isFull ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 顶栏 2：obsidian-llm-wiki 核心动作（index.md / 重建索引 / 上传 / 并入 / Lint） */}
@@ -749,6 +853,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <span>导出Zip</span>
           </a>
         </div>
+
+        {/* 自动跟随命中提示条 */}
+        {autoFollow && followBanner && (
+          <div className="flex items-center justify-between border-b border-violet-100 bg-violet-50/70 px-3 py-1 text-[11px] text-violet-700">
+            <span className="truncate">🎯 {followBanner}</span>
+            <button
+              type="button"
+              onClick={() => setFollowBanner('')}
+              className="ml-2 shrink-0 text-violet-400 hover:text-violet-700"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* 内容区 */}
         {activeView.kind === 'raw' && activeView.filename.toLowerCase().endsWith('.pdf') ? (
