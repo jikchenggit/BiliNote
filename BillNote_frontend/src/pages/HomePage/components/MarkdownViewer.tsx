@@ -492,7 +492,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         <div className="flex-1 overflow-hidden bg-white">
           <ResizablePanelGroup direction="horizontal" className="h-full w-full">
             {/* 左主区：全高视频播放器（含暂停框选 VLM） */}
-            <ResizablePanel defaultSize={48} minSize={28}>
+            <ResizablePanel defaultSize={68} minSize={30}>
               <div className="h-full w-full overflow-hidden">
                 {currentTask ? (
                   <VideoCropPlayer
@@ -526,7 +526,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             <ResizableHandle withHandle />
 
             {/* 右主区：演进 Wiki / AI 对话 / 笔记正文 / 思维导图 / 原文参照 */}
-            <ResizablePanel defaultSize={52} minSize={32}>
+            <ResizablePanel defaultSize={32} minSize={22}>
               <div className="h-full w-full overflow-hidden">
                 {rightTab === 'wiki' && (
                   <KarpathyWikiTab
