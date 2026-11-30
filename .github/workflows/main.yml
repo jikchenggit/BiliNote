@@ -23,23 +23,25 @@ jobs:
         uses: actions/checkout@v4
 
       # 设置 Python 环境（带 pip 缓存）
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: backend/requirements.txt
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
 
       # 安装 Python 依赖并执行构建
       - name: Install Python dependencies & Build backend
         shell: bash
         run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt
-
+          # 在 backend/.venv 中安装运行依赖 + 打包依赖（pyinstaller）
+          uv sync --project backend --group build
+          # 把 venv 放到 PATH 最前，build 脚本里直接调用的 pyinstaller 即来自该环境
           if [ "$RUNNER_OS" = "Windows" ]; then
+            export PATH="$PWD/backend/.venv/Scripts:$PATH"
             backend\\build.bat
           else
+            export PATH="$PWD/backend/.venv/bin:$PATH"
             chmod +x backend/build.sh
             ./backend/build.sh
           fi

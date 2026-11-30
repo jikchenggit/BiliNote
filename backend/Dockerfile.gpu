@@ -11,19 +11,30 @@ RUN rm -f /etc/apt/sources.list && \
     echo "deb https://${APT_MIRROR}/ubuntu jammy-updates main restricted universe multiverse" >> /etc/apt/sources.list && \
     echo "deb https://${APT_MIRROR}/ubuntu jammy-security main restricted universe multiverse" >> /etc/apt/sources.list && \
     apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg python3-pip curl && \
+    apt-get install -y --no-install-recommends ffmpeg python3 python3-pip curl && \
     rm -rf /var/lib/apt/lists/*
 
 ENV HF_ENDPOINT=https://hf-mirror.com
+ENV PATH="/opt/venv/bin:${PATH}"
 
 WORKDIR /app
 
-# 先复制 requirements.txt 利用层缓存
-COPY ./backend/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt && \
-    pip install --no-cache-dir -i ${PIP_INDEX} 'transformers[torch]>=4.23'
+# 用 uv 管理依赖，复用系统 Python 3.10（不联网下载解释器）。
+# 虚拟环境放在 /opt/venv，避免被 compose 绑挂的 /app 覆盖。
+RUN pip install --no-cache-dir -i ${PIP_INDEX} uv
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_DEFAULT_INDEX=${PIP_INDEX}
+
+COPY ./backend/pyproject.toml ./backend/uv.lock /tmp/deps/
+# --extra gpu 额外装 transformers[torch]，用于 CUDA 检测
+RUN cd /tmp/deps && \
+    uv venv --python /usr/bin/python3 /opt/venv && \
+    uv export --frozen --no-dev --no-hashes --no-emit-project --extra gpu -o requirements.lock && \
+    VIRTUAL_ENV=/opt/venv uv pip install -r requirements.lock && \
+    rm -rf /tmp/deps
 
 # 再复制应用代码
 COPY ./backend /app
 
-CMD ["python3", "main.py"]
+CMD ["python", "main.py"]

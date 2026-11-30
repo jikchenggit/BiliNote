@@ -1,0 +1,297 @@
+---
+title: BiliNote 部署笔记
+aliases:
+  - BiliNote Deployment Guide
+  - BiliNote 本地部署
+tags:
+  - 部署/Docker
+  - 工具/AI视频笔记
+  - 项目/BiliNote
+version: v2.4.4
+repo: https://github.com/JefferyHcool/BiliNote
+date: 2026-11-30
+status: ready
+---
+
+# BiliNote 部署笔记
+
+> [!abstract] 项目简介
+> **BiliNote**（当前版本 `v2.4.4`）是一款开源 AI 视频笔记生成工具，支持 Bilibili、YouTube、抖音、快手及本地视频，自动提取字幕/音频转写并调用大模型（OpenAI / DeepSeek / Qwen 等）生成结构化 Markdown 笔记，支持自动截图、原片时间戳跳转与基于 RAG 的 AI 问答。
+> - 官方仓库：[JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)
+> - 在线文档：[docs.bilinote.app](https://docs.bilinote.app/)
+
+---
+
+## 一、部署方式选型
+
+| 部署方式 | 推荐场景 | 访问地址 | FFmpeg / 环境依赖 | 特点 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Docker 预构建镜像** | 绝大多数用户 / 服务器（==最推荐==） | `http://localhost` (80) | 镜像内置 | 免本地编译，拉取 `ghcr.io` 即用，国内通常比 `docker.io` 更稳 |
+| **Docker Compose (CPU)** | 需要改代码、定制配置或本地构建 | `http://localhost:3015` | 镜像内置 | 三容器架构（Nginx + Frontend + Backend），目录直接绑挂宿主机 |
+| **Docker Compose (GPU)** | 拥有 NVIDIA 显卡，需本地跑 `medium`/`large-v3` Whisper | `http://localhost:3015` | 需 CUDA ≥ 12.4 + Container Toolkit | 自动检测 CUDA 加速转写，回退 CPU |
+| **源码部署** | 二次开发 / Apple Silicon 使用 `mlx-whisper` | `http://localhost:3015` | 需手动安装 Python 3.11 / Node 20 / pnpm 9 / FFmpeg | 启动灵活，支持热更新 |
+| **桌面客户端** | 不想折腾 Docker 的个人用户 | 本地客户端 | 内置 | [GitHub Releases](https://github.com/JefferyHcool/BiliNote/releases) 下载（Windows 路径==不能含中文==） |
+
+### 架构对比
+
+```mermaid
+flowchart LR
+    subgraph Single["单镜像部署 (ghcr.io / Dockerfile.complete)"]
+        direction TB
+        S_SUP["Supervisor"] --> S_NGX["Nginx (:80)"]
+        S_SUP --> S_BE["FastAPI Backend (:8483)"]
+        S_NGX -->|静态资源| S_FE["Frontend dist"]
+        S_NGX -->|/api & /static| S_BE
+    end
+
+    subgraph Compose["Docker Compose 多容器部署"]
+        direction TB
+        C_NGX["bilinote-nginx (:APP_PORT -> 80)"] -->|"/"| C_FE["bilinote-frontend (:80)"]
+        C_NGX -->|"/api & /static"| C_BE["bilinote-backend (:8483)"]
+    end
+```
+
+---
+
+## 二、方式一：Docker 预构建镜像一键部署（推荐）
+
+直接拉取官方 `ghcr.io` 预构建单镜像，无需克隆源码：
+
+```bash
+# 1. 拉取最新镜像
+docker pull ghcr.io/jefferyhcool/bilinote:latest
+
+# 2. 启动容器（挂载 4 个持久化数据卷）
+docker run -d -p 80:80 \
+  -v bilinote-data:/app/backend/data \
+  -v bilinote-config:/app/backend/config \
+  -v bilinote-static:/app/backend/static \
+  -v bilinote-models:/app/backend/models \
+  --restart unless-stopped \
+  --name bilinote \
+  ghcr.io/jefferyhcool/bilinote:latest
+```
+
+- 默认访问地址：`http://localhost`（如需更换宿主机端口，把 `-p 80:80` 改为如 `-p 8080:80`）。
+- 如需覆盖默认环境变量，可追加 `-e TRANSCRIBER_TYPE=groq` 或 `--env-file .env`。
+
+> [!danger] 挂载卷避坑（必看）
+> **切勿**使用 `-v 卷名:/app/backend` 挂载整个后端目录！命名卷会在首次启动时把旧镜像代码固化进卷里，后续 `docker pull` 升级镜像会被旧代码覆盖导致「升级不生效」。务必只挂上面 4 个子目录。
+
+> [!tip] 如何升级到新版本
+> ```bash
+> docker pull ghcr.io/jefferyhcool/bilinote:latest
+> docker rm -f bilinote
+> # 使用上面相同的 docker run 命令重新启动，数据和配置自动保留
+> ```
+
+---
+
+## 三、方式二：Docker Compose 本地构建部署
+
+### 1. 标准 CPU 部署
+
+```bash
+git clone https://github.com/JefferyHcool/BiliNote.git
+cd BiliNote
+
+# 首次部署必须创建 .env，否则 BACKEND_PORT / APP_PORT 为空会导致启动失败
+cp .env.example .env
+
+# 构建并后台启动
+docker-compose up --build -d
+```
+
+启动完成后访问：`http://localhost:3015`（由 `.env` 中的 `APP_PORT` 决定）。
+
+### 2. NVIDIA GPU 加速部署（可选）
+
+仅用于加速本地 **Faster Whisper** 转写（Groq / 必剪 / 快手等在线转写与 GPU 无关）。后端会自动检测 CUDA，无需修改代码。
+
+> [!info] 宿主机前提条件
+> 1. NVIDIA 显卡 + 较新驱动（**CUDA ≥ 12.4**），宿主机 `nvidia-smi` 正常输出。
+> 2. 已安装 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)。
+>
+> 验证容器能否调用 GPU：
+> ```bash
+> docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
+> ```
+
+**切换 / 启动 GPU 编排：**
+
+```bash
+# 若已启动 CPU 栈，先停掉（两套 compose 共用容器名，数据保留在 ./backend 不丢失）
+docker-compose down
+
+# 构建并启动 GPU 栈（首次构建包含 CUDA 基础镜像 + torch，体积较大请耐心等待）
+docker-compose -f docker-compose.gpu.yml up --build -d
+```
+
+**验证 GPU 已生效：**
+
+```bash
+docker logs bilinote-backend | grep -i cuda
+# 看到 "CUDA 可用，使用 GPU" 或转写时 nvidia-smi 出现 python 进程占显存即成功
+```
+
+---
+
+## 四、方式三：源码本地部署
+
+### 1. 环境准备
+
+- **Python**：`3.10–3.12`（由 uv 自动管理，Docker 镜像内为 3.11）
+- **uv**：Python 包与环境管理器
+- **Node.js**：`20+`（Tailwind v4 / Vite 6 要求 Node 20+）
+- **pnpm**：推荐 `9.15.0`（`pnpm 11+` 与 Node 20 不兼容）
+- **FFmpeg**：必须安装并加入系统 `PATH`
+
+```bash
+# macOS
+brew install ffmpeg
+
+# Ubuntu / Debian
+sudo apt install ffmpeg
+
+# Windows：从 https://ffmpeg.org/download.html 下载并配置系统环境变量 PATH
+```
+
+### 2. 克隆与配置
+
+```bash
+git clone https://github.com/JefferyHcool/BiliNote.git
+cd BiliNote
+cp .env.example .env
+```
+
+### 3. 启动后端（FastAPI + uv）
+
+后端依赖已改由 [uv](https://docs.astral.sh/uv/) 管理（`backend/pyproject.toml` + `backend/uv.lock`），无需手动建 venv / pip。
+
+```bash
+# 安装 uv（任选其一）
+#   Windows: powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+#   macOS/Linux: curl -LsSf https://astral.sh/uv/install.sh | sh
+
+cd backend
+uv sync                  # 自动创建 .venv，按 uv.lock 安装依赖（Python 3.10–3.12，缺失会自动下载）
+uv run python main.py    # 默认监听 http://0.0.0.0:8483
+```
+
+> [!tip] uv 常用命令
+> - 国内镜像：`UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple uv sync`
+> - GPU 检测依赖：`uv sync --extra gpu`；桌面端打包：`uv sync --group build`
+> - 跑测试：`uv run pytest`；加依赖：`uv add <pkg>`
+
+### 4. 启动前端（Vite + React 19）
+
+```bash
+cd BillNote_frontend
+pnpm install
+pnpm dev
+# 默认访问 http://localhost:3015
+```
+
+> [!tip] Windows 快捷启动脚本
+> 项目根目录自带 `run.bat`，会自动执行 `uv sync` 并用 `uv run` 启动后端，再启动前端并打开浏览器（不再依赖 Conda 环境）。
+
+---
+
+## 五、环境变量与核心配置速查
+
+配置文件为根目录 `.env`（由 `.env.example` 复制而来）：
+
+| 变量名 | 默认值 | 生效时机 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `APP_PORT` | `3015` | 运行时 | Docker Compose 对外暴露的 Nginx 端口 |
+| `BACKEND_PORT` | `8483` | 运行时 | FastAPI 后端监听端口 |
+| `BACKEND_HOST` | `0.0.0.0` | 运行时 | 后端监听地址，不建议修改 |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8483` | ==构建时== | 开发环境前端直连后端地址；Docker 下走 Nginx 代理 |
+| `VITE_SCREENSHOT_BASE_URL` | `http://127.0.0.1:8483/static/screenshots` | ==构建时== | 视频截图访问地址 |
+| `TRANSCRIBER_TYPE` | `fast-whisper` | 运行时 | 转写引擎：`fast-whisper` / `bcut` / `kuaishou` / `groq` / `mlx-whisper`（仅 Apple Silicon） |
+| `WHISPER_MODEL_SIZE` | `tiny` | 运行时 | 本地 Whisper 模型尺寸，默认 `tiny` (~75MB)；`medium` (~1.5GB) 及以上建议容器内存调至 `8g+` |
+| `GROQ_TRANSCRIBER_MODEL` | `whisper-large-v3-turbo` | 运行时 | 使用 Groq 在线转写时的默认模型 |
+| `HF_ENDPOINT` | `https://hf-mirror.com` | 运行时 | HuggingFace 模型下载源，默认走国内镜像；可改为 `https://huggingface.co` |
+| `FFMPEG_BIN_PATH` | 空 | 运行时 | Docker 已内置留空即可；源码部署若未配 PATH 可填绝对路径 |
+| `HTTP_PROXY` / `HTTPS_PROXY` | 空 | 运行时 | 代理兜底配置（容器访问宿主机代理可用 `http://host.docker.internal:7890`） |
+
+> [!warning] 两类重要提醒
+> 1. **LLM API Key 不要写在 `.env` 里**：部署完成后请在前端「模型供应商」页面录入，系统会自动持久化到 SQLite 数据库。
+> 2. **区分构建时与运行时变量**：修改 `VITE_*` 必须执行 `docker-compose build frontend && docker-compose up -d` 重新打包，仅 `restart` 不会生效；其他后端变量改完 `docker-compose up -d` 即可。
+
+---
+
+## 六、首次启动初始化清单
+
+部署跑通后，按以下顺序在 Web 界面完成初始化：
+
+- [ ] 打开 Web 页面（单镜像 `http://localhost`，Compose/源码 `http://localhost:3015`）
+- [ ] 进入 **设置 → 模型供应商**：添加至少一个 LLM（OpenAI / DeepSeek / Qwen 等）并填入 API Key，测试连通性
+- [ ] 进入 **设置 → 音频转写配置**：确认转写引擎（无 GPU 推荐 `fast-whisper (tiny)` 或在线 `bcut` / `groq`；有 NVIDIA GPU 可切 `medium` / `large-v3`）
+- [ ] （可选）进入 **设置 → 下载配置**：
+  - 如需下载 YouTube 或访问海外模型接口，配置**全局代理**（一处配置同时作用于 AI 模型、Groq、YouTube 和 HuggingFace 下载）
+  - 如需稳定抓取 B 站高画质/字幕，配置或通过浏览器插件一键同步 Cookie
+- [ ] 提交一个短测试视频，确认转写与笔记生成全流程畅通
+
+---
+
+## 七、数据持久化与重置
+
+| 数据内容 | 单镜像（命名卷） | Docker Compose（宿主机绑挂） |
+| :--- | :--- | :--- |
+| SQLite 数据库（供应商 Key、历史记录） | `bilinote-data` → `/app/backend/data/bili_note.db` | `./backend/bili_note.db` |
+| 转写器运行时配置 / Cookie | `bilinote-config` → `/app/backend/config` | `./backend/config/transcriber.json` |
+| 笔记视频截图 | `bilinote-static` → `/app/backend/static` | `./backend/static/screenshots/` |
+| Whisper 模型缓存 | `bilinote-models` → `/app/backend/models` | `./backend/models/` |
+| 上传的本地视频 | 容器内 `/app/backend/uploads` | `./backend/uploads/` |
+
+**彻底重置（Compose 模式）：**
+
+```bash
+docker-compose down
+rm -f backend/bili_note.db backend/config/transcriber.json
+```
+
+---
+
+## 八、常见问题排查（FAQ）
+
+> [!faq]- 1. 国内 `docker-compose build` 拉取基础镜像超时（`dial tcp ... i/o timeout`）
+> 三种解决方案（按推荐顺序）：
+> 1. **直接用预构建镜像**：放弃本地 build，改用方式一的 `docker pull ghcr.io/jefferyhcool/bilinote:latest`。
+> 2. **配置 Docker 镜像加速**：在 `~/.docker/daemon.json`（Linux 为 `/etc/docker/daemon.json`）添加可用加速源并重启 Docker：
+>    ```json
+>    {
+>      "registry-mirrors": ["https://docker.m.daocloud.io"]
+>    }
+>    ```
+> 3. **构建时指定 `BASE_REGISTRY`**：
+>    ```bash
+>    BASE_REGISTRY=docker.m.daocloud.io docker-compose build
+>    docker-compose up -d
+>    ```
+>    也可写入 `.env`：`echo 'BASE_REGISTRY=docker.m.daocloud.io' >> .env`（GPU 镜像需确保所选源支持 `nvidia/cuda` 命名空间）。
+
+> [!faq]- 2. 容器不断重启 / 状态一直显示 `unhealthy`
+> 查看后端启动日志：
+> ```bash
+> docker logs -f bilinote-backend
+> ```
+> 后端正常启动会依次打印 `[startup 1/5]` 到 `[startup 5/5] 启动完成`：
+> - **卡在 `[startup 3/5]`**：检查 `.env` 中 `TRANSCRIBER_TYPE` 是否写错（Linux/Docker 不能用 `mlx-whisper`，请改 `fast-whisper` 或 `groq`）。
+> - **首次跑视频容器被杀（OOM）**：`docker-compose.yml` 默认 `mem_limit: 4g`。先将 `WHISPER_MODEL_SIZE` 保持为 `tiny` 跑通；若需用 `medium` 及以上模型，请把 `mem_limit` 调大至 `8g` 以上。
+
+> [!faq]- 3. 前端打开是空白页或报错 `502 Bad Gateway`
+> 通常是 Nginx 已启动但后端尚未通过健康检查。执行 `docker ps` 查看 `bilinote-backend` 是否为 `(healthy)`；若长期 `(unhealthy)`，按上方第 2 条查看后端日志排查。
+
+> [!faq]- 4. 修改 `.env` 后配置没有生效
+> - 修改 `VITE_*` 前端变量：必须重新构建前端 `docker-compose build frontend && docker-compose up -d`。
+> - 修改后端变量：执行 `docker-compose up -d` 重建容器生效（单镜像版需在 `docker run` 时通过 `-e` 或 `--env-file` 传入）。
+
+> [!faq]- 5. GPU 部署起来了但没有走显卡加速
+> 依次检查：
+> 1. 宿主机执行 `nvidia-smi` 确认驱动正常且 CUDA 版本 ≥ 12.4；
+> 2. 运行 `docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi` 确认 NVIDIA Container Toolkit 已就绪；
+> 3. 检查 `docker logs bilinote-backend` 是否有 CUDA / cuDNN 相关报错；
+> 4. 确认前端「音频转写配置」中选择的是 **Faster Whisper（本地）**。
+

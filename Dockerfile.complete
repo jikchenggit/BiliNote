@@ -23,11 +23,15 @@ ENV HF_ENDPOINT=https://hf-mirror.com
 
 WORKDIR /tmp/backend
 
-# 先复制 requirements.txt 利用层缓存
-COPY ./backend/requirements.txt /tmp/backend/requirements.txt
-RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt
-
-COPY ./backend /tmp/backend
+# 用 uv 安装依赖到 /opt/venv（后面阶段整体拷贝），先复制依赖声明利用层缓存
+RUN pip install --no-cache-dir -i ${PIP_INDEX} uv
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_DEFAULT_INDEX=${PIP_INDEX}
+COPY ./backend/pyproject.toml ./backend/uv.lock /tmp/backend/
+RUN uv venv /opt/venv && \
+    uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.lock && \
+    VIRTUAL_ENV=/opt/venv uv pip install -r requirements.lock
 
 # === 阶段2：构建 Frontend ===
 # Node 18-alpine 跑不动 Tailwind v4 / Vite 6（前者要求 Node 20+，后者推荐 Node 20+），
@@ -80,8 +84,8 @@ ENV HF_ENDPOINT=https://hf-mirror.com
 ENV PYTHONUNBUFFERED=1
 
 # 复制 Python 依赖
-COPY --from=backend-builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
-COPY --from=backend-builder /usr/local/bin /usr/local/bin
+COPY --from=backend-builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
 
 # 复制 backend 代码
 COPY ./backend /app/backend

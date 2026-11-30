@@ -271,13 +271,22 @@ cd BiliNote
 mv .env.example .env
 ```
 
-#### 2. 启动后端（FastAPI）
+#### 2. 启动后端（FastAPI，使用 [uv](https://docs.astral.sh/uv/) 管理环境）
 
 ```bash
+# 安装 uv（任选其一）：
+#   Windows: powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+#   macOS/Linux: curl -LsSf https://astral.sh/uv/install.sh | sh
+#   或：pip install uv / brew install uv
+
 cd backend
-pip install -r requirements.txt
-python main.py
+uv sync                 # 自动创建 .venv 并按 uv.lock 安装依赖（需 Python 3.10–3.12，缺失会自动下载）
+uv run python main.py   # 在虚拟环境中启动，无需手动 activate
 ```
+
+> 国内网络可加镜像：`UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple uv sync`
+>
+> 需要 GPU 检测依赖：`uv sync --extra gpu`；桌面端打包：`uv sync --group build`；跑测试：`uv run pytest`。
 
 #### 3. 启动前端（Vite + React）
 

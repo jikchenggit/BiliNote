@@ -11,10 +11,11 @@ BiliNote is an AI video note generation tool. It extracts content from video lin
 ### Backend (Python 3.11 + FastAPI)
 ```bash
 cd backend
-pip install -r requirements.txt
-python main.py                    # Starts on 0.0.0.0:8483
-pytest                            # Run tests in backend/tests/
-pytest tests/test_request_chunker.py::test_name   # Run a single test
+uv sync                           # Create .venv and install deps from uv.lock (pyproject.toml)
+uv run python main.py             # Starts on 0.0.0.0:8483
+uv run pytest                     # Run tests in backend/tests/
+uv run pytest tests/test_request_chunker.py::test_name   # Run a single test
+uv add <pkg>                      # Add a dependency (updates pyproject.toml + uv.lock)
 ```
 
 ### Frontend (React 19 + Vite + TypeScript)
