@@ -92,8 +92,81 @@ function stripMindmapImages(markdown: string) {
     .replace(/<img\b[^>]*>/gi, '')
 }
 
-function transformMindmap(markdown: string) {
-  return transformer.transform(stripMindmapImages(markdown))
+type MindmapDetailLevel = 'compact' | 'medium' | 'detailed'
+
+const MINDMAP_LEVEL_KEY = 'bilinote-mindmap-detail-level'
+
+function loadMindmapLevel(): MindmapDetailLevel {
+  try {
+    const saved = localStorage.getItem(MINDMAP_LEVEL_KEY)
+    if (saved === 'compact' || saved === 'medium' || saved === 'detailed') return saved
+  } catch {
+    // ignore
+  }
+  return 'medium'
+}
+
+/** 按 精简 / 中等 / 详细 三个粒度过滤 Markdown，控制思维导图信息密度 */
+function filterMarkdownByDetail(markdown: string, level: MindmapDetailLevel): string {
+  const cleaned = stripMindmapImages(markdown)
+  if (level === 'detailed') return cleaned
+
+  const lines = cleaned.split(/\r?\n/)
+  const out: string[] = []
+  let inCodeBlock = false
+  let bulletCountInSection = 0
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+
+    if (trimmed.startsWith('```')) {
+      inCodeBlock = !inCodeBlock
+      continue
+    }
+    if (inCodeBlock || !trimmed) continue
+    // 跳过来源链接、分隔线、表格
+    if (trimmed.startsWith('> 来源链接') || /^[-*_]{3,}$/.test(trimmed) || trimmed.startsWith('|')) {
+      continue
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+    if (headingMatch) {
+      const depth = headingMatch[1].length
+      if (level === 'compact' && depth > 3) continue
+      if (level === 'medium' && depth > 4) continue
+      bulletCountInSection = 0
+      out.push(`${headingMatch[1]} ${headingMatch[2]}`)
+      continue
+    }
+
+    // 列表项处理
+    const bulletMatch = rawLine.match(/^(\s*)([-*+]|\d+\.)\s+(.+)$/)
+    if (bulletMatch) {
+      const indent = bulletMatch[1].length
+      let content = bulletMatch[3].replace(/\[原片 @ [^\]]+\]\([^)]+\)/g, '').trim()
+      if (!content) continue
+
+      if (level === 'compact') {
+        // 精简模式：只保留顶层列表，每节最多 2 条，单条简短提炼
+        if (indent >= 2 || bulletCountInSection >= 2) continue
+        if (content.length > 36) content = `${content.slice(0, 36)}…`
+        bulletCountInSection += 1
+        out.push(`- ${content}`)
+      } else {
+        // 中等模式：保留一二级列表，每节最多 6 条，单条限长
+        if (indent >= 4 || bulletCountInSection >= 6) continue
+        if (content.length > 72) content = `${content.slice(0, 72)}…`
+        bulletCountInSection += 1
+        out.push(`${indent >= 2 ? '  ' : ''}- ${content}`)
+      }
+    }
+  }
+
+  return out.length > 0 ? out.join('\n') : cleaned
+}
+
+function transformMindmap(markdown: string, level: MindmapDetailLevel = 'detailed') {
+  return transformer.transform(filterMarkdownByDetail(markdown, level))
 }
 
 function createExportSvg(svgEl: SVGSVGElement) {
@@ -199,8 +272,18 @@ export default function MarkmapEditor({
 
   // 用于跟踪是否处于全屏状态
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [detailLevel, setDetailLevel] = useState<MindmapDetailLevel>(() => loadMindmapLevel())
   const [pngAction, setPngAction] = useState<'idle' | 'exporting' | 'copying'>('idle')
   const [pngMessage, setPngMessage] = useState('')
+
+  const handleDetailChange = (next: MindmapDetailLevel) => {
+    setDetailLevel(next)
+    try {
+      localStorage.setItem(MINDMAP_LEVEL_KEY, next)
+    } catch {
+      // ignore
+    }
+  }
 
   const showPngMessage = (message: string) => {
     setPngMessage(message)
@@ -236,7 +319,7 @@ export default function MarkmapEditor({
   // 导出HTML思维导图
   const exportHtml = () => {
     try {
-      const { root } = transformMindmap(value)
+      const { root } = transformMindmap(value, detailLevel)
       const data = JSON.stringify(root)
       
       // 创建HTML内容
@@ -374,7 +457,7 @@ export default function MarkmapEditor({
   // 导出XMind格式思维导图
   const exportXMind = async () => {
     try {
-      const { root } = transformMindmap(value);
+      const { root } = transformMindmap(value, detailLevel);
 
       // 生成唯一ID
       const generateId = () => Math.random().toString(36).substring(2, 15);
@@ -540,13 +623,13 @@ export default function MarkmapEditor({
     }
   }, [customButtons, toolbarItems])
 
-  // 当 value 变化时，重新渲染数据
+  // 当 value 或 detailLevel 变化时，重新渲染数据
   useEffect(() => {
     const mm = mmRef.current
     if (!mm) return
-    const { root } = transformMindmap(value)
+    const { root } = transformMindmap(value, detailLevel)
     mm.setData(root).then(() => mm.fit())
-  }, [value])
+  }, [value, detailLevel])
 
   // 文本输入变化回调（如果你自行添加 textarea 编辑区）
   // const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -555,6 +638,31 @@ export default function MarkmapEditor({
 
   return (
     <div className="relative flex h-full flex-col bg-white">
+      {/* 左上角：思维导图详细程度切换（精简 / 中等 / 详细） */}
+      <div className="absolute top-2 left-2 z-20 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 text-xs shadow-xs backdrop-blur-xs">
+        {(
+          [
+            { key: 'compact', label: '精简', tip: '仅保留章节骨架与核心要点' },
+            { key: 'medium', label: '中等', tip: '保留主要层级与关键条目' },
+            { key: 'detailed', label: '详细', tip: '完整展开全部笔记内容' },
+          ] as const
+        ).map(opt => (
+          <button
+            key={opt.key}
+            type="button"
+            title={opt.tip}
+            onClick={() => handleDetailChange(opt.key)}
+            className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+              detailLevel === opt.key
+                ? 'bg-blue-600 text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+
       {/* 全屏/退出全屏 按钮 */}
       <div className="absolute top-2 right-2 z-20 flex space-x-2">
         <button
