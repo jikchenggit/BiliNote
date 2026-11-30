@@ -203,6 +203,7 @@ class WikiQueryReq(BaseModel):
     question: str = Field(..., min_length=2)
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
+    note_context: str = ""
 
 
 class WikiLintReq(BaseModel):
@@ -311,13 +312,14 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
         for s in slugs
         if (PAGES_DIR / f"{safe_slug(s)}.md").exists()
     )
+    note_block = f"\n\n当前视频笔记内容：\n{req.note_context[:8000]}" if req.note_context else ""
     ans = client.chat.completions.create(
         model=model,
         temperature=0.2,
         messages=[
             {
                 "role": "user",
-                "content": f"基于以下课程 Wiki 词条解答，引用处标注 [[词条名]]：\n{docs or idx}\n问题：{req.question}",
+                "content": f"基于以下课程 Wiki 词条与当前视频笔记解答，引用 Wiki 概念处标注 [[词条名]]：\n{docs or idx}{note_block}\n\n问题：{req.question}",
             }
         ],
     ).choices[0].message.content

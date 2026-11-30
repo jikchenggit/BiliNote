@@ -1,14 +1,14 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { Bubble, Sender } from '@ant-design/x'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Loader2, Trash2, ChevronDown, ChevronUp, BookOpen, UserRound, Bot, Maximize2, Minimize2 } from 'lucide-react'
+import { Trash2, ChevronDown, ChevronUp, BookOpen, UserRound, Bot, Maximize2, Minimize2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useChatStore } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
-import { askQuestion, getChatStatus, indexTask, type ChatSource, type IndexStatus } from '@/services/chat'
+import type { ChatSource } from '@/services/chat'
 
 type ChatMode = 'half' | 'full'
 
@@ -30,16 +30,14 @@ function SourceBadges({ sources }: { sources: ChatSource[] }) {
         className="flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-600"
       >
         <BookOpen className="h-3 w-3" />
-        <span>引用来源 ({sources.length})</span>
+        <span>引用 Wiki 词条 ({sources.length})</span>
         {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
       </button>
       {expanded && (
         <div className="mt-1 flex flex-wrap gap-1">
           {sources.map((s, i) => (
             <Badge key={i} variant="outline" className="text-xs font-normal">
-              {s.source_type === 'markdown'
-                ? s.section_title || '笔记'
-                : `${(s.start_time ?? 0).toFixed(0)}s ~ ${(s.end_time ?? 0).toFixed(0)}s`}
+              {s.section_title || 'Wiki'}
             </Badge>
           ))}
         </div>
@@ -51,7 +49,6 @@ function SourceBadges({ sources }: { sources: ChatSource[] }) {
 export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
-  const [indexStatus, setIndexStatus] = useState<IndexStatus | null>(null)
 
   const messages = useChatStore(state => state.chatHistory[taskId]) ?? []
   const addMessage = useChatStore(state => state.addMessage)
@@ -64,39 +61,14 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
     [tasks, currentTaskId],
   )
 
-  // 检查索引状态，未索引时自动触发，indexing 时轮询
-  useEffect(() => {
-    if (!taskId) return
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | null = null
-
-    const poll = async () => {
-      try {
-        const res = await getChatStatus(taskId)
-        if (cancelled) return
-        setIndexStatus(res.status)
-
-        if (res.status === 'idle') {
-          // 未索引，触发后台索引
-          await indexTask(taskId)
-          if (!cancelled) setIndexStatus('indexing')
-        }
-
-        // indexing 状态持续轮询
-        if (res.status === 'indexing' || res.status === 'idle') {
-          timer = setTimeout(poll, 2000)
-        }
-      } catch {
-        if (!cancelled) setIndexStatus('failed')
-      }
+  const noteContext = useMemo(() => {
+    if (!currentTask) return ''
+    if (typeof currentTask.markdown === 'string') return currentTask.markdown
+    if (Array.isArray(currentTask.markdown) && currentTask.markdown.length > 0) {
+      return currentTask.markdown[currentTask.markdown.length - 1]?.content || ''
     }
-
-    poll()
-    return () => {
-      cancelled = true
-      if (timer) clearTimeout(timer)
-    }
-  }, [taskId])
+    return ''
+  }, [currentTask])
 
   const handleSend = useCallback(
     async (value: string) => {
@@ -105,28 +77,35 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
 
       const providerId = currentTask?.formData?.provider_id
       const modelName = currentTask?.formData?.model_name
-      if (!providerId || !modelName) {
-        toast.error('无法获取模型配置，请确认任务已完成')
-        return
-      }
 
       addMessage(taskId, { role: 'user', content: question })
       setInput('')
       setLoading(true)
 
       try {
-        const history = messages.map(m => ({ role: m.role, content: m.content }))
-        const res = await askQuestion({
-          task_id: taskId,
-          question,
-          history,
-          provider_id: providerId,
-          model_name: modelName,
+        const res = await fetch('/api/ext/wiki/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            question,
+            provider_id: providerId,
+            model_name: modelName,
+            note_context: noteContext,
+          }),
         })
+        const data = await res.json()
+        if (!res.ok) {
+          toast.error(data.detail || 'Wiki 问答请求失败')
+          return
+        }
+        const citedSources: ChatSource[] = (data.cited || []).map((slug: string) => ({
+          source_type: 'markdown',
+          section_title: `[[${slug}]]`,
+        }))
         addMessage(taskId, {
           role: 'assistant',
-          content: res.answer,
-          sources: res.sources,
+          content: data.answer || '未返回有效内容',
+          sources: citedSources,
         })
       } catch {
         toast.error('问答请求失败')
@@ -134,17 +113,16 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
         setLoading(false)
       }
     },
-    [loading, taskId, currentTask, messages, addMessage],
+    [loading, taskId, currentTask, noteContext, addMessage],
   )
 
-  // 转换为 Bubble.List 的数据格式
   const bubbleItems = useMemo(() => {
     const items = messages.map((msg, i) => ({
       key: `msg-${i}`,
       role: msg.role === 'user' ? ('user' as const) : ('ai' as const),
       content: msg.content,
       footer:
-        msg.role === 'assistant' && msg.sources ? (
+        msg.role === 'assistant' && msg.sources && msg.sources.length > 0 ? (
           <SourceBadges sources={msg.sources} />
         ) : undefined,
     }))
@@ -161,7 +139,6 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
     return items
   }, [messages, loading])
 
-  // Bubble 角色配置
   const roles = useMemo(
     () => ({
       user: {
@@ -194,46 +171,11 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
     [],
   )
 
-  if (indexStatus === null || indexStatus === 'indexing' || indexStatus === 'idle') {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-neutral-400">
-        <Loader2 className="h-6 w-6 animate-spin" />
-        <div className="text-center">
-          <p className="text-sm font-medium">正在索引笔记内容...</p>
-          <p className="mt-1 text-xs">首次使用需下载 Embedding 模型（约 80MB），请耐心等待</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (indexStatus === 'failed') {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-neutral-400">
-        <span className="text-sm">索引失败，请重试</span>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={async () => {
-            setIndexStatus('indexing')
-            try {
-              await indexTask(taskId)
-            } catch {
-              toast.error('索引请求失败')
-              setIndexStatus('failed')
-            }
-          }}
-        >
-          重新索引
-        </Button>
-      </div>
-    )
-  }
-
   return (
     <div className="flex h-full flex-col border-l">
       {/* 头部 */}
       <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="text-sm font-medium">AI 问答</span>
+        <span className="text-sm font-medium">AI 问答（LLM Wiki）</span>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
@@ -266,8 +208,8 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
         {messages.length === 0 && !loading ? (
           <div className="flex h-full items-center justify-center text-center text-sm text-neutral-400">
             <div>
-              <p>针对笔记内容提问</p>
-              <p className="mt-1 text-xs">例如：这个视频的核心观点是什么？</p>
+              <p>基于课程 LLM Wiki 与当前笔记提问</p>
+              <p className="mt-1 text-xs">无需向量索引，问答结果自动反哺演进 Wiki</p>
             </div>
           </div>
         ) : (
@@ -286,7 +228,7 @@ export default function ChatPanel({ taskId, mode, onModeChange }: ChatPanelProps
           onChange={setInput}
           onSubmit={handleSend}
           loading={loading}
-          placeholder="输入你的问题..."
+          placeholder="基于 LLM Wiki 与当前笔记提问..."
         />
       </div>
     </div>

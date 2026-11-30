@@ -106,32 +106,40 @@ docker-compose up --build -d
 
 ### 2. NVIDIA GPU 加速部署（可选）
 
-仅用于加速本地 **Faster Whisper** 转写（Groq / 必剪 / 快手等在线转写与 GPU 无关）。后端会自动检测 CUDA，无需修改代码。
+仅用于加速本地 **Faster Whisper** 转写（Groq / 必剪 / 快手等在线转写与 GPU 无关）。仓库自带 `docker-compose.gpu.yml` 已配置好 `deploy.resources.reservations.devices` 自动透传显卡，后端会自动检测 CUDA，无需修改代码。
 
 > [!info] 宿主机前提条件
 > 1. NVIDIA 显卡 + 较新驱动（**CUDA ≥ 12.4**），宿主机 `nvidia-smi` 正常输出。
-> 2. 已安装 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)。
->
-> 验证容器能否调用 GPU：
-> ```bash
-> docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
-> ```
+> 2. 已安装并配置好 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)（安装后执行 `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`）。
 
-**切换 / 启动 GPU 编排：**
+**使用 `docker-compose` 启动 / 切换 GPU 编排：**
 
 ```bash
-# 若已启动 CPU 栈，先停掉（两套 compose 共用容器名，数据保留在 ./backend 不丢失）
+# 若已启动 CPU 栈，先停掉（两套 compose 共用容器名，数据保留在 ./backend 与 ./data 不丢失）
 docker-compose down
 
-# 构建并启动 GPU 栈（首次构建包含 CUDA 基础镜像 + torch，体积较大请耐心等待）
+# 构建并后台启动 GPU 栈（首次构建包含 CUDA 基础镜像 + torch，体积较大请耐心等待）
 docker-compose -f docker-compose.gpu.yml up --build -d
 ```
 
-**验证 GPU 已生效：**
+**验证容器内 GPU 已生效（全程使用 `docker-compose`）：**
 
 ```bash
-docker logs bilinote-backend | grep -i cuda
+# 1. 检查容器内能否识别到显卡
+docker-compose -f docker-compose.gpu.yml exec backend nvidia-smi
+
+# 2. 检查后端日志是否已启用 CUDA
+docker-compose -f docker-compose.gpu.yml logs backend | grep -i cuda
 # 看到 "CUDA 可用，使用 GPU" 或转写时 nvidia-smi 出现 python 进程占显存即成功
+```
+
+常用运维（与标准版一致，加上 `-f docker-compose.gpu.yml`）：
+
+```bash
+docker-compose -f docker-compose.gpu.yml ps          # 查看状态
+docker-compose -f docker-compose.gpu.yml logs -f     # 实时日志
+docker-compose -f docker-compose.gpu.yml restart     # 重启服务
+docker-compose -f docker-compose.gpu.yml down        # 停止并移除容器
 ```
 
 ---
@@ -475,7 +483,7 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 > [!faq]- 5. GPU 部署起来了但没有走显卡加速
 > 依次检查：
 > 1. 宿主机执行 `nvidia-smi` 确认驱动正常且 CUDA 版本 ≥ 12.4；
-> 2. 运行 `docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi` 确认 NVIDIA Container Toolkit 已就绪；
-> 3. 检查 `docker logs bilinote-backend` 是否有 CUDA / cuDNN 相关报错；
+> 2. 执行 `docker-compose -f docker-compose.gpu.yml exec backend nvidia-smi` 确认容器内已穿透显卡（若报错请确认已安装 NVIDIA Container Toolkit 并重启 Docker）；
+> 3. 执行 `docker-compose -f docker-compose.gpu.yml logs backend` 检查是否有 CUDA / cuDNN 相关报错；
 > 4. 确认前端「音频转写配置」中选择的是 **Faster Whisper（本地）**。
 
