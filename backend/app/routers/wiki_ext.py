@@ -141,12 +141,18 @@ def bg_ingest_doc(
     text: str,
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
+    video_context: str = "",
 ) -> None:
-    """Ingest 算子：将原始课件预编译为结构化双链 Wiki 词条"""
+    """Ingest 算子：将原始课件（及关联的视频笔记）预编译为结构化双链 Wiki 词条"""
     client, model = resolve_llm(provider_id, model_name)
     idx = INDEX_FILE.read_text(encoding="utf-8")
+    video_block = (
+        f"\n\n配套视频笔记/转写上下文（请与课件内容交叉印证、合并提炼）：\n{video_context[:12000]}"
+        if video_context.strip()
+        else ""
+    )
     prompt = (
-        f"现有 Wiki 目录：\n{idx}\n\n新上传课件《{filename}》：\n{text[:25000]}\n\n"
+        f"现有 Wiki 目录：\n{idx}\n\n新上传课件《{filename}》：\n{text[:22000]}{video_block}\n\n"
         "请提炼 3~8 个核心技术概念/命令/机制词条，用 [[词条名]] 建立交叉双链。"
         '输出 JSON：{"should_update": true, "log_summary": "编译摘要", '
         '"pages": [{"slug": "词条标识", "summary": "30字内定义", "content": "## 原理与约束\\n...\\n## 实操与关联\\n参见 [[其他词条]]"}]}'
@@ -211,12 +217,20 @@ class WikiLintReq(BaseModel):
     model_name: Optional[str] = None
 
 
+class WikiNoteIngestReq(BaseModel):
+    title: str = "当前视频笔记"
+    content: str = Field(..., min_length=10)
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
 @router.post("/wiki/ingest")
 async def upload_courseware(
     bg: BackgroundTasks,
     files: list[UploadFile] = File(...),
     provider_id: Optional[str] = Form(default=None),
     model_name: Optional[str] = Form(default=None),
+    video_context: str = Form(default=""),
 ):
     resolve_llm(provider_id, model_name)
     names = []
@@ -226,9 +240,24 @@ async def upload_courseware(
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
         dest = RAW_DIR / name
         dest.write_bytes(await f.read())
-        bg.add_task(bg_ingest_doc, name, parse_courseware(dest), provider_id, model_name)
+        bg.add_task(
+            bg_ingest_doc,
+            name,
+            parse_courseware(dest),
+            provider_id,
+            model_name,
+            video_context,
+        )
         names.append(name)
     return {"ingesting": names}
+
+
+@router.post("/wiki/ingest-note")
+def ingest_current_note(req: WikiNoteIngestReq, bg: BackgroundTasks):
+    """将当前视频生成的笔记内容直接编译并入 Wiki"""
+    resolve_llm(req.provider_id, req.model_name)
+    bg.add_task(bg_ingest_doc, f"视频笔记-{req.title}", req.content, req.provider_id, req.model_name, "")
+    return {"ingesting": req.title}
 
 
 @router.post("/vlm/ask-frame")
@@ -272,6 +301,29 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
     return {"answer": ans}
 
 
+def _build_wiki_mindmap_md() -> str:
+    """将所有 Wiki 词条汇总为层级 Markdown，供 Markmap 渲染全局知识思维导图"""
+    pages = sorted(PAGES_DIR.glob("*.md"))
+    if not pages:
+        return "# 课程自演进 Wiki\n\n## 暂无词条\n- 请点击「上传 PDF/PPTX 课件」或「并入当前视频笔记」生成词条"
+    lines = ["# 课程自演进 Wiki 知识图谱"]
+    for p in pages:
+        lines.append(f"\n## {p.stem}")
+        for raw_line in p.read_text(encoding="utf-8").splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            if s.startswith("## "):
+                lines.append(f"### {s[3:].strip()}")
+            elif s.startswith("### "):
+                lines.append(f"#### {s[4:].strip()}")
+            elif s.startswith(("- ", "* ")):
+                lines.append(s)
+            elif not s.startswith("#"):
+                lines.append(f"- {s[:120]}")
+    return "\n".join(lines)
+
+
 @router.get("/wiki/overview")
 def get_overview():
     return {
@@ -279,6 +331,7 @@ def get_overview():
         "log": LOG_FILE.read_text(encoding="utf-8"),
         "pages": sorted(p.stem for p in PAGES_DIR.glob("*.md")),
         "raw_files": sorted(p.name for p in RAW_DIR.iterdir()),
+        "mindmap_md": _build_wiki_mindmap_md(),
     }
 
 

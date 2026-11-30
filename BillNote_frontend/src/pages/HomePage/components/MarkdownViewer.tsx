@@ -487,6 +487,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             <KarpathyWikiTab
               providerId={currentTask?.formData?.provider_id}
               modelName={currentTask?.formData?.model_name}
+              lessonTitle={currentTask?.audioMeta?.title || ''}
+              noteContext={selectedContent}
             />
           </div>
         </div>

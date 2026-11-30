@@ -195,17 +195,21 @@ export function MarkdownHeader({
             <TooltipTrigger asChild>
               <Button
                 onClick={() => {
-                  setShowTranscribe(!showTranscribe)
+                  const next = !showTranscribe
+                  if (next) {
+                    if (viewMode !== 'preview') setViewMode('preview')
+                    if (setShowChat && showChat) setShowChat(false)
+                  }
+                  setShowTranscribe(next)
                 }}
-                variant="ghost"
+                variant={showTranscribe ? 'default' : 'ghost'}
                 size="sm"
                 className="h-8 px-2"
               >
-                {/*<Download className="mr-1.5 h-4 w-4" />*/}
                 <span className="text-sm">原文参照</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>原文参照</TooltipContent>
+            <TooltipContent>查看视频转写原文</TooltipContent>
           </Tooltip>
         </TooltipProvider>
         {setShowChat && (
@@ -213,7 +217,14 @@ export function MarkdownHeader({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  onClick={() => setShowChat(showChat ? false : 'half')}
+                  onClick={() => {
+                    const next = showChat ? false : 'half'
+                    if (next) {
+                      if (viewMode !== 'preview') setViewMode('preview')
+                      if (showTranscribe) setShowTranscribe(false)
+                    }
+                    setShowChat(next)
+                  }}
                   variant={showChat ? 'default' : 'ghost'}
                   size="sm"
                   className="h-8 px-2"
@@ -222,7 +233,7 @@ export function MarkdownHeader({
                   <span className="text-sm">AI 问答</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>基于笔记内容的 AI 问答</TooltipContent>
+              <TooltipContent>基于 LLM Wiki 与笔记内容的 AI 问答</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         )}
