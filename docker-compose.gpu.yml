@@ -15,15 +15,11 @@ services:
     environment:
       - BACKEND_PORT=${BACKEND_PORT}
       - BACKEND_HOST=${BACKEND_HOST}
-      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
-      - VLM_MODEL=${VLM_MODEL:-qwen3-vl-plus}
-      - FAST_LLM=${FAST_LLM:-qwen-plus}
-      - DEEP_LLM=${DEEP_LLM:-qwen-max}
       - WIKI_STORE_DIR=${WIKI_STORE_DIR:-/app/data/wiki_store}
     volumes:
       # 同 docker-compose.yml：./backend 绑到 /app，DB / 转写器配置 / 截图 / 上传都持久化
       - ./backend:/app
-      # 旁路二开：Karpathy 自演进 Wiki 持久化存储
+      # 课程自演进 Wiki 持久化存储
       - ./data/wiki_store:/app/data/wiki_store
     expose:
       - "${BACKEND_PORT}"  # 不再对外暴露，用于 nginx 内部通信

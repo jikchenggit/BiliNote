@@ -484,7 +484,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       {viewMode === 'wiki' ? (
         <div className="flex w-full flex-1 overflow-hidden bg-white">
           <div className="h-full w-full">
-            <KarpathyWikiTab />
+            <KarpathyWikiTab
+              providerId={currentTask?.formData?.provider_id}
+              modelName={currentTask?.formData?.model_name}
+            />
           </div>
         </div>
       ) : viewMode === 'map' ? (
@@ -519,6 +522,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       videoUrl={currentTask.formData?.video_url}
                       platform={currentTask.formData?.platform}
                       lessonTitle={currentTask.audioMeta?.title || '课程视频'}
+                      providerId={currentTask.formData?.provider_id}
+                      modelName={currentTask.formData?.model_name}
                       transcript={currentTask.transcript}
                       onAnswer={(question, answer) => {
                         addChatMessage(currentTask.id, {

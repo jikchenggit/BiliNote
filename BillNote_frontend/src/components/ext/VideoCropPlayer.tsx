@@ -7,6 +7,8 @@ interface VideoCropPlayerProps {
   videoUrl?: string
   platform?: string
   lessonTitle: string
+  providerId?: string
+  modelName?: string
   transcript?: Transcript
   onAnswer: (question: string, answer: string, previewB64: string) => void
 }
@@ -28,6 +30,8 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   videoUrl,
   platform,
   lessonTitle,
+  providerId,
+  modelName,
   transcript,
   onAnswer,
 }) => {
@@ -107,6 +111,8 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                   <FrameCropOverlay
                     videoRef={videoRef}
                     lessonTitle={lessonTitle}
+                    providerId={providerId}
+                    modelName={modelName}
                     getNearbySubtitle={getNearbySubtitle}
                     onAnswer={onAnswer}
                   />

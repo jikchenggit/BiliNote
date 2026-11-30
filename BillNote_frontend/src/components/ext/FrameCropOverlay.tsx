@@ -3,6 +3,8 @@ import React, { useRef, useState } from 'react'
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>
   lessonTitle: string
+  providerId?: string
+  modelName?: string
   getNearbySubtitle?: (sec: number) => string
   onAnswer: (question: string, answer: string, previewB64: string) => void
 }
@@ -10,6 +12,8 @@ interface Props {
 export const FrameCropOverlay: React.FC<Props> = ({
   videoRef,
   lessonTitle,
+  providerId,
+  modelName,
   getNearbySubtitle,
   onAnswer,
 }) => {
@@ -74,6 +78,8 @@ export const FrameCropOverlay: React.FC<Props> = ({
           subtitle_context: getNearbySubtitle ? getNearbySubtitle(sec) : '',
           cropped_image_b64: croppedB64,
           question,
+          provider_id: providerId,
+          model_name: modelName,
         }),
       })
       const data = await res.json()

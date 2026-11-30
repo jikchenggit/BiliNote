@@ -1,7 +1,6 @@
 """
-BiliNote 旁路二开模块：1080p 暂停框选 VLM 视觉问答 + Karpathy 自演进 LLM Wiki 引擎
-挂载方式：在 backend/app/__init__.py 中注册 app.include_router(wiki_ext.router)
-额外依赖：pypdf、python-pptx（已加入 backend/pyproject.toml）
+BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 自演进课程 Wiki 引擎
+直接复用 BiliNote 前端「设置 → 模型供应商」中配置的供应商与模型（SQLite），无需额外配置独立 API Key。
 """
 import os
 import re
@@ -9,16 +8,20 @@ import json
 import threading
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 from dotenv import load_dotenv
-from fastapi import APIRouter, HTTPException, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks
 from pydantic import BaseModel, Field
 from openai import OpenAI
 from pypdf import PdfReader
 from pptx import Presentation
 
+from app.db.provider_dao import get_enabled_providers, get_provider_by_id
+from app.db.model_dao import get_all_models
+
 load_dotenv()
 
-router = APIRouter(prefix="/api/ext", tags=["Karpathy-Wiki-And-VLM"])
+router = APIRouter(prefix="/api/ext", tags=["Wiki-And-VLM"])
 
 WIKI_STORE = Path(os.getenv("WIKI_STORE_DIR", "./data/wiki_store"))
 RAW_DIR, PAGES_DIR = WIKI_STORE / "raw", WIKI_STORE / "wiki" / "pages"
@@ -31,24 +34,48 @@ if not INDEX_FILE.exists():
 if not LOG_FILE.exists():
     LOG_FILE.write_text("## 知识库演进审计账本 (log.md)\n\n", encoding="utf-8")
 
-VLM_MODEL = os.getenv("VLM_MODEL", "qwen3-vl-plus")
-FAST_LLM = os.getenv("FAST_LLM", "qwen-plus")
-DEEP_LLM = os.getenv("DEEP_LLM", "qwen-max")
-DASHSCOPE_BASE_URL = os.getenv(
-    "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
-)
 wiki_lock = threading.Lock()
 
 
-def get_client() -> OpenAI:
-    """延迟创建 OpenAI 兼容客户端，避免未配置 DASHSCOPE_API_KEY 时阻塞后端启动。"""
-    api_key = os.getenv("DASHSCOPE_API_KEY", "").strip()
-    if not api_key:
+def resolve_llm(
+    provider_id: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> tuple[OpenAI, str]:
+    """统一复用 BiliNote 数据库中已配置的模型供应商与模型。"""
+    provider = None
+    if provider_id:
+        p = get_provider_by_id(provider_id)
+        if p and getattr(p, "api_key", None):
+            provider = p
+
+    if provider is None:
+        for p in get_enabled_providers():
+            if getattr(p, "api_key", None) and str(p.api_key).strip():
+                provider = p
+                break
+
+    if provider is None:
         raise HTTPException(
             status_code=400,
-            detail="未配置环境变量 DASHSCOPE_API_KEY，请在 .env 中填入阿里云百炼 API Key 后重启后端",
+            detail="尚未配置可用的模型供应商，请先在前端「设置 → 模型供应商」中添加并启用供应商及 API Key",
         )
-    return OpenAI(api_key=api_key, base_url=DASHSCOPE_BASE_URL)
+
+    resolved_model = (model_name or "").strip()
+    if not resolved_model:
+        all_models = get_all_models()
+        matched = [m for m in all_models if m.provider_id == provider.id]
+        if matched:
+            resolved_model = matched[0].model_name
+        elif all_models:
+            resolved_model = all_models[0].model_name
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=f"供应商「{provider.name}」下未配置模型，请在「设置 → 模型供应商」中勾选或添加模型",
+            )
+
+    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url)
+    return client, resolved_model
 
 
 def safe_slug(name: str) -> str:
@@ -109,9 +136,14 @@ def commit_wiki_changes(data: dict, op_tag: str) -> list[str]:
     return touched
 
 
-def bg_ingest_doc(filename: str, text: str) -> None:
+def bg_ingest_doc(
+    filename: str,
+    text: str,
+    provider_id: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> None:
     """Ingest 算子：将原始课件预编译为结构化双链 Wiki 词条"""
-    client = get_client()
+    client, model = resolve_llm(provider_id, model_name)
     idx = INDEX_FILE.read_text(encoding="utf-8")
     prompt = (
         f"现有 Wiki 目录：\n{idx}\n\n新上传课件《{filename}》：\n{text[:25000]}\n\n"
@@ -120,7 +152,7 @@ def bg_ingest_doc(filename: str, text: str) -> None:
         '"pages": [{"slug": "词条标识", "summary": "30字内定义", "content": "## 原理与约束\\n...\\n## 实操与关联\\n参见 [[其他词条]]"}]}'
     )
     r = client.chat.completions.create(
-        model=DEEP_LLM,
+        model=model,
         temperature=0.2,
         response_format={"type": "json_object"},
         messages=[{"role": "user", "content": prompt}],
@@ -128,9 +160,15 @@ def bg_ingest_doc(filename: str, text: str) -> None:
     commit_wiki_changes(json.loads(r.choices[0].message.content), f"INGEST:{filename}")
 
 
-def bg_evolve_from_qa(source: str, question: str, answer: str) -> None:
+def bg_evolve_from_qa(
+    source: str,
+    question: str,
+    answer: str,
+    provider_id: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> None:
     """Evolve 自演进算子：异步提炼学员高价值追问与排错案例，反哺写入 Wiki 词条"""
-    client = get_client()
+    client, model = resolve_llm(provider_id, model_name)
     idx = INDEX_FILE.read_text(encoding="utf-8")
     hit_pages = "\n".join(
         f"=== [[{p.stem}]] ===\n{p.read_text(encoding='utf-8')}"
@@ -143,7 +181,7 @@ def bg_evolve_from_qa(source: str, question: str, answer: str) -> None:
         '输出 JSON：{"should_update": true, "log_summary": "演进摘要", "pages": [{"slug": "...", "summary": "...", "content": "完整Markdown"}]}'
     )
     r = client.chat.completions.create(
-        model=FAST_LLM,
+        model=model,
         temperature=0.2,
         response_format={"type": "json_object"},
         messages=[{"role": "user", "content": prompt}],
@@ -157,16 +195,29 @@ class FrameAskReq(BaseModel):
     subtitle_context: str = ""
     cropped_image_b64: str
     question: str = Field(..., min_length=2)
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
 
 
 class WikiQueryReq(BaseModel):
     question: str = Field(..., min_length=2)
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class WikiLintReq(BaseModel):
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
 
 
 @router.post("/wiki/ingest")
-async def upload_courseware(bg: BackgroundTasks, files: list[UploadFile] = File(...)):
-    # 提前校验密钥，避免后台静默失败
-    get_client()
+async def upload_courseware(
+    bg: BackgroundTasks,
+    files: list[UploadFile] = File(...),
+    provider_id: Optional[str] = Form(default=None),
+    model_name: Optional[str] = Form(default=None),
+):
+    resolve_llm(provider_id, model_name)
     names = []
     for f in files:
         name = Path(f.filename or "").name
@@ -174,14 +225,14 @@ async def upload_courseware(bg: BackgroundTasks, files: list[UploadFile] = File(
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
         dest = RAW_DIR / name
         dest.write_bytes(await f.read())
-        bg.add_task(bg_ingest_doc, name, parse_courseware(dest))
+        bg.add_task(bg_ingest_doc, name, parse_courseware(dest), provider_id, model_name)
         names.append(name)
     return {"ingesting": names}
 
 
 @router.post("/vlm/ask-frame")
 def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
-    client = get_client()
+    client, model = resolve_llm(req.provider_id, req.model_name)
     ts = f"{int(req.timestamp_sec // 60):02d}:{int(req.timestamp_sec % 60):02d}"
     wiki_ctx = "\n".join(
         p.read_text(encoding="utf-8")[:1000]
@@ -189,7 +240,7 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
         if p.stem.lower() in (req.question + req.subtitle_context).lower()
     )
     r = client.chat.completions.create(
-        model=VLM_MODEL,
+        model=model,
         temperature=0.2,
         messages=[
             {
@@ -209,7 +260,14 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
         ],
     )
     ans = r.choices[0].message.content
-    bg.add_task(bg_evolve_from_qa, f"{req.lesson_title}@{ts}", req.question, ans)
+    bg.add_task(
+        bg_evolve_from_qa,
+        f"{req.lesson_title}@{ts}",
+        req.question,
+        ans,
+        req.provider_id,
+        req.model_name,
+    )
     return {"answer": ans}
 
 
@@ -234,10 +292,10 @@ def get_page(slug: str):
 @router.post("/wiki/query")
 def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
     """Index-First 导航问答：先读 index.md 筛选目标页，综合解答后异步反哺"""
-    client = get_client()
+    client, model = resolve_llm(req.provider_id, req.model_name)
     idx = INDEX_FILE.read_text(encoding="utf-8")
     pick = client.chat.completions.create(
-        model=FAST_LLM,
+        model=model,
         temperature=0,
         response_format={"type": "json_object"},
         messages=[
@@ -254,7 +312,7 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
         if (PAGES_DIR / f"{safe_slug(s)}.md").exists()
     )
     ans = client.chat.completions.create(
-        model=FAST_LLM,
+        model=model,
         temperature=0.2,
         messages=[
             {
@@ -263,21 +321,30 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
             }
         ],
     ).choices[0].message.content
-    bg.add_task(bg_evolve_from_qa, "Wiki全局提问", req.question, ans)
+    bg.add_task(
+        bg_evolve_from_qa,
+        "Wiki全局提问",
+        req.question,
+        ans,
+        req.provider_id,
+        req.model_name,
+    )
     return {"answer": ans, "cited": slugs}
 
 
 @router.post("/wiki/lint")
-def lint_wiki():
+def lint_wiki(req: Optional[WikiLintReq] = None):
     """Lint 算子：全局扫描消除词条矛盾并补齐悬空双链页面"""
-    client = get_client()
+    pid = req.provider_id if req else None
+    mname = req.model_name if req else None
+    client, model = resolve_llm(pid, mname)
     idx = INDEX_FILE.read_text(encoding="utf-8")
     body = "\n".join(
         f"=== [[{p.stem}]] ===\n{p.read_text(encoding='utf-8')[:1500]}"
         for p in sorted(PAGES_DIR.glob("*.md"))[:20]
     )
     r = client.chat.completions.create(
-        model=DEEP_LLM,
+        model=model,
         temperature=0.1,
         response_format={"type": "json_object"},
         messages=[
@@ -288,4 +355,3 @@ def lint_wiki():
         ],
     )
     return {"updated": commit_wiki_changes(json.loads(r.choices[0].message.content), "LINT")}
-

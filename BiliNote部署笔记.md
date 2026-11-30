@@ -396,14 +396,9 @@ sudo nginx -t && sudo systemctl reload nginx
 | `HF_ENDPOINT` | `https://hf-mirror.com` | 运行时 | HuggingFace 模型下载源，默认走国内镜像；可改为 `https://huggingface.co` |
 | `FFMPEG_BIN_PATH` | 空 | 运行时 | Docker 已内置留空即可；源码部署若未配 PATH 可填绝对路径 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | 空 | 运行时 | 代理兜底配置（容器访问宿主机代理可用 `http://host.docker.internal:7890`） |
-| `DASHSCOPE_API_KEY` | 空 | 运行时 | 旁路二开模块（VLM 框选问答 & 演进 Wiki）使用的阿里云百炼 API Key；留空不影响原版启动 |
-| `VLM_MODEL` | `qwen3-vl-plus` | 运行时 | 框选截图视觉问答模型 |
-| `FAST_LLM` | `qwen-plus` | 运行时 | Wiki 导航问答与 Evolve 异步反哺模型 |
-| `DEEP_LLM` | `qwen-max` | 运行时 | 课件 Ingest 编译与 Lint 全局巡检模型 |
-| `WIKI_STORE_DIR` | `./data/wiki_store` | 运行时 | 自演进 Wiki 知识库落盘目录（Compose 默认挂载 `/app/data/wiki_store`） |
 
 > [!warning] 两类重要提醒
-> 1. **原版 LLM API Key 请在前端录入**：部署完成后从「模型供应商」页面添加并持久化到 SQLite；唯有**旁路二开模块**（`/api/ext/*`）从 `.env` 读取 `DASHSCOPE_API_KEY`。
+> 1. **LLM API Key 不要写在 `.env` 里**：部署完成后在前端「设置 → 模型供应商」统一录入并持久化到 SQLite（笔记生成、AI 问答、视频框选视觉问答与演进 Wiki 共用同一套模型供应商配置）。
 > 2. **区分构建时与运行时变量**：修改 `VITE_*` 必须执行 `docker-compose build frontend && docker-compose up -d` 重新打包，仅 `restart` 不会生效；其他后端变量改完 `docker-compose up -d` 即可。
 
 ---
@@ -443,57 +438,7 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 
 ---
 
-## 八、旁路扩展功能配置与使用（VLM 框选问答 + 自演进 Wiki）
-
-仓库已按低侵入旁路模式集成两项扩展能力：==1080p 视频暂停局部框选视觉问答（VLM）== 与 ==Karpathy 编译式自演进课程 Wiki==。
-
-### 1. 配置百炼 API Key
-
-在项目根目录 `.env` 中填入阿里云百炼密钥（支持 OpenAI 兼容协议，默认接入北京节点 `https://dashscope.aliyuncs.com/compatible-mode/v1`）：
-
-```env
-DASHSCOPE_API_KEY=sk-替换为你的阿里云百炼密钥
-VLM_MODEL=qwen3-vl-plus
-FAST_LLM=qwen-plus
-DEEP_LLM=qwen-max
-```
-
-> [!tip] 生效与反代说明
-> - 修改 `.env` 后重启后端生效：`docker-compose up -d`（systemd 部署执行 `sudo systemctl restart bilinote-backend`）。
-> - 单镜像部署可在 `docker run` 时通过 `-e DASHSCOPE_API_KEY=sk-...` 传入。
-> - 仓库内置 Nginx（`nginx/default.conf`、`nginx/standalone.conf`）已配置 `client_max_body_size 10G;`、`proxy_read_timeout 600s;` 及 `/uploads/` 同源反代（确保 `<video crossOrigin="anonymous">` 截图不跨域）。若外层还套了 **Lucky / 外层 Nginx** 反代，记得把外层的请求体大小限制同步调大或不限制。
-
-### 2. 日常使用流程
-
-1. **上传视频生成基础笔记与导图**
-   - 本地课程视频可直接上传 `.mp4`（可先配合 `pyVideoTrans` 生成字幕），原版流程照常生成图文笔记与右侧 **「思维导图」**。
-2. **提交课件构建初始 Wiki（Ingest）**
-   - 点击笔记顶部操作栏的 **「演进 Wiki」** 按钮切换到 Wiki 视图。
-   - 点击 **「上传课件(Ingest)」** 上传 `.pptx` / `.pdf` / `.md` / `.txt` 讲义；原件归档到 `wiki_store/raw/`，后台由 `qwen-max` 自动编译为带 `[[双链]]` 的词条写入 `wiki/pages/*.md` 并刷新 `index.md` 与 `log.md`。
-3. **暂停框选局部画面提问（VLM + 自动演进）**
-   - 在笔记详情页顶部展开 **「视频播放器 & 暂停框选视觉问答 (VLM)」**：
-     - 本地上传的任务会自动加载视频；
-     - 在线链接任务（B 站 / YouTube 等）也可点击右上角 **「加载本地视频」** 选择本机 `.mp4`。
-   - 播放到报错界面或关键板书处，点击 **「暂停框选提问」**，鼠标拖拽框选局部区域，输入问题后提交。
-   - 系统自动按原片物理分辨率裁切并携带当前时间点前后 ±30 秒字幕与相关 Wiki 词条调用 `qwen3-vl-plus` 解答；**回答会自动写入右侧「AI 问答」聊天面板并展开显示**，同时后台异步将有价值的排错经验反哺写入 Wiki 词条（Evolve）。
-4. **跨章节问答与一致性质检（Lint）**
-   - 在 **「演进 Wiki」** 底部输入框可直接跨章节提问（先读 `index.md` 定位词条再综合解答，并异步反哺）。
-   - 定期点击 **「Lint 自检」**，由 `qwen-max` 巡检词条矛盾并补齐悬空 `[[双链]]` 页面，所有变更记录在 **「演进日志」**（`log.md`）中。
-
-### 3. 旁路接口速查
-
-| 方法与路径 | 说明 |
-| :--- | :--- |
-| `POST /api/ext/wiki/ingest` | 上传 `.pptx` / `.pdf` / `.md` / `.txt` 课件并后台编译词条 |
-| `POST /api/ext/vlm/ask-frame` | 接收裁切图 Base64 + 时间戳 + 字幕上下文，调用 VLM 解答并异步反哺 Wiki |
-| `GET /api/ext/wiki/overview` | 获取 `index.md`、`log.md`、词条列表与原始课件列表 |
-| `GET /api/ext/wiki/page/{slug}` | 读取指定 Wiki 词条 Markdown 正文 |
-| `POST /api/ext/wiki/query` | Index-First 跨章节导航问答并异步反哺 |
-| `POST /api/ext/wiki/lint` | 触发全局一致性巡检与悬空词条补全 |
-
----
-
-## 九、常见问题排查（FAQ）
+## 八、常见问题排查（FAQ）
 
 > [!faq]- 1. 国内 `docker-compose build` 拉取基础镜像超时（`dial tcp ... i/o timeout`）
 > 三种解决方案（按推荐顺序）：

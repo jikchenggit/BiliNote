@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react'
 
-export const KarpathyWikiTab: React.FC = () => {
+interface KarpathyWikiTabProps {
+  providerId?: string
+  modelName?: string
+}
+
+export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
+  providerId,
+  modelName,
+}) => {
   const [overview, setOverview] = useState<{
     index: string
     log: string
@@ -45,6 +53,8 @@ export const KarpathyWikiTab: React.FC = () => {
     if (!files?.length) return
     const fd = new FormData()
     Array.from(files).forEach(f => fd.append('files', f))
+    if (providerId) fd.append('provider_id', providerId)
+    if (modelName) fd.append('model_name', modelName)
     setBusy(true)
     try {
       const res = await fetch('/api/ext/wiki/ingest', { method: 'POST', body: fd })
@@ -53,9 +63,7 @@ export const KarpathyWikiTab: React.FC = () => {
         alert(`上传失败：${d.detail || res.statusText}`)
         return
       }
-      alert(
-        '课件已归档至 raw/，后台正在通过 Qwen-Max 编译 Wiki 词条，稍后点总目录刷新查看。',
-      )
+      alert('课件已归档至 raw/，后台正在编译 Wiki 词条，稍后点总目录刷新查看。')
     } finally {
       setBusy(false)
     }
@@ -70,7 +78,11 @@ export const KarpathyWikiTab: React.FC = () => {
       const res = await fetch('/api/ext/wiki/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q }),
+        body: JSON.stringify({
+          question: q,
+          provider_id: providerId,
+          model_name: modelName,
+        }),
       })
       const d = await res.json()
       if (!res.ok) {
@@ -88,7 +100,14 @@ export const KarpathyWikiTab: React.FC = () => {
   const runLint = async () => {
     setBusy(true)
     try {
-      const res = await fetch('/api/ext/wiki/lint', { method: 'POST' })
+      const res = await fetch('/api/ext/wiki/lint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider_id: providerId,
+          model_name: modelName,
+        }),
+      })
       const d = await res.json()
       if (!res.ok) {
         alert(`Lint 失败：${d.detail || res.statusText}`)
