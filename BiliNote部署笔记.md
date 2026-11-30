@@ -26,7 +26,7 @@ status: ready
 
 | 部署方式 | 推荐场景 | 访问地址 | FFmpeg / 环境依赖 | 特点 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Docker 预构建镜像** | 绝大多数用户 / 服务器（==最推荐==） | `http://localhost` (80) | 镜像内置 | 免本地编译，拉取 `ghcr.io` 即用，国内通常比 `docker.io` 更稳 |
+| **Docker 预构建镜像** | 绝大多数用户 / 服务器（==最推荐==） | `http://localhost` (80) | 镜像内置 | 免本地编译，直接从 Docker Hub 拉取 `jikcheng/bilinote:latest` 即用 |
 | **Docker Compose (CPU)** | 需要改代码、定制配置或本地构建 | `http://localhost:3015` | 镜像内置 | 三容器架构（Nginx + Frontend + Backend），目录直接绑挂宿主机 |
 | **Docker Compose (GPU)** | 拥有 NVIDIA 显卡，需本地跑 `medium`/`large-v3` Whisper | `http://localhost:3015` | 需 CUDA ≥ 12.4 + Container Toolkit | 自动检测 CUDA 加速转写，回退 CPU |
 | **源码部署** | 二次开发 / Apple Silicon 使用 `mlx-whisper` | `http://localhost:3015` | 需手动安装 Python 3.11 / Node 20 / pnpm 9 / FFmpeg | 启动灵活，支持热更新 |
@@ -36,7 +36,7 @@ status: ready
 
 ```mermaid
 flowchart LR
-    subgraph Single["单镜像部署 (ghcr.io / Dockerfile.complete)"]
+    subgraph Single["单镜像部署 (Docker Hub / Dockerfile.complete)"]
         direction TB
         S_SUP["Supervisor"] --> S_NGX["Nginx (:80)"]
         S_SUP --> S_BE["FastAPI Backend (:8483)"]
@@ -55,11 +55,11 @@ flowchart LR
 
 ## 二、方式一：Docker 预构建镜像一键部署（推荐）
 
-直接拉取官方 `ghcr.io` 预构建单镜像，无需克隆源码：
+直接拉取 Docker Hub 预构建单镜像，无需克隆源码：
 
 ```bash
 # 1. 拉取最新镜像
-docker pull ghcr.io/jikchenggit/bilinote:latest
+docker pull jikcheng/bilinote:latest
 
 # 2. 启动容器（挂载 4 个持久化数据卷）
 docker run -d -p 80:80 \
@@ -69,7 +69,7 @@ docker run -d -p 80:80 \
   -v bilinote-models:/app/backend/models \
   --restart unless-stopped \
   --name bilinote \
-  ghcr.io/jikchenggit/bilinote:latest
+  jikcheng/bilinote:latest
 ```
 
 - 默认访问地址：`http://localhost`（如需更换宿主机端口，把 `-p 80:80` 改为如 `-p 8080:80`）。
@@ -80,7 +80,7 @@ docker run -d -p 80:80 \
 
 > [!tip] 如何升级到新版本
 > ```bash
-> docker pull ghcr.io/jikchenggit/bilinote:latest
+> docker pull jikcheng/bilinote:latest
 > docker rm -f bilinote
 > # 使用上面相同的 docker run 命令重新启动，数据和配置自动保留
 > ```
@@ -497,7 +497,7 @@ DEEP_LLM=qwen-max
 
 > [!faq]- 1. 国内 `docker-compose build` 拉取基础镜像超时（`dial tcp ... i/o timeout`）
 > 三种解决方案（按推荐顺序）：
-> 1. **直接用预构建镜像**：放弃本地 build，改用方式一的 `docker pull ghcr.io/jikchenggit/bilinote:latest`。
+> 1. **直接用预构建镜像**：放弃本地 build，改用方式一的 `docker pull jikcheng/bilinote:latest`。
 > 2. **配置 Docker 镜像加速**：在 `~/.docker/daemon.json`（Linux 为 `/etc/docker/daemon.json`）添加可用加速源并重启 Docker：
 >    ```json
 >    {
