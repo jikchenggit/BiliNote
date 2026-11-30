@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Copy, Download, BrainCircuit, MessageSquare, BookOpen } from 'lucide-react'
+import { Copy, Download, BrainCircuit, MessageSquare, BookOpen, FileText } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -27,8 +27,8 @@ interface NoteHeaderProps {
   onCopy: () => void
   onDownload: () => void
   createAt?: string | Date
-  rightTab: 'wiki' | 'chat' | 'note' | 'map' | 'transcript'
-  setRightTab: (tab: 'wiki' | 'chat' | 'note' | 'map' | 'transcript') => void
+  rightTab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript'
+  setRightTab: (tab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript') => void
 }
 
 export function MarkdownHeader({
@@ -121,14 +121,32 @@ export function MarkdownHeader({
         )}
       </div>
 
-      {/* 右侧核心工作区切换（演进 Wiki / AI 对话 / 思维导图 / 原文参照） + 导出 */}
+      {/* 右侧章节选项卡（配套 PDF / 思维导图 / 演进 Wiki / AI 对话 / 笔记正文 / 原文参照） */}
       <div className="flex flex-wrap items-center gap-1">
-        <div className="mr-2 flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
+        <div className="mr-2 flex flex-wrap items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
+          <Button
+            onClick={() => setRightTab('pdf')}
+            variant={rightTab === 'pdf' ? 'default' : 'ghost'}
+            size="sm"
+            className={`h-7 px-2 text-xs ${rightTab === 'pdf' ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''}`}
+          >
+            <FileText className="mr-1 h-3.5 w-3.5" />
+            <span>配套 PDF</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('map')}
+            variant={rightTab === 'map' ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 px-2 text-xs"
+          >
+            <BrainCircuit className="mr-1 h-3.5 w-3.5" />
+            <span>思维导图</span>
+          </Button>
           <Button
             onClick={() => setRightTab('wiki')}
             variant={rightTab === 'wiki' ? 'default' : 'ghost'}
             size="sm"
-            className={`h-7 px-2.5 text-xs ${rightTab === 'wiki' ? 'bg-violet-600 text-white hover:bg-violet-700' : ''}`}
+            className={`h-7 px-2 text-xs ${rightTab === 'wiki' ? 'bg-violet-600 text-white hover:bg-violet-700' : ''}`}
           >
             <BookOpen className="mr-1 h-3.5 w-3.5" />
             <span>演进 Wiki</span>
@@ -137,7 +155,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('chat')}
             variant={rightTab === 'chat' ? 'default' : 'ghost'}
             size="sm"
-            className="h-7 px-2.5 text-xs"
+            className="h-7 px-2 text-xs"
           >
             <MessageSquare className="mr-1 h-3.5 w-3.5" />
             <span>AI 对话</span>
@@ -146,24 +164,15 @@ export function MarkdownHeader({
             onClick={() => setRightTab('note')}
             variant={rightTab === 'note' ? 'default' : 'ghost'}
             size="sm"
-            className="h-7 px-2.5 text-xs"
+            className="h-7 px-2 text-xs"
           >
             <span>笔记正文</span>
-          </Button>
-          <Button
-            onClick={() => setRightTab('map')}
-            variant={rightTab === 'map' ? 'default' : 'ghost'}
-            size="sm"
-            className="h-7 px-2.5 text-xs"
-          >
-            <BrainCircuit className="mr-1 h-3.5 w-3.5" />
-            <span>思维导图</span>
           </Button>
           <Button
             onClick={() => setRightTab('transcript')}
             variant={rightTab === 'transcript' ? 'default' : 'ghost'}
             size="sm"
-            className="h-7 px-2.5 text-xs"
+            className="h-7 px-2 text-xs"
           >
             <span>原文参照</span>
           </Button>

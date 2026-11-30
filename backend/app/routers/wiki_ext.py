@@ -304,29 +304,6 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
     return {"answer": ans}
 
 
-def _build_wiki_mindmap_md() -> str:
-    """将所有 Wiki 词条汇总为层级 Markdown，供 Markmap 渲染全局知识思维导图"""
-    pages = sorted(PAGES_DIR.glob("*.md"))
-    if not pages:
-        return "# 课程自演进 Wiki\n\n## 暂无词条\n- 请点击「上传 PDF/PPTX 课件」或「并入当前视频笔记」生成词条"
-    lines = ["# 课程自演进 Wiki 知识图谱"]
-    for p in pages:
-        lines.append(f"\n## {p.stem}")
-        for raw_line in p.read_text(encoding="utf-8").splitlines():
-            s = raw_line.strip()
-            if not s:
-                continue
-            if s.startswith("## "):
-                lines.append(f"### {s[3:].strip()}")
-            elif s.startswith("### "):
-                lines.append(f"#### {s[4:].strip()}")
-            elif s.startswith(("- ", "* ")):
-                lines.append(s)
-            elif not s.startswith("#"):
-                lines.append(f"- {s[:120]}")
-    return "\n".join(lines)
-
-
 @router.get("/wiki/overview")
 def get_overview():
     return {
@@ -334,8 +311,50 @@ def get_overview():
         "log": LOG_FILE.read_text(encoding="utf-8"),
         "pages": sorted(p.stem for p in PAGES_DIR.glob("*.md")),
         "raw_files": sorted(p.name for p in RAW_DIR.iterdir()),
-        "mindmap_md": _build_wiki_mindmap_md(),
     }
+
+
+@router.post("/wiki/regenerate-index")
+def regenerate_index():
+    """参考 obsidian-llm-wiki：扫描 pages/ 与 raw/ 重新生成结构化 index.md 总目录"""
+    with wiki_lock:
+        old_catalog = {
+            m.group(1): m.group(2)
+            for line in INDEX_FILE.read_text(encoding="utf-8").splitlines()
+            if (m := re.match(r"^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$", line.strip()))
+        }
+        pages = sorted(PAGES_DIR.glob("*.md"))
+        raws = sorted(p.name for p in RAW_DIR.iterdir() if p.is_file())
+
+        page_lines = []
+        for p in pages:
+            slug = p.stem
+            summary = old_catalog.get(slug)
+            if not summary:
+                # 取正文首行非标题文本作为摘要
+                for ln in p.read_text(encoding="utf-8").splitlines():
+                    s = ln.strip().lstrip("-* ").strip()
+                    if s and not s.startswith("#") and not s.startswith(">"):
+                        summary = s[:60]
+                        break
+                summary = summary or "课程核心词条"
+            page_lines.append(f"- [[{slug}]] | {summary}")
+
+        raw_lines = [f"- `{name}`" for name in raws] or ["- （暂无上传课件）"]
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        new_index = (
+            "## 课程自演进知识图谱总目录 (index.md)\n\n"
+            f"> 共收录词条 **{len(pages)}** 篇 · 原始课件 **{len(raws)}** 份 · 更新于 `{ts}`\n\n"
+            "### 📚 词条目录 (pages)\n\n"
+            + ("\n".join(page_lines) if page_lines else "- （暂无词条）")
+            + "\n\n### 📎 原始课件来源 (raw)\n\n"
+            + "\n".join(raw_lines)
+            + "\n"
+        )
+        INDEX_FILE.write_text(new_index, encoding="utf-8")
+        with open(LOG_FILE, "a", encoding="utf-8") as lf:
+            lf.write(f"- [{ts}] [REGENERATE-INDEX] 重建总目录（{len(pages)} 篇词条，{len(raws)} 份课件）\n")
+    return {"index": new_index, "pages_count": len(pages), "raw_count": len(raws)}
 
 
 @router.get("/wiki/page/{slug}")

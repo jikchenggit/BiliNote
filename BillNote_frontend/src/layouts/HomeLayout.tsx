@@ -87,7 +87,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   <HistoryIcon className="h-4 w-4" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="right">生成历史</TooltipContent>
+              <TooltipContent side="right">课程与章节</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </div>
@@ -115,7 +115,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
         <aside className="flex w-72 shrink-0 flex-col border-r border-slate-200 bg-white shadow-xs">
           <header className="flex h-11 shrink-0 items-center justify-between border-b border-slate-100 px-3">
             <span className="text-sm font-semibold text-slate-700">
-              {activeDrawer === 'form' ? '新建笔记 & 前端设置' : '生成历史'}
+              {activeDrawer === 'form' ? '新建章节 & 前端设置' : '课程与章节'}
             </span>
             <button
               type="button"

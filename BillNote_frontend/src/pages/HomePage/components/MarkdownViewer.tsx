@@ -28,6 +28,7 @@ import ChatPanel from '@/pages/HomePage/components/ChatPanel.tsx'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
 import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
+import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
 import { useChatStore } from '@/store/chatStore'
 
 interface VersionNote {
@@ -331,8 +332,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const taskStatus = currentTask?.status || 'PENDING'
   const retryTask = useTaskStore.getState().retryTask
   const isMultiVersion = Array.isArray(currentTask?.markdown)
-  const [rightTab, setRightTab] = useState<'wiki' | 'chat' | 'note' | 'map' | 'transcript'>('wiki')
-  const [chatFull, setChatFull] = useState(false)
+  const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript'>('wiki')
+  const [rightFull, setRightFull] = useState(false)
   const addChatMessage = useChatStore(state => state.addMessage)
   const svgRef = useRef<SVGSVGElement>(null)
 
@@ -475,17 +476,28 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         createAt={createTime}
         rightTab={rightTab}
         setRightTab={tab => {
-          setChatFull(false)
+          setRightFull(false)
           setRightTab(tab)
         }}
       />
 
-      {chatFull && rightTab === 'chat' && currentTask ? (
+      {rightFull && rightTab === 'chat' && currentTask ? (
         <div className="flex-1 overflow-hidden bg-white">
           <ChatPanel
             taskId={currentTask.id}
             mode="full"
-            onModeChange={m => setChatFull(m === 'full')}
+            onModeChange={m => setRightFull(m === 'full')}
+          />
+        </div>
+      ) : rightFull && rightTab === 'wiki' ? (
+        <div className="flex-1 overflow-hidden bg-white">
+          <KarpathyWikiTab
+            providerId={currentTask?.formData?.provider_id}
+            modelName={currentTask?.formData?.model_name}
+            lessonTitle={currentTask?.audioMeta?.title || ''}
+            noteContext={selectedContent}
+            isFull
+            onToggleFull={() => setRightFull(false)}
           />
         </div>
       ) : (
@@ -511,13 +523,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                         role: 'assistant',
                         content: answer,
                       })
-                      setChatFull(false)
+                      setRightFull(false)
                       setRightTab('chat')
                     }}
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sm text-slate-400">
-                    点击左侧「新建笔记」上传或输入视频链接
+                    点击左侧「新建章节」上传或输入视频链接
                   </div>
                 )}
               </div>
@@ -525,22 +537,32 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
 
             <ResizableHandle withHandle />
 
-            {/* 右主区：演进 Wiki / AI 对话 / 笔记正文 / 思维导图 / 原文参照 */}
+            {/* 右主区：配套 PDF / 思维导图 / 演进 Wiki / AI 对话 / 笔记正文 / 原文参照 */}
             <ResizablePanel defaultSize={32} minSize={22}>
               <div className="h-full w-full overflow-hidden">
+                {rightTab === 'pdf' && currentTask && (
+                  <ChapterPdfTab
+                    taskId={currentTask.id}
+                    providerId={currentTask.formData?.provider_id}
+                    modelName={currentTask.formData?.model_name}
+                    noteContext={selectedContent}
+                  />
+                )}
                 {rightTab === 'wiki' && (
                   <KarpathyWikiTab
                     providerId={currentTask?.formData?.provider_id}
                     modelName={currentTask?.formData?.model_name}
                     lessonTitle={currentTask?.audioMeta?.title || ''}
                     noteContext={selectedContent}
+                    isFull={false}
+                    onToggleFull={() => setRightFull(true)}
                   />
                 )}
                 {rightTab === 'chat' && currentTask && (
                   <ChatPanel
                     taskId={currentTask.id}
                     mode="half"
-                    onModeChange={m => setChatFull(m === 'full')}
+                    onModeChange={m => setRightFull(m === 'full')}
                   />
                 )}
                 {rightTab === 'note' && (

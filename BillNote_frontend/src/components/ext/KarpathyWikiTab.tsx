@@ -10,7 +10,6 @@ import {
   FileText,
   FolderOpen,
   History,
-  Network,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -22,20 +21,23 @@ import {
   Link2,
   ExternalLink,
   Download,
+  ListTree,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react'
-import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent'
 
 interface KarpathyWikiTabProps {
   providerId?: string
   modelName?: string
   lessonTitle?: string
   noteContext?: string
+  isFull?: boolean
+  onToggleFull?: () => void
 }
 
 type ActiveView =
   | { kind: 'index' }
   | { kind: 'log' }
-  | { kind: 'mindmap' }
   | { kind: 'page'; slug: string }
   | { kind: 'raw'; filename: string }
   | { kind: 'qa'; question: string; answer: string; cited: string[] }
@@ -45,13 +47,9 @@ interface WikiOverview {
   log: string
   pages: string[]
   raw_files: string[]
-  mindmap_md?: string
 }
 
-/**
- * 将正文中的 [[slug]] 或 [[slug|显示文本]] 转换为可点击的 Markdown 链接
- * （跳过代码块中的内容，避免破坏代码片段）
- */
+/** 将正文中的 [[slug]] 或 [[slug|显示文本]] 转换为可点击的 Markdown 链接 */
 function transformWikilinks(md: string): string {
   const parts = md.split(/(```[\s\S]*?```|`[^`]*`)/g)
   return parts
@@ -66,7 +64,6 @@ function transformWikilinks(md: string): string {
     .join('')
 }
 
-/** 提取正文中的所有 [[wikilink]] 词条名 */
 function extractWikilinks(md: string): string[] {
   const found = new Set<string>()
   const re = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g
@@ -83,20 +80,22 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   modelName,
   lessonTitle = '',
   noteContext = '',
+  isFull = false,
+  onToggleFull,
 }) => {
   const [overview, setOverview] = useState<WikiOverview>({
     index: '',
     log: '',
     pages: [],
     raw_files: [],
-    mindmap_md: '',
   })
   const [activeView, setActiveView] = useState<ActiveView>({ kind: 'index' })
   const [pageContent, setPageContent] = useState<string>('')
   const [historyStack, setHistoryStack] = useState<ActiveView[]>([{ kind: 'index' }])
   const [historyIdx, setHistoryIdx] = useState(0)
 
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  // 默认收起左侧目录树，避免窄分屏下挤压阅读区；全屏时可随时展开
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [pagesExpanded, setPagesExpanded] = useState(true)
   const [rawExpanded, setRawExpanded] = useState(false)
   const [searchText, setSearchText] = useState('')
@@ -138,6 +137,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
   const loadSlug = async (slug: string, recordHistory = true) => {
     setLoadingPage(true)
+    if (!isFull) setSidebarOpen(false)
     try {
       const res = await fetch(`/api/ext/wiki/page/${encodeURIComponent(slug)}`)
       const d = await res.json()
@@ -145,7 +145,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         setPageContent(`# ${d.slug}\n\n${d.content}`)
       } else {
         setPageContent(
-          `# ${slug}\n\n> [!note] 词条 \`[[${slug}]]\` 尚未生成正文页面。\n>\n> 点击右上角 **Lint 自检** 可自动补全悬空双链词条，或上传相关课件后再刷新。`,
+          `# ${slug}\n\n> 词条 \`[[${slug}]]\` 尚未生成正文页面。点击上方 **Lint 自检** 可自动补全悬空词条。`,
         )
       }
       if (recordHistory) pushView({ kind: 'page', slug })
@@ -158,6 +158,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   }
 
   const openRawFile = async (filename: string, recordHistory = true) => {
+    if (!isFull) setSidebarOpen(false)
     const isPdf = filename.toLowerCase().endsWith('.pdf')
     if (!isPdf) {
       setLoadingPage(true)
@@ -189,9 +190,22 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
   }
 
-  const openView = async (kind: 'index' | 'log' | 'mindmap') => {
+  const openView = async (kind: 'index' | 'log') => {
+    if (!isFull) setSidebarOpen(false)
     await fetchOverview()
     pushView({ kind })
+  }
+
+  const handleRegenerateIndex = async () => {
+    setBusy(true)
+    try {
+      const res = await fetch('/api/ext/wiki/regenerate-index', { method: 'POST' })
+      if (res.ok) {
+        await openView('index')
+      }
+    } finally {
+      setBusy(false)
+    }
   }
 
   const uploadDocs = async (files: FileList | null) => {
@@ -210,11 +224,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         return
       }
       await fetchOverview()
-      alert(
-        noteContext
-          ? '配套课件已归档，后台正在结合当前视频笔记编译 Wiki 词条，稍后点击刷新查看。'
-          : '课件已归档至 raw/，后台正在编译 Wiki 词条，稍后点击刷新查看。',
-      )
+      alert('课件已归档，后台正在编译 Wiki 词条并更新 index.md，稍后点击刷新查看。')
     } finally {
       setBusy(false)
     }
@@ -242,7 +252,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         alert(`并入失败：${d.detail || res.statusText}`)
         return
       }
-      alert('已提交后台将当前视频笔记编译并入 Wiki，稍后点击刷新查看。')
+      alert('已提交后台将当前章节笔记编译并入 Wiki，稍后点击刷新查看。')
     } finally {
       setBusy(false)
     }
@@ -309,8 +319,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   }
 
   const rawDisplayMd = useMemo(() => {
-    if (activeView.kind === 'index') return overview.index || '## 课程自演进知识图谱总目录\n\n暂无词条。'
-    if (activeView.kind === 'log') return overview.log || '## 知识库演进审计账本\n\n暂无演进记录。'
+    if (activeView.kind === 'index') return overview.index || '## 课程自演进知识图谱总目录 (index.md)\n\n暂无词条，请上传课件或并入章节笔记。'
+    if (activeView.kind === 'log') return overview.log || '## 知识库演进审计账本 (log.md)\n\n暂无演进记录。'
     if (activeView.kind === 'page' || activeView.kind === 'raw') return pageContent
     if (activeView.kind === 'qa') {
       const citedLine = activeView.cited.length
@@ -327,10 +337,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const breadcrumbText = useMemo(() => {
     if (activeView.kind === 'index') return 'wiki / index.md'
     if (activeView.kind === 'log') return 'wiki / log.md'
-    if (activeView.kind === 'mindmap') return 'wiki / 知识图谱导图'
-    if (activeView.kind === 'page') return `wiki / pages / ${activeView.slug}.md`
+    if (activeView.kind === 'page') return `pages / ${activeView.slug}.md`
     if (activeView.kind === 'raw') return `raw / ${activeView.filename}`
-    return `wiki / 问答 / ${activeView.question.slice(0, 24)}`
+    return `问答 / ${activeView.question.slice(0, 18)}`
   }, [activeView])
 
   const mdComponents = useMemo(
@@ -367,39 +376,39 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         )
       },
       h1: ({ children, ...props }: any) => (
-        <h1 className="mb-4 border-b border-slate-200 pb-2 text-2xl font-bold tracking-tight text-slate-900" {...props}>
+        <h1 className="mb-3 border-b border-slate-200 pb-2 text-xl font-bold tracking-tight text-slate-900" {...props}>
           {children}
         </h1>
       ),
       h2: ({ children, ...props }: any) => (
-        <h2 className="mt-6 mb-3 flex items-center gap-2 border-b border-slate-100 pb-1.5 text-lg font-semibold text-slate-800" {...props}>
-          <span className="h-4 w-1 rounded-full bg-violet-500" />
+        <h2 className="mt-5 mb-2.5 flex items-center gap-2 border-b border-slate-100 pb-1 text-base font-semibold text-slate-800" {...props}>
+          <span className="h-3.5 w-1 rounded-full bg-violet-500" />
           <span>{children}</span>
         </h2>
       ),
       h3: ({ children, ...props }: any) => (
-        <h3 className="mt-4 mb-2 text-base font-semibold text-slate-800" {...props}>
+        <h3 className="mt-4 mb-1.5 text-sm font-semibold text-slate-800" {...props}>
           {children}
         </h3>
       ),
       p: ({ children, ...props }: any) => (
-        <p className="my-2.5 leading-7 text-slate-700" {...props}>
+        <p className="my-2 leading-7 text-slate-700" {...props}>
           {children}
         </p>
       ),
       ul: ({ children, ...props }: any) => (
-        <ul className="my-3 ml-5 list-disc space-y-1.5 text-slate-700" {...props}>
+        <ul className="my-2.5 ml-5 list-disc space-y-1.5 text-slate-700" {...props}>
           {children}
         </ul>
       ),
       ol: ({ children, ...props }: any) => (
-        <ol className="my-3 ml-5 list-decimal space-y-1.5 text-slate-700" {...props}>
+        <ol className="my-2.5 ml-5 list-decimal space-y-1.5 text-slate-700" {...props}>
           {children}
         </ol>
       ),
       blockquote: ({ children, ...props }: any) => (
         <blockquote
-          className="my-3 rounded-r-md border-l-4 border-violet-400 bg-violet-50/60 px-4 py-2 text-sm text-slate-700"
+          className="my-2.5 rounded-r-md border-l-4 border-violet-400 bg-violet-50/60 px-3 py-2 text-xs text-slate-700"
           {...props}
         >
           {children}
@@ -411,24 +420,24 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             {children}
           </code>
         ) : (
-          <pre className="my-3 overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-6 text-slate-100">
+          <pre className="my-2.5 overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-6 text-slate-100">
             <code {...props}>{children}</code>
           </pre>
         ),
       table: ({ children, ...props }: any) => (
-        <div className="my-4 overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full border-collapse text-sm" {...props}>
+        <div className="my-3 overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full border-collapse text-xs" {...props}>
             {children}
           </table>
         </div>
       ),
       th: ({ children, ...props }: any) => (
-        <th className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700" {...props}>
+        <th className="border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left font-semibold text-slate-700" {...props}>
           {children}
         </th>
       ),
       td: ({ children, ...props }: any) => (
-        <td className="border-b border-slate-100 px-3 py-2 text-slate-700" {...props}>
+        <td className="border-b border-slate-100 px-2.5 py-1.5 text-slate-700" {...props}>
           {children}
         </td>
       ),
@@ -437,29 +446,42 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   )
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-slate-50 text-slate-800">
-      {/* 左侧 Obsidian 风格文件树侧边栏 */}
+    <div className="relative flex h-full w-full overflow-hidden bg-white text-slate-800">
+      {/* 可折叠的 Obsidian 文件树：窄屏时浮层不挤压正文，全屏时并排显示 */}
       {sidebarOpen && (
-        <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-[#f6f7f9]">
-          <div className="border-b border-slate-200 p-2.5">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        <aside
+          className={
+            isFull
+              ? 'flex w-60 shrink-0 flex-col border-r border-slate-200 bg-[#f6f7f9]'
+              : 'absolute inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-slate-200 bg-[#f6f7f9] shadow-lg'
+          }
+        >
+          <div className="flex items-center gap-1.5 border-b border-slate-200 p-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 value={searchText}
                 onChange={e => setSearchText(e.target.value)}
-                placeholder="搜索 Wiki 词条..."
-                className="w-full rounded-md border border-slate-200 bg-white py-1.5 pr-2 pl-8 text-xs text-slate-700 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                placeholder="搜索词条..."
+                className="w-full rounded-md border border-slate-200 bg-white py-1 pr-2 pl-7 text-xs text-slate-700 outline-none focus:border-violet-400"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              title="折叠目录"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 text-xs">
-            {/* 核心视图入口 */}
             <div className="mb-3 space-y-0.5">
               <button
                 type="button"
                 onClick={() => openView('index')}
-                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
                   activeView.kind === 'index'
                     ? 'bg-violet-100 font-semibold text-violet-800'
                     : 'text-slate-700 hover:bg-slate-200/70'
@@ -472,7 +494,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               <button
                 type="button"
                 onClick={() => openView('log')}
-                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
                   activeView.kind === 'log'
                     ? 'bg-violet-100 font-semibold text-violet-800'
                     : 'text-slate-700 hover:bg-slate-200/70'
@@ -481,22 +503,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 <History className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                 <span className="truncate">演进日志 (log.md)</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => openView('mindmap')}
-                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
-                  activeView.kind === 'mindmap'
-                    ? 'bg-violet-100 font-semibold text-violet-800'
-                    : 'text-slate-700 hover:bg-slate-200/70'
-                }`}
-              >
-                <Network className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                <span className="truncate">知识图谱导图</span>
-              </button>
             </div>
 
-            {/* pages 文件夹 */}
             <div className="mb-2">
               <button
                 type="button"
@@ -506,7 +514,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 {pagesExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
                 <span>pages</span>
-                <span className="ml-auto rounded-full bg-slate-200 px-1.5 py-0.2 text-[10px] text-slate-600">
+                <span className="ml-auto rounded-full bg-slate-200 px-1.5 text-[10px] text-slate-600">
                   {filteredPages.length}
                 </span>
               </button>
@@ -523,7 +531,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                           type="button"
                           onClick={() => loadSlug(slug)}
                           title={slug}
-                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
                             active
                               ? 'bg-violet-100 font-medium text-violet-800'
                               : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
@@ -539,7 +547,6 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               )}
             </div>
 
-            {/* raw 原始课件文件夹 */}
             <div>
               <button
                 type="button"
@@ -549,7 +556,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 {rawExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 <FolderOpen className="h-3.5 w-3.5 text-emerald-500" />
                 <span>raw 原始课件</span>
-                <span className="ml-auto rounded-full bg-slate-200 px-1.5 py-0.2 text-[10px] text-slate-600">
+                <span className="ml-auto rounded-full bg-slate-200 px-1.5 text-[10px] text-slate-600">
                   {overview.raw_files.length}
                 </span>
               </button>
@@ -566,7 +573,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                           type="button"
                           onClick={() => openRawFile(name)}
                           title={name}
-                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
                             active
                               ? 'bg-emerald-100 font-medium text-emerald-800'
                               : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
@@ -585,18 +592,19 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         </aside>
       )}
 
-      {/* 右侧主阅读区 */}
+      {/* 右侧主阅读区（100% 宽度，不再被侧边栏挤窄） */}
       <div className="flex min-w-0 flex-1 flex-col bg-white">
-        {/* 顶部 Obsidian 风格面包屑 + 工具栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+        {/* 顶栏 1：目录折叠 + 历史导航 + 面包屑 + 全屏切换 */}
+        <div className="flex items-center justify-between gap-1.5 border-b border-slate-100 px-2.5 py-1.5">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               onClick={() => setSidebarOpen(v => !v)}
-              title={sidebarOpen ? '收起目录树' : '展开目录树'}
-              className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              title={sidebarOpen ? '折叠 Wiki 目录' : '展开 Wiki 目录'}
             >
-              {sidebarOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+              {sidebarOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
+              <span>目录 ({overview.pages.length})</span>
             </button>
             <button
               type="button"
@@ -605,7 +613,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               title="后退"
               className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -614,73 +622,112 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               title="前进"
               className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
             >
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-3.5 w-3.5" />
             </button>
-            <span className="ml-1 truncate rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
+            <span className="truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600">
               {breadcrumbText}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {onToggleFull && (
             <button
               type="button"
-              onClick={() => fetchOverview()}
-              title="刷新目录"
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100"
+              onClick={onToggleFull}
+              title={isFull ? '退出全屏阅读' : '全屏阅读 Wiki'}
+              className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>刷新</span>
+              {isFull ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </button>
-
-            <label className="flex cursor-pointer items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white shadow-xs transition-colors hover:bg-emerald-700">
-              <Upload className="h-3.5 w-3.5" />
-              <span>上传 PDF/PPTX</span>
-              <input
-                type="file"
-                multiple
-                accept=".pptx,.pdf,.md,.txt"
-                className="hidden"
-                onChange={e => uploadDocs(e.target.files)}
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={ingestCurrentVideoNote}
-              disabled={busy || !noteContext}
-              className="flex items-center gap-1 rounded-md bg-violet-600 px-2.5 py-1 font-medium text-white shadow-xs transition-colors hover:bg-violet-700 disabled:opacity-40"
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              <span>并入当前视频</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={runLint}
-              disabled={busy}
-              className="flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-40"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Lint 自检</span>
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* 内容区：Markmap 图谱 / PDF 内嵌阅读器 / Obsidian Markdown 阅读视图 */}
-        {activeView.kind === 'mindmap' ? (
-          <div className="flex-1 overflow-hidden bg-white">
-            <MarkmapEditor
-              value={overview.mindmap_md || '# 课程自演进 Wiki'}
-              onChange={() => {}}
-              height="100%"
-              title="课程自演进 Wiki 知识图谱"
+        {/* 顶栏 2：obsidian-llm-wiki 核心动作（index.md / 重建索引 / 上传 / 并入 / Lint） */}
+        <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => openView('index')}
+            className={`flex items-center gap-1 rounded px-2 py-1 ${
+              activeView.kind === 'index'
+                ? 'bg-violet-100 font-semibold text-violet-800'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <BookOpen className="h-3 w-3" />
+            <span>index</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openView('log')}
+            className={`flex items-center gap-1 rounded px-2 py-1 ${
+              activeView.kind === 'log'
+                ? 'bg-violet-100 font-semibold text-violet-800'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <History className="h-3 w-3" />
+            <span>log</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRegenerateIndex}
+            disabled={busy}
+            title="扫描 pages 与 raw 重建 index.md 总目录"
+            className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+          >
+            <ListTree className="h-3 w-3" />
+            <span>重建索引</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fetchOverview()}
+            title="刷新"
+            className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+
+          <label className="ml-auto flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700">
+            <Upload className="h-3 w-3" />
+            <span>传课件</span>
+            <input
+              type="file"
+              multiple
+              accept=".pptx,.pdf,.md,.txt"
+              className="hidden"
+              onChange={e => uploadDocs(e.target.files)}
             />
-          </div>
-        ) : activeView.kind === 'raw' && activeView.filename.toLowerCase().endsWith('.pdf') ? (
+          </label>
+
+          <button
+            type="button"
+            onClick={ingestCurrentVideoNote}
+            disabled={busy || !noteContext}
+            className="flex items-center gap-1 rounded bg-violet-600 px-2 py-1 font-medium text-white hover:bg-violet-700 disabled:opacity-40"
+          >
+            <FilePlus2 className="h-3 w-3" />
+            <span>并入视频</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={runLint}
+            disabled={busy}
+            className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>Lint</span>
+          </button>
+        </div>
+
+        {/* 内容区 */}
+        {activeView.kind === 'raw' && activeView.filename.toLowerCase().endsWith('.pdf') ? (
           <div className="flex flex-1 flex-col overflow-hidden bg-slate-100">
-            <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-600">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600">
               <span className="truncate font-medium">{activeView.filename}</span>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <a
                   href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
                   target="_blank"
@@ -688,7 +735,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
                 >
                   <ExternalLink className="h-3 w-3" />
-                  <span>新标签页打开</span>
+                  <span>新窗口</span>
                 </a>
                 <a
                   href={`/api/ext/wiki/raw/${encodeURIComponent(activeView.filename)}`}
@@ -707,8 +754,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             />
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-8 py-6">
-            <div className="mx-auto max-w-3xl">
+          <div className="flex-1 overflow-y-auto px-4 py-4">
+            <div className={isFull ? 'mx-auto max-w-3xl' : 'w-full'}>
               {loadingPage ? (
                 <div className="py-12 text-center text-sm text-slate-400">正在加载词条...</div>
               ) : (
@@ -719,9 +766,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     </ReactMarkdown>
                   </article>
 
-                  {/* 底部关联词条栏（类似 Obsidian Outgoing Links） */}
                   {outgoingLinks.length > 0 && activeView.kind !== 'index' && (
-                    <div className="mt-8 border-t border-slate-200 pt-4">
+                    <div className="mt-6 border-t border-slate-200 pt-3">
                       <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
                         <Link2 className="h-3.5 w-3.5 text-violet-500" />
                         <span>关联双链词条 ({outgoingLinks.length})</span>
@@ -754,23 +800,23 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         )}
 
         {/* 底部 Wiki 提问栏 */}
-        <div className="border-t border-slate-200 bg-slate-50/80 px-4 py-2.5">
-          <div className="mx-auto flex max-w-3xl items-center gap-2">
+        <div className="border-t border-slate-200 bg-slate-50/80 px-3 py-2">
+          <div className="flex items-center gap-1.5">
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && askWiki()}
-              placeholder="基于课程 LLM Wiki 与当前视频笔记提问（Enter 发送，回答中的 [[词条]] 可直接点击跳转）..."
-              className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+              placeholder="向课程 LLM Wiki 提问..."
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-violet-400"
             />
             <button
               type="button"
               onClick={askWiki}
               disabled={busy || !query.trim()}
-              className="flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-violet-700 disabled:opacity-40"
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-40"
             >
-              <Send className="h-3.5 w-3.5" />
-              <span>{busy ? '思考中...' : '提问'}</span>
+              <Send className="h-3 w-3" />
+              <span>{busy ? '思考中' : '提问'}</span>
             </button>
           </div>
         </div>

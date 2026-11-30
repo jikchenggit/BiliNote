@@ -1,20 +1,18 @@
+import { FC, useMemo, useState } from 'react'
 import { useTaskStore } from '@/store/taskStore'
-import { ScrollArea } from '@/components/ui/scroll-area.tsx'
-import { Badge } from '@/components/ui/badge.tsx'
+import { useCourseStore } from '@/store/courseStore'
 import { cn } from '@/lib/utils.ts'
-import { Trash } from 'lucide-react'
-import { Button } from '@/components/ui/button.tsx'
-import PinyinMatch from 'pinyin-match'
-import Fuse from 'fuse.js'
-
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip.tsx'
-import LazyImage from "@/components/LazyImage.tsx";
-import {FC, useState, useEffect, useMemo} from 'react'
+  BookMarked,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FolderPlus,
+  Trash,
+  Video,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button.tsx'
+import Fuse from 'fuse.js'
 
 interface NoteHistoryProps {
   onSelect: (taskId: string) => void
@@ -24,162 +22,238 @@ interface NoteHistoryProps {
 const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const tasks = useTaskStore(state => state.tasks)
   const removeTask = useTaskStore(state => state.removeTask)
-  // 确保baseURL没有尾部斜杠
-  const baseURL = (String(import.meta.env.VITE_API_BASE_URL || 'api')).replace(/\/$/, '')
-  const [rawSearch, setRawSearch] = useState('')
+
+  const {
+    courses,
+    activeCourseId,
+    taskCourseMap,
+    chapterPdfMap,
+    addCourse,
+    setActiveCourse,
+    assignTaskToCourse,
+  } = useCourseStore()
+
   const [search, setSearch] = useState('')
-  const fuse = useMemo(() => new Fuse(tasks, {
-    keys: ['audioMeta.title'],
-    threshold: 0.4 // 匹配精度（越低越严格）
-  }), [tasks])
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (rawSearch === '') return
-      setSearch(rawSearch)
-    }, 300) // 300ms 防抖
+  const [creatingCourse, setCreatingCourse] = useState(false)
+  const [newCourseName, setNewCourseName] = useState('')
+  const [collapsedCourses, setCollapsedCourses] = useState<Record<string, boolean>>({})
 
-    return () => clearTimeout(timer)
-  }, [rawSearch])
+  const fuse = useMemo(
+    () =>
+      new Fuse(tasks, {
+        keys: ['audioMeta.title'],
+        threshold: 0.4,
+      }),
+    [tasks],
+  )
+
   const filteredTasks = search.trim()
-      ? fuse.search(search).map(result => result.item)
-      : tasks
-  if (filteredTasks.length === 0) {
-    return (
-        <>
-          <div className="mb-2">
-            <input
-                type="text"
-                placeholder="搜索笔记标题..."
-                className="w-full rounded border border-neutral-300 px-3 py-1 text-sm outline-none focus:border-primary"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-            />
-          </div>
-          <div className="rounded-md border border-neutral-200 bg-neutral-50 py-6 text-center">
-            <p className="text-sm text-neutral-500">暂无记录</p>
-          </div>
-        </>
+    ? fuse.search(search).map(result => result.item)
+    : tasks
 
-    )
+  const defaultCourseId = courses[0]?.id || 'kcsm'
+
+  const grouped = useMemo(() => {
+    const map: Record<string, typeof filteredTasks> = {}
+    for (const c of courses) map[c.id] = []
+    for (const t of filteredTasks) {
+      const cid = taskCourseMap[t.id]
+      const targetId = cid && map[cid] ? cid : defaultCourseId
+      if (!map[targetId]) map[targetId] = []
+      map[targetId].push(t)
+    }
+    return map
+  }, [courses, filteredTasks, taskCourseMap, defaultCourseId])
+
+  const handleCreateCourse = () => {
+    const name = newCourseName.trim()
+    if (!name) return
+    addCourse(name)
+    setNewCourseName('')
+    setCreatingCourse(false)
   }
 
-
   return (
-    <>
-      <div className="mb-2">
+    <div className="flex flex-col gap-2.5">
+      {/* 搜索 + 新建课程 */}
+      <div className="flex items-center gap-1.5">
         <input
-            type="text"
-            placeholder="搜索笔记标题..."
-            className="w-full rounded border border-neutral-300 px-3 py-1 text-sm outline-none focus:border-primary"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+          type="text"
+          placeholder="搜索章节名称..."
+          className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs outline-none focus:border-blue-500"
+          value={search}
+          onChange={e => setSearch(e.target.value)}
         />
+        <button
+          type="button"
+          onClick={() => setCreatingCourse(v => !v)}
+          title="新建课程"
+          className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+        >
+          <FolderPlus className="h-3.5 w-3.5 text-blue-600" />
+          <span>课程</span>
+        </button>
       </div>
-      <div className="flex flex-col gap-2 overflow-hidden">
-        {filteredTasks.map(task => (
-          <div
-            key={task.id}
-            onClick={() => onSelect(task.id)}
-            className={cn(
-              'flex cursor-pointer flex-col rounded-md border border-neutral-200 p-3',
-              selectedId === task.id && 'border-primary bg-primary-light'
-            )}
+
+      {creatingCourse && (
+        <div className="flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/60 p-1.5">
+          <input
+            type="text"
+            placeholder="输入课程名，如 KCSM"
+            value={newCourseName}
+            onChange={e => setNewCourseName(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && handleCreateCourse()}
+            className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleCreateCourse}
+            className="rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-700"
           >
+            确定
+          </button>
+        </div>
+      )}
+
+      {/* 课程 → 章节树 */}
+      <div className="space-y-2">
+        {courses.map(course => {
+          const chapters = grouped[course.id] || []
+          const isCollapsed = !!collapsedCourses[course.id]
+          const isActiveCourse = activeCourseId === course.id
+
+          return (
             <div
-              className={cn('flex items-center gap-4')}
+              key={course.id}
+              className="overflow-hidden rounded-lg border border-slate-200 bg-white"
             >
-              {/* 封面图 */}
-              {task.platform === 'local' ? (
-                <img
-                  src={
-                    task.audioMeta.cover_url ? `${task.audioMeta.cover_url}` : '/placeholder.png'
-                  }
-                  alt="封面"
-                  className="h-10 w-12 rounded-md object-cover"
-                />
-              ) : (
-                  <LazyImage
-
-                      src={
-                        task.audioMeta.cover_url
-                            ? `${baseURL}/image_proxy?url=${encodeURIComponent(task.audioMeta.cover_url)}`
-                            : '/placeholder.png'
-                      }
-                      alt="封面"
-                  />
-              )}
-
-              {/* 标题 + 状态 */}
-
-              <div className="flex w-full items-center justify-between gap-2">
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <div className="line-clamp-2 max-w-[180px] flex-1 overflow-hidden text-sm text-ellipsis">
-                        {task.audioMeta.title || '未命名笔记'}
-                      </div>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>{task.audioMeta.title || '未命名笔记'}</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </div>
-            </div>
-            <div className={'mt-2 flex items-center justify-between text-[10px]'}>
-              <div className="shrink-0">
-                {task.status === 'SUCCESS' && (
-                  <div className={'bg-primary w-10 rounded p-0.5 text-center text-white'}>
-                    已完成
-                  </div>
+              {/* 课程头 */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCourse(course.id)
+                  setCollapsedCourses(prev => ({ ...prev, [course.id]: !prev[course.id] }))
+                }}
+                className={cn(
+                  'flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-xs font-semibold transition-colors',
+                  isActiveCourse ? 'bg-blue-50/80 text-blue-800' : 'bg-slate-50 text-slate-700 hover:bg-slate-100',
                 )}
-                {task.status !== 'SUCCESS' && task.status !== 'FAILED' ? (
-                  <div className={'w-10 rounded bg-green-500 p-0.5 text-center text-white'}>
-                    等待中
-                  </div>
+              >
+                {isCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 ) : (
-                  <></>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                 )}
-                {task.status === 'FAILED' && (
-                  <div className={'w-10 rounded bg-red-500 p-0.5 text-center text-white'}>失败</div>
-                )}
-              </div>
+                <BookMarked className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                <span className="truncate">{course.name}</span>
+                <span className="ml-auto rounded-full bg-white px-1.5 py-0.5 text-[10px] font-normal text-slate-500 shadow-2xs">
+                  {chapters.length} 节
+                </span>
+              </button>
 
-              <div>
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="ghost"
-                        onClick={e => {
-                          e.stopPropagation()
-                          removeTask(task.id)
-                        }}
-                        className="shrink-0"
-                      >
-                        <Trash className="text-muted-foreground h-4 w-4" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>删除</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </div>
-              {/*<div className="shrink-0">*/}
-              {/*  {task.status === 'SUCCESS' && <Badge variant="default">已完成</Badge>}*/}
-              {/*  {task.status !== 'SUCCESS' && task.status === 'FAILED' && (*/}
-              {/*    <Badge variant="outline">等待中</Badge>*/}
-              {/*  )}*/}
-              {/*  {task.status === 'FAILED' && <Badge variant="destructive">失败</Badge>}*/}
-              {/*</div>*/}
+              {/* 章节列表 */}
+              {!isCollapsed && (
+                <div className="divide-y divide-slate-100 p-1.5">
+                  {chapters.length === 0 ? (
+                    <div className="py-3 text-center text-xs text-slate-400">暂无章节</div>
+                  ) : (
+                    chapters.map((task, idx) => {
+                      const boundPdf = chapterPdfMap[task.id]
+                      const selected = selectedId === task.id
+                      return (
+                        <div
+                          key={task.id}
+                          onClick={() => onSelect(task.id)}
+                          className={cn(
+                            'cursor-pointer rounded-md p-2 transition-colors',
+                            selected
+                              ? 'bg-blue-50 ring-1 ring-blue-300'
+                              : 'hover:bg-slate-50',
+                          )}
+                        >
+                          <div className="flex items-start gap-2">
+                            <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-slate-100 text-[10px] font-semibold text-slate-600">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="line-clamp-2 text-xs font-medium text-slate-800">
+                                {task.audioMeta.title || '未命名章节'}
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-white',
+                                    task.status === 'SUCCESS'
+                                      ? 'bg-blue-600'
+                                      : task.status === 'FAILED'
+                                        ? 'bg-red-500'
+                                        : 'bg-emerald-500',
+                                  )}
+                                >
+                                  <Video className="h-2.5 w-2.5" />
+                                  {task.status === 'SUCCESS'
+                                    ? '已就绪'
+                                    : task.status === 'FAILED'
+                                      ? '失败'
+                                      : '生成中'}
+                                </span>
+                                {boundPdf && (
+                                  <span
+                                    title={boundPdf}
+                                    className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 ring-1 ring-emerald-200"
+                                  >
+                                    <FileText className="h-2.5 w-2.5" />
+                                    <span>PDF</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 flex items-center justify-between gap-1 pt-1">
+                            {courses.length > 1 ? (
+                              <select
+                                value={taskCourseMap[task.id] || defaultCourseId}
+                                onClick={e => e.stopPropagation()}
+                                onChange={e => assignTaskToCourse(task.id, e.target.value)}
+                                className="max-w-[120px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500"
+                                title="移动到其他课程"
+                              >
+                                {courses.map(c => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span />
+                            )}
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={e => {
+                                e.stopPropagation()
+                                removeTask(task.id)
+                              }}
+                              className="h-5 w-5 p-0 text-slate-400 hover:text-red-500"
+                              title="删除章节"
+                            >
+                              <Trash className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
-    </>
+    </div>
   )
 }
 
