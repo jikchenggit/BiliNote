@@ -171,8 +171,13 @@ const NoteForm = () => {
   const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask } =
     useTaskStore()
   const { loadEnabledModels, modelList, showFeatureHint, setShowFeatureHint } = useModelStore()
+  const courses = useCourseStore(state => state.courses)
   const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const setActiveCourse = useCourseStore(state => state.setActiveCourse)
+  const addCourse = useCourseStore(state => state.addCourse)
   const assignTaskToCourse = useCourseStore(state => state.assignTaskToCourse)
+  const [addingCourse, setAddingCourse] = useState(false)
+  const [newCourseName, setNewCourseName] = useState('')
 
   const savedDefaults = loadSavedDefaults()
 
@@ -422,6 +427,64 @@ const NoteForm = () => {
         <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-4">
           {/* 顶部按钮 */}
           <FormButton></FormButton>
+
+          {/* 归属课程选择（明确当前新建/批量上传章节归属的课程组） */}
+          <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-blue-900">
+              <span>归属课程组</span>
+              <button
+                type="button"
+                onClick={() => setAddingCourse(v => !v)}
+                className="text-[11px] font-medium text-blue-600 hover:underline"
+              >
+                {addingCourse ? '取消' : '+ 新建课程'}
+              </button>
+            </div>
+            <select
+              value={activeCourseId}
+              onChange={e => setActiveCourse(e.target.value)}
+              className="w-full rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500"
+            >
+              {courses.map(c => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            {addingCourse && (
+              <div className="mt-2 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newCourseName}
+                  onChange={e => setNewCourseName(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      if (newCourseName.trim()) {
+                        addCourse(newCourseName.trim())
+                        setNewCourseName('')
+                        setAddingCourse(false)
+                      }
+                    }
+                  }}
+                  placeholder="输入新课程名，如 K8s"
+                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newCourseName.trim()) return
+                    addCourse(newCourseName.trim())
+                    setNewCourseName('')
+                    setAddingCourse(false)
+                  }}
+                  className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                >
+                  创建
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* 视频链接 & 平台 */}
           <SectionHeader title="视频链接" tip="支持 B 站、YouTube 等平台" />
