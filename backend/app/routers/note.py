@@ -1,12 +1,14 @@
 # app/routers/note.py
 import json
 import os
+import shutil
 import uuid
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, validator, field_validator, model_validator
 from dataclasses import asdict
 
@@ -14,7 +16,6 @@ from app.db.video_task_dao import get_task_by_video, delete_task_by_task_id, del
 from app.enmus.exception import NoteErrorEnum
 from app.enmus.note_enums import DownloadQuality
 from app.exceptions.note import NoteError
-from app.routers.wiki_ext import require_admin_dep
 from app.services.note import NoteGenerator, logger
 from app.services.task_control import task_control
 from app.services.task_serial_executor import task_serial_executor
@@ -22,8 +23,6 @@ from app.utils.atomic_json import read_json_safe, write_json_atomic
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import extract_video_id, normalize_video_url
 from app.validators.video_url_validator import is_supported_video_url
-from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import Response, StreamingResponse
 import httpx
 from app.enmus.task_status_enums import TaskStatus
 
@@ -88,8 +87,7 @@ UPLOAD_DIR = "uploads"
 
 def save_note_to_file(task_id: str, note):
     os.makedirs(NOTE_OUTPUT_DIR, exist_ok=True)
-    with open(os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.json"), "w", encoding="utf-8") as f:
-        json.dump(asdict(note), f, ensure_ascii=False, indent=2)
+    write_json_atomic(os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.json"), asdict(note))
 
 
 def _persist_prefetched_transcript(task_id: str, transcript: dict) -> None:
@@ -126,17 +124,34 @@ def _persist_prefetched_transcript(task_id: str, transcript: dict) -> None:
     logger.info(f"已写入客户端预取字幕缓存: {target} ({len(cleaned_segments)} 段)")
 
 
-def run_note_task(task_id: str, video_url: str, platform: str, quality: DownloadQuality,
-                  link: bool = False, screenshot: bool = False, model_name: str = None, provider_id: str = None,
-                  _format: list = None, style: str = None, extras: str = None, video_understanding: bool = False,
-                  video_interval=0, grid_size=[]
-                  ):
-
+def _run_note_task_worker(
+    task_id: str,
+    video_url: str,
+    platform: str,
+    quality: DownloadQuality,
+    link: bool = False,
+    screenshot: bool = False,
+    model_name: str = None,
+    provider_id: str = None,
+    _format: list = None,
+    style: str = None,
+    extras: str = None,
+    video_understanding: bool = False,
+    video_interval=0,
+    grid_size=[],
+):
     if not model_name or not provider_id:
-        raise HTTPException(status_code=400, detail="请选择模型和提供者")
+        _write_task_status(task_id, TaskStatus.FAILED, message="请选择模型和提供者")
+        return
 
-    def _execute_note_task():
-        return NoteGenerator().generate(
+    try:
+        logger.info(f"任务进入执行队列 (task_id={task_id})")
+        task_control.wait_if_paused(
+            task_id,
+            on_pause=lambda: _write_task_status(task_id, TaskStatus.PAUSED, message="任务已暂停"),
+            on_resume=lambda: _write_task_status(task_id, TaskStatus.PENDING, message="已恢复排队"),
+        )
+        note = NoteGenerator().generate(
             video_url=video_url,
             platform=platform,
             quality=quality,
@@ -152,26 +167,42 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
             video_interval=video_interval,
             grid_size=grid_size,
         )
+        logger.info(f"Note generated: {task_id}")
+        if not note or not note.markdown:
+            logger.warning(f"任务 {task_id} 执行失败，跳过保存")
+            return
+        save_note_to_file(task_id, note)
+    except Exception as exc:
+        logger.error(f"视频笔记任务执行异常 (task_id={task_id}): {exc}", exc_info=True)
+        _write_task_status(task_id, TaskStatus.FAILED, message=str(exc))
 
-    logger.info(f"任务进入执行队列 (task_id={task_id})")
-    task_control.wait_if_paused(
+
+def run_note_task(task_id: str, video_url: str, platform: str, quality: DownloadQuality,
+                  link: bool = False, screenshot: bool = False, model_name: str = None, provider_id: str = None,
+                  _format: list = None, style: str = None, extras: str = None, video_understanding: bool = False,
+                  video_interval=0, grid_size=[]
+                  ):
+
+    if not model_name or not provider_id:
+        raise HTTPException(status_code=400, detail="请选择模型和提供者")
+
+    task_serial_executor.run(
+        _run_note_task_worker,
         task_id,
-        on_pause=lambda: _write_task_status(task_id, TaskStatus.PAUSED, message="任务已暂停"),
-        on_resume=lambda: _write_task_status(task_id, TaskStatus.PENDING, message="已恢复排队"),
+        video_url,
+        platform,
+        quality,
+        link,
+        screenshot,
+        model_name,
+        provider_id,
+        _format,
+        style,
+        extras,
+        video_understanding,
+        video_interval,
+        grid_size,
     )
-    note = task_serial_executor.run(_execute_note_task)
-    logger.info(f"Note generated: {task_id}")
-    if not note or not note.markdown:
-        logger.warning(f"任务 {task_id} 执行失败，跳过保存")
-        return
-    save_note_to_file(task_id, note)
-
-    # 自动建立向量索引（用于 AI 问答），失败不影响笔记生成
-    try:
-        from app.services.vector_store import VectorStoreManager
-        VectorStoreManager().index_task(task_id)
-    except Exception as e:
-        logger.warning(f"向量索引失败（不影响笔记）: {e}")
 
 
 def _safe_unlink(path: str) -> None:
@@ -211,12 +242,14 @@ def _cleanup_task_files(task_id: str, video_id: str) -> None:
     for name in cache_names:
         _safe_unlink(os.path.join(NOTE_OUTPUT_DIR, name))
 
-    # 2. 向量索引（ChromaDB collection）
-    try:
-        from app.services.vector_store import VectorStoreManager
-        VectorStoreManager().delete_index(task_id)
-    except Exception as e:
-        logger.warning(f"删除向量索引失败: {e}")
+    # 2. 向量索引（仅在 vector_db 目录已存在时清理，避免国内环境触发 ChromaDB 初始化）
+    vector_db_dir = os.getenv("VECTOR_DB_DIR", "vector_db")
+    if os.path.isdir(vector_db_dir):
+        try:
+            from app.services.vector_store import VectorStoreManager
+            VectorStoreManager().delete_index(task_id)
+        except Exception as e:
+            logger.warning(f"删除向量索引失败: {e}")
 
     # 3. uploads 里的视频及衍生文件（mp3 / 封面）
     uploads_dir = os.getenv("UPLOADS_DIR", "uploads")
@@ -254,15 +287,21 @@ def delete_task(data: DeleteTaskRequest):
 
 
 @router.post("/upload")
-async def upload(file: UploadFile = File(...)):
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    file_location = os.path.join(UPLOAD_DIR, file.filename)
+def upload(file: UploadFile = File(...)):
+    safe_name = Path(file.filename or "").name
+    if not safe_name or safe_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="非法文件名")
 
-    with open(file_location, "wb+") as f:
-        f.write(await file.read())
+    from app.services.storage_config_manager import StorageConfigManager
+    uploads_dir = os.getenv("UPLOADS_DIR") or StorageConfigManager().get_raw_config().get("uploads_dir") or UPLOAD_DIR
+    os.makedirs(uploads_dir, exist_ok=True)
+    file_location = os.path.join(uploads_dir, safe_name)
+
+    with open(file_location, "wb") as f:
+        shutil.copyfileobj(file.file, f, length=1024 * 1024)
 
     # 假设你静态目录挂载了 /uploads
-    return R.success({"url": f"/uploads/{file.filename}"})
+    return R.success({"url": f"/uploads/{safe_name}"})
 
 
 @router.post("/generate_note")
@@ -304,8 +343,8 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
             # 正常新建任务
             task_id = str(uuid.uuid4())
 
-        # 统一先写入 PENDING，表示已进入队列等待串行执行
-        NoteGenerator()._update_status(task_id, TaskStatus.PENDING)
+        # 统一先写入 PENDING，表示已进入队列等待执行（直接写状态文件，避免触发 NoteGenerator/Whisper 加载）
+        _write_task_status(task_id, TaskStatus.PENDING, message="任务排队中")
 
         # 客户端已经抓好字幕的话，写到转写缓存文件，NoteGenerator 的 cache-hit 逻辑会直接用上
         if data.prefetched_transcript:
@@ -314,9 +353,23 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
             except Exception as e:
                 logger.warning(f"写入预取字幕失败 (task_id={task_id}): {e}")
 
-        background_tasks.add_task(run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
-                                  data.screenshot, data.model_name, data.provider_id, data.format, data.style,
-                                  data.extras, data.video_understanding, data.video_interval, data.grid_size)
+        task_serial_executor.submit(
+            _run_note_task_worker,
+            task_id,
+            data.video_url,
+            data.platform,
+            data.quality,
+            data.link,
+            data.screenshot,
+            data.model_name,
+            data.provider_id,
+            data.format,
+            data.style,
+            data.extras,
+            data.video_understanding,
+            data.video_interval,
+            data.grid_size,
+        )
         return R.success({"task_id": task_id})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -487,122 +540,6 @@ def resume_all_tasks(req: Optional[BatchTaskControlReq] = None):
             _write_task_status(tid, TaskStatus.PENDING, message="已一键恢复执行")
             resumed_ids.append(tid)
     return R.success({"resumed_count": len(resumed_ids), "resumed_ids": resumed_ids})
-
-
-class SubtitleRepairReq(BaseModel):
-    provider_id: Optional[str] = None
-    model_name: Optional[str] = None
-
-
-def _run_bg_subtitle_repair(
-    job_id: str,
-    task_id: str,
-    provider_id: Optional[str] = None,
-    model_name: Optional[str] = None,
-) -> None:
-    from app.services import task_center
-    from app.services.subtitle_service import load_segments_for_task, repair_subtitles_with_ai
-
-    try:
-        task_center.update_job(job_id, stage="loading", progress=5, message="正在读取字幕转写分段...")
-        segments, _lang = load_segments_for_task(task_id)
-        if not segments:
-            task_center.update_job(
-                job_id,
-                stage="failed",
-                status="failed",
-                progress=100,
-                message="未找到可修复的字幕分段",
-            )
-            return
-
-        def _on_progress(pct: int, msg: str) -> None:
-            task_center.update_job(job_id, stage="repairing", progress=pct, message=msg)
-
-        res = repair_subtitles_with_ai(
-            task_id=task_id,
-            segments=segments,
-            provider_id=provider_id,
-            model_name=model_name,
-            progress_cb=_on_progress,
-        )
-        done_msg = (
-            f"AI 字幕修复完成（共 {len(res.get('segments') or [])} 段）"
-            if res.get("repaired")
-            else f"已生成 WebVTT（{res.get('reason') or '保留原始字幕'}）"
-        )
-        task_center.update_job(
-            job_id,
-            stage="done",
-            status="done",
-            progress=100,
-            message=done_msg,
-            extra={
-                "task_id": task_id,
-                "repaired": bool(res.get("repaired")),
-                "fallback": bool(res.get("fallback")),
-                "segment_count": len(res.get("segments") or []),
-            },
-        )
-    except Exception as exc:
-        logger.error(f"后台 AI 字幕修复失败 (task_id={task_id}): {exc}")
-        task_center.update_job(
-            job_id,
-            stage="failed",
-            status="failed",
-            progress=100,
-            message=f"字幕修复失败: {exc}",
-        )
-
-
-@router.get("/task_subtitle/{task_id}.vtt")
-def get_task_subtitle_vtt(task_id: str):
-    """返回指定任务的 WebVTT 字幕文件；若尚未生成则从转写 JSON 懒构建。"""
-    from app.services.subtitle_service import ensure_vtt_for_task
-
-    vtt_path = ensure_vtt_for_task(task_id)
-    if vtt_path is None or not vtt_path.exists():
-        raise HTTPException(status_code=404, detail="字幕尚未生成")
-    content = vtt_path.read_text(encoding="utf-8")
-    return Response(
-        content=content,
-        media_type="text/vtt; charset=utf-8",
-        headers={"Cache-Control": "no-cache"},
-    )
-
-
-@router.post("/task_subtitle/{task_id}/repair")
-def trigger_task_subtitle_repair(
-    task_id: str,
-    background_tasks: BackgroundTasks,
-    req: Optional[SubtitleRepairReq] = None,
-    _admin: dict = Depends(require_admin_dep),
-):
-    """触发指定任务的后台 AI 字幕纠错修复，并接入统一任务进度中心追踪。"""
-    from app.services import task_center
-    from app.services.subtitle_service import load_segments_for_task
-
-    segments, _lang = load_segments_for_task(task_id)
-    if not segments:
-        raise HTTPException(status_code=404, detail="未找到该任务的字幕转写数据")
-
-    job_id = task_center.create_job(
-        kind="subtitle",
-        title=f"AI 字幕修复 ({task_id[:8]})",
-        stage="queued",
-        status="running",
-        progress=0,
-        message="已加入字幕修复队列...",
-        extra={"task_id": task_id},
-    )
-    background_tasks.add_task(
-        _run_bg_subtitle_repair,
-        job_id,
-        task_id,
-        req.provider_id if req else None,
-        req.model_name if req else None,
-    )
-    return {"job_id": job_id, "task_id": task_id, "status": "running"}
 
 
 @router.get("/image_proxy")

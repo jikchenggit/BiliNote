@@ -8,7 +8,7 @@ router = APIRouter(prefix="/api/tasks", tags=["Task-Center"])
 
 @router.get("/center")
 def get_task_center():
-    """聚合返回全部视频笔记、Wiki 摄入、字幕修复、知识库及系统备份任务进度。"""
+    """聚合返回全部视频笔记、Wiki 摄入、知识库及系统备份任务进度。"""
     return task_center.list_jobs()
 
 

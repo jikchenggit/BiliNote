@@ -32,8 +32,7 @@
 ## 课程编排、任务中心与数据管理约束
 - **N:M 视频-课件绑定**：前端 `courseStore`（`bilinote-course-storage`，`version: 2`）以 `chapterPdfsMap: Record<string, string[]>` 为主数据源并同步维护 `chapterPdfMap` 兼容旧版；支持单节视频绑定多份 PDF 与单份 PDF 批量关联多节视频。
 - **暂存先行工作流**：视频上传（`/api/upload`）与课件上传（`POST /api/ext/wiki/upload-raw`）仅落盘并暂存至课程暂存区，不自动触发生成/摄入；由「生成课程」统一提交视频任务、`POST /api/ext/wiki/ingest-staged` 并建立 N:M 关联。
-- **AI 字幕纠偏（WebVTT）**：转写后由 `backend/app/services/subtitle_service.py` 通过 `resolve_llm(..., role="chat")` 自动修复错别字并缓存 `note_results/{task_id}.vtt`（严格保留时间戳，失败静默降级不阻塞笔记生成）。
-- **统一后台任务中心**：`backend/app/services/task_center.py` 与 `GET /api/tasks/center` 统一聚合视频、Wiki、字幕修复、知识库与备份还原任务；所有后台长耗时维护操作均须上报至 `task_center`。
+- **统一后台任务中心**：`backend/app/services/task_center.py` 与 `GET /api/tasks/center` 统一聚合视频、Wiki、知识库与备份还原任务；所有后台长耗时维护操作均须上报至 `task_center`。
 - **知识库清理与 3 档备份/还原/初始化**：`backend/app/services/backup_service.py` 与 `backend/app/routers/backup.py`（全部 `require_admin_dep`）支持 `config` / `courses` / `all` 三档作用域；所有 ZIP 解压必须做 Zip-Slip 路径校验，清理操作必须真实删除磁盘文件。
 
 ## 后端开发防坑

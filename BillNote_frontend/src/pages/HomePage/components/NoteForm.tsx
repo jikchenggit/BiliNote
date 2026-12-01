@@ -396,13 +396,30 @@ const NoteForm = () => {
     }
   }
 
-  /** 批量上传课件到 raw/（仅上传暂存，不自动触发 Wiki 摄入） */
+  /** 批量上传课件到 raw/（仅上传暂存，不自动触发 Wiki 摄入；并发上限 3 提升大批量吞吐） */
   const handleCoursewareUpload = async (files: File[]) => {
     if (files.length === 0) return
     const authHeaders = useAuthStore.getState().getAuthHeaders()
     const targetCourseId = activeCourseId
     const targetCourseName = activeCourseName
+    const totalBytes = files.reduce((acc, f) => acc + Math.max(f.size, 1), 0)
+    const loadedByIndex = new Array<number>(files.length).fill(0)
+    let finishedCount = 0
     let lastUploadPercent = -1
+
+    const updateProgress = (currentIdx: number, fileName: string) => {
+      const loadedSum = loadedByIndex.reduce((acc, v) => acc + v, 0)
+      const pct = Math.min(100, Math.round((loadedSum / Math.max(totalBytes, 1)) * 100))
+      if (pct !== lastUploadPercent) {
+        lastUploadPercent = pct
+        setPdfProgress({
+          current: Math.min(finishedCount + 1, files.length),
+          total: files.length,
+          percent: pct,
+          phase: `上传课件 (${finishedCount}/${files.length})：${fileName}`,
+        })
+      }
+    }
 
     const uploadOne = (file: File, index: number): Promise<string[]> =>
       new Promise((resolve, reject) => {
@@ -412,19 +429,12 @@ const NoteForm = () => {
 
         xhr.upload.onprogress = e => {
           if (e.lengthComputable && e.total > 0) {
-            const pct = Math.round(((index + e.loaded / e.total) / files.length) * 100)
-            if (pct !== lastUploadPercent) {
-              lastUploadPercent = pct
-              setPdfProgress({
-                current: index + 1,
-                total: files.length,
-                percent: pct,
-                phase: `上传课件 ${index + 1}/${files.length}：${file.name}`,
-              })
-            }
+            loadedByIndex[index] = Math.round((e.loaded / e.total) * Math.max(file.size, 1))
+            updateProgress(index, file.name)
           }
         }
         xhr.onload = () => {
+          loadedByIndex[index] = Math.max(file.size, 1)
           if (xhr.status >= 200 && xhr.status < 300) {
             try {
               const body = JSON.parse(xhr.responseText)
@@ -446,32 +456,61 @@ const NoteForm = () => {
         xhr.send(formData)
       })
 
-    try {
-      let count = 0
-      for (let i = 0; i < files.length; i++) {
-        setPdfProgress({
-          current: i + 1,
-          total: files.length,
-          percent: Math.round((i / files.length) * 100),
-          phase: `上传课件 ${i + 1}/${files.length}：${files[i].name}`,
-        })
-        const savedNames = await uploadOne(files[i], i)
-        for (const name of savedNames) {
-          addStagedCourseware(targetCourseId, name)
-          count += 1
+    setPdfProgress({
+      current: 1,
+      total: files.length,
+      percent: 0,
+      phase: `准备并发上传 ${files.length} 份课件...`,
+    })
+
+    const CONCURRENCY = Math.min(3, files.length)
+    let cursor = 0
+    let okFiles = 0
+    let count = 0
+    const failedNames: string[] = []
+
+    const worker = async () => {
+      while (true) {
+        const idx = cursor
+        cursor += 1
+        if (idx >= files.length) break
+        const file = files[idx]
+        try {
+          const savedNames = await uploadOne(file, idx)
+          for (const name of savedNames) {
+            addStagedCourseware(targetCourseId, name)
+            count += 1
+          }
+          okFiles += 1
+        } catch (err) {
+          console.error(`课件上传失败 (${file.name}):`, err)
+          failedNames.push(file.name)
+        } finally {
+          finishedCount += 1
+          updateProgress(idx, file.name)
         }
       }
+    }
 
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+
+    if (okFiles > 0) {
       setPdfProgress({
         current: files.length,
         total: files.length,
         percent: 100,
-        phase: '课件已暂存，点击「生成课程」后开始入库与关联',
+        phase:
+          failedNames.length === 0
+            ? '课件已暂存，点击「生成课程」后开始入库与关联'
+            : `已暂存 ${count} 个课件，${failedNames.length} 个失败`,
       })
       setTimeout(() => setPdfProgress(null), 1500)
-      toast.success(`已暂存 ${count} 个课件，点击「生成课程」后自动入库并关联章节`)
-    } catch (e) {
-      console.error('课件上传失败', e)
+      if (failedNames.length === 0) {
+        toast.success(`已暂存 ${count} 个课件，点击「生成课程」后自动入库并关联章节`)
+      } else {
+        toast.error(`已暂存 ${count} 个课件，但有 ${failedNames.length} 个失败：${failedNames[0]}`)
+      }
+    } else {
       setPdfProgress(null)
       toast.error('课件上传失败，请确认管理员登录状态与文件格式')
     }

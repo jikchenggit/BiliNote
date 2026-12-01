@@ -211,36 +211,6 @@ class NoteGenerator:
                     task_id=task_id,
                 )
 
-            # 3.5 自动 AI 字幕纠错与 WebVTT 挂载（失败不影响笔记生成主流程）
-            if task_id and transcript and transcript.segments:
-                try:
-                    self._update_status(task_id, TaskStatus.TRANSCRIBING, message="正在 AI 修复字幕并生成 WebVTT...")
-                    from app.services.subtitle_service import repair_subtitles_with_ai
-
-                    sub_res = repair_subtitles_with_ai(
-                        task_id=task_id,
-                        segments=transcript.segments,
-                        provider_id=provider_id,
-                        model_name=model_name,
-                    )
-                    repaired_segs = sub_res.get("segments") or []
-                    if sub_res.get("repaired") and repaired_segs:
-                        transcript = TranscriptResult(
-                            language=transcript.language,
-                            full_text=" ".join(s["text"] for s in repaired_segs),
-                            segments=[
-                                TranscriptSegment(
-                                    start=float(s["start"]),
-                                    end=float(s["end"]),
-                                    text=str(s["text"]),
-                                )
-                                for s in repaired_segs
-                            ],
-                            raw=transcript.raw,
-                        )
-                except Exception as sub_exc:
-                    logger.warning(f"AI 字幕修复/VTT 生成跳过（不影响笔记）: {sub_exc}")
-
             # 4. GPT 总结
             _check_pause(TaskStatus.SUMMARIZING)
             markdown = self._summarize_text(
@@ -273,11 +243,16 @@ class NoteGenerator:
             self._update_status(task_id, TaskStatus.SAVING)
             self._save_metadata(video_id=audio_meta.video_id, platform=platform, task_id=task_id)
 
-            # 6. 完成
+            # 6. 先落盘结果文件，再标记 SUCCESS，避免轮询接口先看到 SUCCESS 时结果尚未写入
+            result_obj = NoteResult(markdown=markdown, transcript=transcript, audio_meta=audio_meta)
+            if task_id and markdown:
+                NOTE_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+                write_json_atomic(str(NOTE_OUTPUT_DIR / f"{task_id}.json"), asdict(result_obj))
+
             task_control.clear_task(task_id)
             self._update_status(task_id, TaskStatus.SUCCESS)
             logger.info(f"笔记生成成功 (task_id={task_id})")
-            return NoteResult(markdown=markdown, transcript=transcript, audio_meta=audio_meta)
+            return result_obj
 
         except Exception as exc:
             logger.error(f"生成笔记流程异常 (task_id={task_id})：{exc}", exc_info=True)
@@ -426,7 +401,7 @@ class NoteGenerator:
         :param grid_size: 缩略图网格尺寸
         :return: AudioDownloadResult 对象
         """
-        task_id = audio_cache_file.stem.split("_")[0]
+        task_id = audio_cache_file.stem.removesuffix("_audio")
         self._update_status(task_id, status_phase)
 
         # 已有缓存，尝试加载
@@ -576,7 +551,7 @@ class NoteGenerator:
         :param status_phase: 对应的状态枚举，如 TaskStatus.TRANSCRIBING
         :return: TranscriptResult 对象
         """
-        task_id = transcript_cache_file.stem.split("_")[0]
+        task_id = transcript_cache_file.stem.removesuffix("_transcript")
         self._update_status(task_id, status_phase)
 
         # 已有缓存，尝试加载
@@ -585,7 +560,7 @@ class NoteGenerator:
             try:
                 data = json.loads(transcript_cache_file.read_text(encoding="utf-8"))
                 segments = [TranscriptSegment(**seg) for seg in data.get("segments", [])]
-                return TranscriptResult(language=data["language"], full_text=data["full_text"], segments=segments)
+                return TranscriptResult(language=data.get("language"), full_text=data["full_text"], segments=segments)
             except Exception as e:
                 logger.warning(f"加载转写缓存失败，将重新转写：{e}")
 
@@ -628,7 +603,7 @@ class NoteGenerator:
         :param extras: GPT 额外参数
         :return: 生成的 Markdown 字符串
         """
-        task_id = markdown_cache_file.stem
+        task_id = markdown_cache_file.stem.removesuffix("_markdown")
         self._update_status(task_id, TaskStatus.SUMMARIZING)
 
         source = GPTSource(

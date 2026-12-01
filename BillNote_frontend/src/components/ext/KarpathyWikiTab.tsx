@@ -854,24 +854,53 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
   const uploadDocs = async (files: FileList | null) => {
     if (!files?.length) return
-    const fd = new FormData()
-    Array.from(files).forEach(f => fd.append('files', f))
-    fd.append('course', courseName)
-    if (providerId) fd.append('provider_id', providerId)
-    if (modelName) fd.append('model_name', modelName)
-    if (noteContext) fd.append('video_context', noteContext)
+    const fileArr = Array.from(files)
     setBusy(true)
-    try {
+    const CONCURRENCY = Math.min(3, fileArr.length)
+    let cursor = 0
+    let okCount = 0
+    const failedErrors: string[] = []
+
+    const uploadOne = async (f: File) => {
+      const fd = new FormData()
+      fd.append('files', f)
+      fd.append('course', courseName)
+      if (providerId) fd.append('provider_id', providerId)
+      if (modelName) fd.append('model_name', modelName)
+      if (noteContext) fd.append('video_context', noteContext)
       const res = await fetch('/api/ext/wiki/ingest', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: fd,
       })
-      const d = await res.json()
+      const d = await res.json().catch(() => ({}))
       if (!res.ok) {
-        alert(`上传失败：${d.detail || res.statusText}`)
-        return
+        throw new Error(d.detail || res.statusText || `HTTP ${res.status}`)
       }
+      okCount += 1
+    }
+
+    try {
+      const worker = async () => {
+        while (true) {
+          const idx = cursor
+          cursor += 1
+          if (idx >= fileArr.length) break
+          try {
+            await uploadOne(fileArr[idx])
+          } catch (err: any) {
+            failedErrors.push(`${fileArr[idx].name}：${err?.message || '上传失败'}`)
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+
+      if (failedErrors.length > 0) {
+        alert(`部分课件上传失败（成功 ${okCount}/${fileArr.length}）：\n${failedErrors[0]}`)
+      }
+      if (okCount === 0) return
+
       await fetchOverview()
       await fetchJobs()
       // 上传只把文件落到 raw/，并不建立「章节 ↔ 课件」绑定。

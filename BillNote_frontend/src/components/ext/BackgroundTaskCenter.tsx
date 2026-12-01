@@ -12,7 +12,6 @@ import {
   Loader2,
   Trash2,
   Video,
-  Subtitles,
   BookOpen,
   Database,
   Archive,
@@ -22,7 +21,7 @@ import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 
-export type CenterTaskKind = 'video' | 'wiki' | 'subtitle' | 'kb' | 'backup' | 'system'
+export type CenterTaskKind = 'video' | 'wiki' | 'kb' | 'backup' | 'system'
 export type CenterTaskStatus = 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
 
 export interface CenterTaskItem {
@@ -40,12 +39,11 @@ export interface CenterTaskItem {
   extra?: Record<string, any>
 }
 
-type FilterKey = 'all' | 'video' | 'subtitle' | 'wiki' | 'kb' | 'backup'
+type FilterKey = 'all' | 'video' | 'wiki' | 'kb' | 'backup'
 
 const FILTER_TABS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'video', label: '视频' },
-  { key: 'subtitle', label: '字幕' },
   { key: 'wiki', label: '课件Wiki' },
   { key: 'kb', label: '知识库' },
   { key: 'backup', label: '备份还原' },
@@ -56,7 +54,6 @@ const KIND_META: Record<
   { label: string; badgeClass: string; icon: React.ComponentType<{ className?: string }> }
 > = {
   video: { label: '视频笔记', badgeClass: 'bg-blue-50 text-blue-700', icon: Video },
-  subtitle: { label: 'AI 字幕', badgeClass: 'bg-violet-50 text-violet-700', icon: Subtitles },
   wiki: { label: '课件 Wiki', badgeClass: 'bg-emerald-50 text-emerald-700', icon: BookOpen },
   kb: { label: '知识库', badgeClass: 'bg-amber-50 text-amber-700', icon: Database },
   backup: { label: '备份还原', badgeClass: 'bg-indigo-50 text-indigo-700', icon: Archive },
@@ -267,7 +264,7 @@ export const BackgroundTaskCenterButton: React.FC = () => {
           fetchCenterTasks(true)
         }}
         className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
-        title="查看视频生成、AI字幕、课件入库与备份还原的实时后台进度"
+        title="查看视频生成、课件入库与备份还原的实时后台进度"
       >
         <span className="flex items-center gap-2">
           <Activity

@@ -8,11 +8,7 @@ import {
   ChevronDown,
   Expand,
   Shrink,
-  Subtitles,
-  Sparkles,
-  Loader2,
 } from 'lucide-react'
-import toast from 'react-hot-toast'
 import { FrameCropOverlay } from '@/components/ext/FrameCropOverlay'
 import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent.tsx'
 import { useAuthStore } from '@/store/authStore'
@@ -65,10 +61,6 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   const [showMiniMap, setShowMiniMap] = useState(true)
   const [miniMapLarge, setMiniMapLarge] = useState(false)
   const [miniMapTranslucent, setMiniMapTranslucent] = useState(true)
-  const [subtitleEnabled, setSubtitleEnabled] = useState(true)
-  const [subtitleVersion, setSubtitleVersion] = useState(0)
-  const [repairingSubtitle, setRepairingSubtitle] = useState(false)
-  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   // 播放进度达到 90% 时上报「已学完」（每个 task 只上报一次）
   const reportStudyProgress = useCallback(
@@ -97,54 +89,6 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   useEffect(() => {
     progressReportedRef.current = false
   }, [taskId])
-
-  // 同步原生 <track> 字幕显示/隐藏状态
-  const syncTextTracks = useCallback(
-    (enabled: boolean) => {
-      const v = videoRef.current
-      if (!v || !v.textTracks) return
-      for (let i = 0; i < v.textTracks.length; i++) {
-        v.textTracks[i].mode = enabled ? 'showing' : 'hidden'
-      }
-    },
-    [],
-  )
-
-  useEffect(() => {
-    syncTextTracks(subtitleEnabled)
-  }, [subtitleEnabled, taskId, subtitleVersion, syncTextTracks])
-
-  const handleRepairSubtitle = async () => {
-    if (!taskId || repairingSubtitle) return
-    setRepairingSubtitle(true)
-    try {
-      const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
-      const res = await fetch(`${base}/api/task_subtitle/${encodeURIComponent(taskId)}/repair`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...useAuthStore.getState().getAuthHeaders(),
-        },
-        body: JSON.stringify({
-          provider_id: providerId || undefined,
-          model_name: modelName || undefined,
-        }),
-      })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}))
-        toast.error(err?.detail || err?.msg || '触发 AI 字幕修复失败')
-        return
-      }
-      toast.success('已启动 AI 字幕修复，可在后台任务中心查看进度')
-      window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
-      // 稍后刷新一次 VTT 缓存版本
-      setTimeout(() => setSubtitleVersion(v => v + 1), 6000)
-    } catch {
-      toast.error('网络错误，无法触发 AI 字幕修复')
-    } finally {
-      setRepairingSubtitle(false)
-    }
-  }
 
   const resolvedUrl = useMemo(() => resolvePlayableUrl(videoUrl, platform), [videoUrl, platform])
   const playableSrc = localBlobUrl || resolvedUrl
@@ -219,39 +163,6 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {playableSrc && taskId && (
-            <button
-              type="button"
-              onClick={() => setSubtitleEnabled(v => !v)}
-              title={subtitleEnabled ? '点击隐藏 AI 修复字幕' : '点击开启 AI 修复字幕'}
-              className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition-colors ${
-                subtitleEnabled
-                  ? 'border-emerald-500/60 bg-emerald-600/25 text-emerald-200 hover:bg-emerald-600/40'
-                  : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
-              }`}
-            >
-              <Subtitles className="h-3.5 w-3.5" />
-              <span>CC 字幕: {subtitleEnabled ? '开' : '关'}</span>
-            </button>
-          )}
-
-          {playableSrc && taskId && isAdmin && (
-            <button
-              type="button"
-              onClick={handleRepairSubtitle}
-              disabled={repairingSubtitle}
-              title="使用 AI 自动纠错专业术语与标点并重新生成 WebVTT 字幕"
-              className="flex items-center gap-1 rounded border border-violet-500/60 bg-violet-600/20 px-2 py-1 text-xs font-medium text-violet-200 transition-colors hover:bg-violet-600/40 disabled:opacity-60"
-            >
-              {repairingSubtitle ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              <span>AI修复字幕</span>
-            </button>
-          )}
-
           {playableSrc && (
             <button
               type="button"
@@ -306,7 +217,6 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             src={playableSrc}
             controls
             crossOrigin="anonymous"
-            onLoadedMetadata={() => syncTextTracks(subtitleEnabled)}
             onDoubleClick={e => {
               e.preventDefault()
               toggleContainerFullscreen()
@@ -329,18 +239,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
               )
             }}
             className="bilinote-fs-video min-h-0 w-full flex-1 object-contain"
-          >
-            {taskId && (
-              <track
-                key={`${taskId}-${subtitleVersion}`}
-                kind="subtitles"
-                src={`/api/task_subtitle/${encodeURIComponent(taskId)}.vtt${subtitleVersion ? `?v=${subtitleVersion}` : ''}`}
-                srcLang="zh"
-                label="AI 修复字幕"
-                default={subtitleEnabled}
-              />
-            )}
-          </video>
+          />
 
           {/* 全屏视频时：右上角悬浮跟随思维导图小窗 */}
           {isFullscreen && (

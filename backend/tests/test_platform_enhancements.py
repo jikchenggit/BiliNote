@@ -1,12 +1,11 @@
 """
 BiliNote 平台增强套件端到端测试：
 1. PDF HTTP Range (206) 流式加载 & SelectiveGZipMiddleware 跳过二进制压缩
-2. AI 字幕修复 & WebVTT 自动生成、降级回退、懒构建路由与后台任务追踪
-3. 课件暂存（upload-raw 仅存 raw/ 不触发摄入）vs 按需触发（ingest-staged）
-4. 统一后台任务进度中心（video / wiki / subtitle / kb / backup 聚合与 dismiss）
-5. Wiki 清理 / KB 全量清理（验证磁盘真实删除）/ KB 导出下载导入与 Zip-Slip 防护
-6. 全量应用备份 / 恢复 / 出厂初始化（config | courses | all 三作用域全覆盖）
-7. 学员角色（student）调用管理员接口严格返回 403
+2. 课件暂存（upload-raw 仅存 raw/ 不触发摄入）vs 按需触发（ingest-staged）
+3. 统一后台任务进度中心（video / wiki / kb / backup 聚合与 dismiss）
+4. Wiki 清理 / KB 全量清理（验证磁盘真实删除）/ KB 导出下载导入与 Zip-Slip 防护
+5. 全量应用备份 / 恢复 / 出厂初始化（config | courses | all 三作用域全覆盖）
+6. 学员角色（student）调用管理员接口严格返回 403
 """
 from __future__ import annotations
 
@@ -26,7 +25,7 @@ from app.routers import backup as backup_router
 from app.routers import note as note_router
 from app.routers import tasks_center as tasks_center_router
 from app.routers import wiki_ext
-from app.services import backup_service, subtitle_service, task_center
+from app.services import backup_service, task_center
 from main import SelectiveGZipMiddleware
 
 
@@ -316,84 +315,6 @@ def test_pdf_range_streaming_and_no_gzip(isolated_env, monkeypatch):
     r_json = client.get("/api/test-large-json", headers={"Accept-Encoding": "gzip"})
     assert r_json.status_code == 200
     assert r_json.headers.get("content-encoding") == "gzip"
-
-
-# ==================== 2. AI 字幕修复 & WebVTT ====================
-
-
-def test_subtitle_vtt_repair_and_fallback(isolated_env, monkeypatch):
-    note_dir = isolated_env["note_dir"]
-    raw_segments = [
-        {"start": 0.0, "end": 2.5, "text": "大家好欢迎学习金苍数据库"},
-        {"start": 2.5, "end": 5.2, "text": "今天我们讲一下沃尔日志机制"},
-    ]
-
-    # 1) 未配置 LLM 时平滑回退原始字幕并生成合法 WebVTT
-    def _raise_no_llm(*args, **kwargs):
-        raise HTTPException(status_code=400, detail="未配置模型")
-
-    monkeypatch.setattr(wiki_ext, "resolve_llm", _raise_no_llm)
-    fallback_res = subtitle_service.repair_subtitles_with_ai("task_fb", raw_segments, output_dir=note_dir)
-    assert fallback_res["repaired"] is False
-    assert fallback_res["fallback"] is True
-    vtt_fb = note_dir / "task_fb.vtt"
-    assert vtt_fb.exists()
-    vtt_text = vtt_fb.read_text(encoding="utf-8")
-    assert vtt_text.startswith("WEBVTT")
-    assert "00:00:00.000 --> 00:00:02.500" in vtt_text
-    assert "金苍数据库" in vtt_text
-
-    # 2) 配置 LLM 时成功修复错别字与术语，且严格保留原始时间轴
-    class _FakeChoice:
-        def __init__(self, content):
-            self.message = types.SimpleNamespace(content=content)
-
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            fixed = json.dumps(
-                [
-                    {"idx": 0, "text": "大家好，欢迎学习金仓数据库。"},
-                    {"idx": 1, "text": "今天我们讲一下 WAL 日志机制。"},
-                ],
-                ensure_ascii=False,
-            )
-            return types.SimpleNamespace(choices=[_FakeChoice(fixed)])
-
-    fake_client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=_FakeCompletions()))
-    monkeypatch.setattr(wiki_ext, "resolve_llm", lambda *a, **kw: (fake_client, "gpt-test"))
-
-    repaired_res = subtitle_service.repair_subtitles_with_ai("task_ok", raw_segments, output_dir=note_dir)
-    assert repaired_res["repaired"] is True
-    assert repaired_res["segments"][0]["start"] == 0.0
-    assert repaired_res["segments"][0]["end"] == 2.5
-    assert "金仓数据库" in repaired_res["segments"][0]["text"]
-    assert "WAL" in repaired_res["segments"][1]["text"]
-    assert "WAL" in (note_dir / "task_ok.vtt").read_text(encoding="utf-8")
-
-    # 3) 路由：懒构建 .vtt + 后台触发 /repair 接入 task_center
-    client = _build_client(monkeypatch, role="admin")
-    lazy_tid = "task_lazy_01"
-    (note_dir / f"{lazy_tid}_transcript.json").write_text(
-        json.dumps({"language": "zh", "full_text": "金苍数据库", "segments": raw_segments}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    r_vtt = client.get(f"/api/task_subtitle/{lazy_tid}.vtt")
-    assert r_vtt.status_code == 200
-    assert "text/vtt" in r_vtt.headers.get("content-type", "")
-    assert "WEBVTT" in r_vtt.text
-
-    r_rep = client.post(
-        f"/api/task_subtitle/{lazy_tid}/repair",
-        json={},
-        headers={"Authorization": "Bearer tok"},
-    )
-    assert r_rep.status_code == 200
-    job_id = r_rep.json()["job_id"]
-    job = task_center.get_job(job_id)
-    assert job is not None
-    assert job["kind"] == "subtitle"
-    assert job["status"] == "done"
-    assert "WAL" in (note_dir / f"{lazy_tid}.vtt").read_text(encoding="utf-8")
 
 
 # ==================== 3. 课件暂存 upload-raw vs ingest-staged ====================
@@ -688,11 +609,6 @@ def test_student_forbidden_on_all_admin_endpoints(isolated_env, monkeypatch):
 
     checks = [
         client.post(
-            "/api/task_subtitle/fake_task/repair",
-            json={},
-            headers=headers,
-        ),
-        client.post(
             "/api/ext/wiki/upload-raw",
             data={"course": "kcsm"},
             files=[("files", ("a.md", b"# a", "text/markdown"))],
@@ -729,3 +645,129 @@ def test_student_forbidden_on_all_admin_endpoints(isolated_env, monkeypatch):
     ]
     for resp in checks:
         assert resp.status_code == 403, f"Expected 403, got {resp.status_code}: {resp.text}"
+
+
+# ==================== 8. 回归测试：PPTX 表格解析 / 异步解析 / 上传流式与安全 / 状态文件名 / 字幕下线 ====================
+
+
+def test_parse_courseware_pptx_with_table(tmp_path):
+    from pptx import Presentation
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    table = slide.shapes.add_table(2, 2, 0, 0, 1000, 1000).table
+    table.cell(0, 0).text = "概念"
+    table.cell(0, 1).text = "说明"
+    table.cell(1, 0).text = "WAL"
+    table.cell(1, 1).text = "预写日志"
+
+    pptx_path = tmp_path / "with_table.pptx"
+    prs.save(str(pptx_path))
+
+    parsed = wiki_ext.parse_courseware(pptx_path)
+    assert "概念 | 说明" in parsed
+    assert "WAL | 预写日志" in parsed
+
+
+def test_ingest_staged_defers_parsing_to_background(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer tok"}
+
+    paths = wiki_ext._wiki_paths("async_course")
+    raw_file = paths.raw_dir / "deferred.md"
+    raw_file.write_text("# Deferred\nKingbaseES MVCC", encoding="utf-8")
+
+    monkeypatch.setattr(wiki_ext, "resolve_llm", lambda *a, **kw: (None, "mock-model"))
+
+    parse_called_in_handler = []
+
+    def _spy_parse(p):
+        parse_called_in_handler.append(p)
+        return "# Deferred\nKingbaseES MVCC"
+
+    monkeypatch.setattr(wiki_ext, "parse_courseware", _spy_parse)
+
+    # 先拦截 bg_ingest_doc 验证入队参数中 text 为空且带 raw_path，且同步请求阶段未调用 parse_courseware
+    queued_calls = []
+
+    def _capture_bg(*args, **kwargs):
+        queued_calls.append((args, kwargs))
+
+    monkeypatch.setattr(wiki_ext, "bg_ingest_doc", _capture_bg)
+    res = client.post(
+        "/api/ext/wiki/ingest-staged",
+        json={"course": "async_course", "filenames": ["deferred.md"]},
+        headers=auth,
+    )
+    assert res.status_code == 200
+    assert parse_called_in_handler == []
+    assert len(queued_calls) == 1
+    assert queued_calls[0][0][1] == ""
+    assert queued_calls[0][1]["raw_path"] == raw_file
+
+
+def test_upload_sanitizes_filename_and_streams(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    uploads_dir = isolated_env["uploads_dir"]
+    res = client.post(
+        "/api/upload",
+        files={"file": ("../../evil_dir/demo_video.mp4", b"video-bytes-123", "video/mp4")},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["data"]["url"] == "/uploads/demo_video.mp4"
+    assert (uploads_dir / "demo_video.mp4").read_bytes() == b"video-bytes-123"
+
+
+def test_note_summarize_writes_correct_task_status_id(isolated_env, monkeypatch):
+    from app.models.audio_model import AudioDownloadResult
+    from app.models.transcriber_model import TranscriptResult, TranscriptSegment
+    from app.services import note as note_service_mod
+
+    note_dir = isolated_env["note_dir"]
+    monkeypatch.setattr(note_service_mod, "NOTE_OUTPUT_DIR", note_dir)
+
+    gen = object.__new__(note_service_mod.NoteGenerator)
+
+    class _FakeGpt:
+        def summarize(self, source):
+            return "# 笔记\n内容"
+
+    audio_meta = AudioDownloadResult(
+        file_path="",
+        title="测试视频",
+        duration=10.0,
+        cover_url="",
+        platform="local",
+        video_id="v1",
+        raw_info={},
+    )
+    transcript = TranscriptResult(
+        language="zh",
+        full_text="你好",
+        segments=[TranscriptSegment(start=0.0, end=1.0, text="你好")],
+    )
+    tid = "task-abc-123"
+    md_cache = note_dir / f"{tid}_markdown.md"
+    gen._summarize_text(
+        audio_meta=audio_meta,
+        transcript=transcript,
+        gpt=_FakeGpt(),
+        markdown_cache_file=md_cache,
+        link=False,
+        screenshot=False,
+        formats=[],
+        style=None,
+        extras=None,
+        video_img_urls=[],
+    )
+    assert (note_dir / f"{tid}.status.json").exists()
+    assert not (note_dir / f"{tid}_markdown.status.json").exists()
+
+
+def test_subtitle_endpoints_removed(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    r_vtt = client.get("/api/task_subtitle/any.vtt")
+    assert r_vtt.status_code == 404
+    r_rep = client.post("/api/task_subtitle/any/repair", json={}, headers={"Authorization": "Bearer tok"})
+    assert r_rep.status_code == 404

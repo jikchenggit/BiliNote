@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import shutil
 import uuid
 from typing import Any, Optional
 from urllib.parse import quote
@@ -142,7 +143,7 @@ def download_kb_export(
 
 
 @router.post("/kb/import")
-async def import_kb(
+def import_kb(
     bg: BackgroundTasks,
     file: UploadFile = File(...),
     course: Optional[str] = Form(default=None),
@@ -152,7 +153,8 @@ async def import_kb(
     incoming_dir = backup_service._backups_dir() / "_incoming"
     incoming_dir.mkdir(parents=True, exist_ok=True)
     tmp_zip = incoming_dir / f"kb_import_{uuid.uuid4().hex[:10]}.zip"
-    tmp_zip.write_bytes(await file.read())
+    with open(tmp_zip, "wb") as out:
+        shutil.copyfileobj(file.file, out, length=1024 * 1024)
 
     job_id = task_center.create_job(
         kind="kb",
@@ -215,7 +217,7 @@ def list_backups(_admin: dict = Depends(require_admin_dep)):
 
 
 @router.post("/backup/restore")
-async def restore_backup(
+def restore_backup(
     bg: BackgroundTasks,
     file: UploadFile = File(...),
     scope: str = Form(default="all"),
@@ -226,7 +228,8 @@ async def restore_backup(
     incoming_dir = backup_service._backups_dir() / "_incoming"
     incoming_dir.mkdir(parents=True, exist_ok=True)
     tmp_zip = incoming_dir / f"backup_restore_{uuid.uuid4().hex[:10]}.zip"
-    tmp_zip.write_bytes(await file.read())
+    with open(tmp_zip, "wb") as out:
+        shutil.copyfileobj(file.file, out, length=1024 * 1024)
 
     job_id = task_center.create_job(
         kind="backup",

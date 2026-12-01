@@ -1,10 +1,10 @@
 """
 统一后台任务进度中心（Task Center）：
-- 维护线程安全的内存任务表，供字幕修复、知识库清理/导入导出、全量备份/恢复/初始化等异步后台任务上报进度。
+- 维护线程安全的内存任务表，供知识库清理/导入导出、全量备份/恢复/出厂初始化等异步后台任务上报进度。
 - 实时聚合三类任务：
   1. 视频笔记生成任务（直接读取 note_results/*.status.json，绝不实例化 NoteGenerator）
   2. LLM Wiki 课件摄入任务（聚合 wiki_ext.list_all_ingest_jobs）
-  3. 内存托管的 subtitle / kb / backup / system 任务
+  3. 内存托管的 kb / backup / system 任务
 """
 from __future__ import annotations
 

@@ -6,6 +6,7 @@
 """
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import List, Optional
 
@@ -195,7 +196,7 @@ def bind(req: BindRequest):
 
 
 @router.post("/replace-video")
-async def replace_video(
+def replace_video(
     task_id: str = Form(...),
     file: UploadFile = File(...),
 ):
@@ -214,7 +215,7 @@ async def replace_video(
 
         dest = uploads_dir / safe_name
         with open(dest, "wb") as f:
-            f.write(await file.read())
+            shutil.copyfileobj(file.file, f, length=1024 * 1024)
 
         video_url = f"/uploads/{safe_name}"
         logger.info(f"替换视频: task_id={task_id} -> {video_url}")

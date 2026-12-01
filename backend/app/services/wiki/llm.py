@@ -185,6 +185,7 @@ class LlmGateway:
             try:
                 response = self.client.chat.completions.create(**payload)
             except Exception as exc:  # noqa: BLE001 - 需要统一归类
+                last_error = exc
                 if is_retryable(exc) and attempt < self.max_retries:
                     self._sleep(self.retry_delay * (2 ** attempt))
                     continue

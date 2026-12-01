@@ -215,7 +215,7 @@ def run_kb_clear(job_id: str) -> None:
             [
                 ("Wiki 知识库", dirs["wiki_store_dir"]),
                 ("上传视频与文件", dirs["uploads_dir"]),
-                ("笔记与字幕缓存", dirs["note_output_dir"]),
+                ("笔记与转写缓存", dirs["note_output_dir"]),
                 ("视频截图", dirs["screenshots_dir"]),
             ],
             1,
@@ -279,7 +279,7 @@ def run_kb_export(job_id: str, course: Optional[str] = None) -> None:
             else:
                 task_center.update_job(job_id, stage="packing", progress=30, message="正在打包 Wiki 知识库...")
                 file_count += _add_dir_to_zip(zf, dirs["wiki_store_dir"], "wiki_store")
-                task_center.update_job(job_id, stage="packing", progress=60, message="正在打包笔记与字幕结果...")
+                task_center.update_job(job_id, stage="packing", progress=60, message="正在打包笔记结果...")
                 file_count += _add_dir_to_zip(zf, dirs["note_output_dir"], "note_results")
                 task_center.update_job(job_id, stage="packing", progress=85, message="正在打包上传课件与视频...")
                 file_count += _add_dir_to_zip(zf, dirs["uploads_dir"], "uploads")
@@ -414,7 +414,7 @@ def run_backup_create(
             if scope in ("courses", "all"):
                 task_center.update_job(job_id, stage="packing_courses", progress=50, message="正在备份 Wiki 知识库与课件...")
                 file_count += _add_dir_to_zip(zf, dirs["wiki_store_dir"], "files/wiki_store")
-                task_center.update_job(job_id, stage="packing_courses", progress=68, message="正在备份笔记与字幕缓存...")
+                task_center.update_job(job_id, stage="packing_courses", progress=68, message="正在备份笔记与转写缓存...")
                 file_count += _add_dir_to_zip(zf, dirs["note_output_dir"], "files/note_results")
                 task_center.update_job(job_id, stage="packing_courses", progress=80, message="正在备份上传文件与截图...")
                 file_count += _add_dir_to_zip(zf, dirs["uploads_dir"], "files/uploads")

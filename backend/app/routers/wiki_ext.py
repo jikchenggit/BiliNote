@@ -13,6 +13,7 @@ BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级�
 """
 import io
 import re
+import shutil
 import zipfile
 import mimetypes
 import threading
@@ -59,15 +60,27 @@ load_dotenv()
 router = APIRouter(prefix="/api/ext", tags=["Wiki-And-VLM"])
 
 wiki_lock = threading.Lock()
+_course_locks: dict[str, threading.Lock] = {}
+_course_locks_guard = threading.Lock()
 _storage_mgr = StorageConfigManager()
 _roles_mgr = AIRolesConfigManager()
 
-# 摄入任务进度追踪（按时间倒序保留最近 30 条）
+# 摄入任务进度追踪（按时间倒序保留最近 200 条）
 _ingest_jobs: list[dict] = []
 _jobs_lock = threading.Lock()
 _paused_wiki_jobs: set[str] = set()
 _cancelled_wiki_jobs: set[str] = set()
 _wiki_pause_cond = threading.Condition()
+
+
+def _get_course_lock(course: str = "kcsm") -> threading.Lock:
+    key = (course or "kcsm").strip().lower() or "kcsm"
+    with _course_locks_guard:
+        lock = _course_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _course_locks[key] = lock
+        return lock
 
 
 class _WikiJobCancelled(Exception):
@@ -128,7 +141,19 @@ def _create_job(course: str, filename: str) -> str:
     }
     with _jobs_lock:
         _ingest_jobs.insert(0, job)
-        del _ingest_jobs[30:]
+        if len(_ingest_jobs) > 200:
+            # 优先淘汰最旧的终态任务，避免大批量导入时挤掉进行中/排队中任务
+            terminal_stages = {"done", "failed", "cancelled"}
+            kept: list[dict] = []
+            excess = len(_ingest_jobs) - 200
+            for idx in range(len(_ingest_jobs) - 1, -1, -1):
+                item = _ingest_jobs[idx]
+                if excess > 0 and item.get("stage") in terminal_stages:
+                    excess -= 1
+                    continue
+                kept.append(item)
+            kept.reverse()
+            _ingest_jobs[:] = kept[:200]
     return job_id
 
 
@@ -229,6 +254,8 @@ def resolve_llm(
     client = OpenAI(
         api_key=_field(provider, "api_key"),
         base_url=_field(provider, "base_url"),
+        timeout=120.0,
+        max_retries=0,
     )
     return client, resolved_model
 
@@ -246,8 +273,10 @@ def parse_courseware(path: Path) -> str:
         out = []
         for i, s in enumerate(prs.slides, 1):
             txt = [sh.text_frame.text.strip() for sh in s.shapes if sh.has_text_frame]
-            for sh in (s for s in s.shapes if s.has_table):
-                txt.extend(" | ".join(c.text.strip() for c in s.cells) for r in sh.table.rows)
+            for sh in s.shapes:
+                if sh.has_table:
+                    for r in sh.table.rows:
+                        txt.append(" | ".join(c.text.strip() for c in r.cells))
             if any(txt):
                 out.append(f"[Slide {i}]\n" + "\n".join(filter(None, txt)))
         return "\n\n".join(out)
@@ -263,7 +292,7 @@ def parse_courseware(path: Path) -> str:
 
 def bg_ingest_doc(
     filename: str,
-    text: str,
+    text: str = "",
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
     video_context: str = "",
@@ -271,12 +300,20 @@ def bg_ingest_doc(
     job_id: Optional[str] = None,
     source_tags: tuple[str, ...] = ("courseware",),
     force: bool = False,
+    raw_path: Optional[Path] = None,
 ) -> None:
     """摄入算子：把原始课件（及关联视频笔记）编译成结构化双链 Wiki 词条。"""
     started = time.time()
     try:
         paths = _wiki_paths(course)
         store = paths.store
+
+        if not text and raw_path is not None:
+            _wait_if_wiki_paused(job_id, "parsing", 20, f"正在解析课件《{filename}》...")
+            if job_id:
+                _update_job(job_id, stage="parsing", progress=20, message=f"正在解析课件《{filename}》...")
+            text = parse_courseware(raw_path)
+
         _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...")
         if job_id:
             _update_job(job_id, stage="compiling", progress=40, message=f"正在调用大模型编译《{filename}》...")
@@ -310,7 +347,7 @@ def bg_ingest_doc(
         # 视频笔记没有对应的 raw 文件，来源页的「原始文件」不应指向不存在的路径；
         # 只有真正上传的课件才回填 `raw/<文件名>`。
         raw_rel_path = f"raw/{filename}" if "courseware" in source_tags else ""
-        with wiki_lock:
+        with _get_course_lock(course):
             result = wiki_ingest.ingest_source(
                 store,
                 filename,
@@ -433,7 +470,7 @@ class WikiIngestStagedReq(BaseModel):
 
 
 @router.post("/wiki/upload-raw")
-async def upload_raw_courseware(
+def upload_raw_courseware(
     files: list[UploadFile] = File(...),
     course: str = Form(default="kcsm"),
     _admin: dict = Depends(require_admin_dep),
@@ -448,7 +485,8 @@ async def upload_raw_courseware(
         dest = (paths.raw_dir / name).resolve()
         if dest.parent != paths.raw_dir.resolve():
             raise HTTPException(400, f"非法文件名: {name}")
-        dest.write_bytes(await f.read())
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(f.file, out, length=1024 * 1024)
         uploaded.append(name)
     return {"uploaded": uploaded, "course": course}
 
@@ -478,12 +516,11 @@ def ingest_staged_courseware(
     job_ids: list[str] = []
     for safe_name, p in resolved_targets:
         job_id = _create_job(req.course, safe_name)
-        _update_job(job_id, stage="parsing", progress=20, message=f"正在解析暂存课件《{safe_name}》...")
-        parsed_text = parse_courseware(p)
+        _update_job(job_id, stage="queued", progress=10, message=f"已加入后台解析与摄入队列《{safe_name}》...")
         bg.add_task(
             bg_ingest_doc,
             safe_name,
-            parsed_text,
+            "",
             req.provider_id,
             req.model_name,
             req.video_context,
@@ -491,6 +528,7 @@ def ingest_staged_courseware(
             job_id,
             ("courseware",),
             req.force,
+            raw_path=p,
         )
         ingesting.append(safe_name)
         job_ids.append(job_id)
@@ -499,7 +537,7 @@ def ingest_staged_courseware(
 
 
 @router.post("/wiki/ingest")
-async def upload_courseware(
+def upload_courseware(
     bg: BackgroundTasks,
     files: list[UploadFile] = File(...),
     provider_id: Optional[str] = Form(default=None),
@@ -514,22 +552,25 @@ async def upload_courseware(
     job_ids = []
     for f in files:
         name = Path(f.filename or "").name
-        if Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
+        if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
+        dest = (paths.raw_dir / name).resolve()
+        if dest.parent != paths.raw_dir.resolve():
+            raise HTTPException(400, f"非法文件名: {name}")
         job_id = _create_job(course, name)
-        _update_job(job_id, stage="parsing", progress=20, message=f"正在保存并解析课件《{name}》...")
-        dest = paths.raw_dir / name
-        dest.write_bytes(await f.read())
-        parsed_text = parse_courseware(dest)
+        _update_job(job_id, stage="queued", progress=10, message=f"已保存课件《{name}》，等待后台解析与摄入...")
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(f.file, out, length=1024 * 1024)
         bg.add_task(
             bg_ingest_doc,
             name,
-            parsed_text,
+            "",
             provider_id,
             model_name,
             video_context,
             course,
             job_id,
+            raw_path=dest,
         )
         names.append(name)
         job_ids.append(job_id)
@@ -641,7 +682,7 @@ def delete_raw_file(
     if not p.exists() or p.parent != paths.raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
     p.unlink()
-    with wiki_lock:
+    with _get_course_lock(course):
         wiki_store.append_log_entry(
             paths.store,
             op="DELETE-RAW",
@@ -709,7 +750,7 @@ def ingest_answer(
     else:
         label = "问答沉淀"
 
-    with wiki_lock:
+    with _get_course_lock(req.course):
         result = wiki_ingest.ingest_conversation(
             paths.store,
             label,
@@ -788,7 +829,7 @@ def regenerate_index(
     _admin: dict = Depends(require_admin_dep),
 ):
     """扫描全部词条与原始课件，重新生成结构化 index.md 总目录。"""
-    with wiki_lock:
+    with _get_course_lock(course):
         paths = _wiki_paths(course)
         new_index, counts = wiki_store.regenerate_index_file(paths.store, course)
         wiki_store.append_log_entry(
@@ -850,7 +891,7 @@ def migrate_legacy_pages(
             "model": model,
         }
 
-    with wiki_lock:
+    with _get_course_lock(req.course):
         result = wiki_migrate.apply_legacy_migration(
             paths.store, plan, course=req.course
         )
@@ -1180,7 +1221,7 @@ def lint_wiki(
     paths = _wiki_paths(course)
     schema_text = load_schema(paths.store, course)
 
-    with wiki_lock:
+    with _get_course_lock(course):
         report = wiki_lint.run_lint(paths.store, gateway, schema_text=schema_text)
         updated = wiki_lint.run_smart_fix_all(
             paths.store, report, gateway, schema_text=schema_text
