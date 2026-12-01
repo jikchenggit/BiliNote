@@ -30,25 +30,42 @@ DOWNLOADER_SOURCES = ["youtube_downloader.py", "bilibili_downloader.py"]
 
 
 def _load_base():
-    """Load app/downloaders/base.py with its app-level imports stubbed out."""
-    for name, attrs in {
+    """
+    加载 app/downloaders/base.py，并把它的 app 级依赖临时替换成桩。
+
+    **必须在加载完成后还原 sys.modules**：其它测试模块（如
+    test_universal_gpt_*）也会往 sys.modules 里塞桩，全量运行时如果沿用
+    它们留下的 `app.models.transcriber_model`（只有 TranscriptSegment、
+    没有 TranscriptResult），`from ... import TranscriptResult` 就会失败。
+    这里强制覆盖并在 finally 里还原，使本测试与执行顺序无关。
+    """
+    stubs = {
         "app": {},
         "app.enmus": {},
         "app.models": {},
         "app.enmus.note_enums": {"DownloadQuality": str},
         "app.models.notes_model": {"AudioDownloadResult": object},
         "app.models.transcriber_model": {"TranscriptResult": object},
-    }.items():
+    }
+    saved = {name: sys.modules.get(name) for name in stubs}
+    for name, attrs in stubs.items():
         module = types.ModuleType(name)
         for key, value in attrs.items():
             setattr(module, key, value)
-        sys.modules.setdefault(name, module)
+        sys.modules[name] = module
 
-    spec = importlib.util.spec_from_file_location("dl_base", DOWNLOADERS / "base.py")
-    if spec is None or spec.loader is None:
-        raise ImportError("base module spec not found")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec = importlib.util.spec_from_file_location("dl_base", DOWNLOADERS / "base.py")
+        if spec is None or spec.loader is None:
+            raise ImportError("base module spec not found")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        for name, previous in saved.items():
+            if previous is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
     return module
 
 

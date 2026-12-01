@@ -15,22 +15,49 @@ MODULE_PATH = ROOT / "app" / "transcriber" / "model_download_state.py"
 
 
 def _load_module():
+    """
+    按文件路径隔离加载被测模块，并临时桩掉 `app.utils.logger`。
+
+    桩必须在加载完成后**还原**：否则一旦本模块先于其它测试被收集，
+    `sys.modules["app"]` 会一直是一个空壳包（`__path__ = []`），
+    后续 `from app.routers import ...` 会直接 `ModuleNotFoundError`
+    （实测：`pytest tests/test_model_download_state.py tests/test_wiki_auth.py`
+    在未还原时会在这里报错）。
+    """
+    saved = {}
+    stubs = {}
+
     if "app" not in sys.modules:
         app_pkg = types.ModuleType("app")
         app_pkg.__path__ = []
-        sys.modules["app"] = app_pkg
+        stubs["app"] = app_pkg
     if "app.utils" not in sys.modules:
         utils_pkg = types.ModuleType("app.utils")
         utils_pkg.__path__ = []
-        sys.modules["app.utils"] = utils_pkg
+        stubs["app.utils"] = utils_pkg
     if "app.utils.logger" not in sys.modules:
         logger_mod = types.ModuleType("app.utils.logger")
         logger_mod.get_logger = lambda name=None: logging.getLogger(name or "test")
-        sys.modules["app.utils.logger"] = logger_mod
-    spec = importlib.util.spec_from_file_location("model_download_state_under_test", MODULE_PATH)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+        stubs["app.utils.logger"] = logger_mod
+
+    for name, module in stubs.items():
+        saved[name] = sys.modules.get(name)
+        sys.modules[name] = module
+
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "model_download_state_under_test", MODULE_PATH
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        for name, module in stubs.items():
+            previous = saved.get(name)
+            if previous is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
     return mod
 
 

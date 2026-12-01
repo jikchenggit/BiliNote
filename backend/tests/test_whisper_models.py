@@ -17,22 +17,45 @@ MODULE_PATH = ROOT / "app" / "transcriber" / "whisper_models.py"
 
 
 def _load_module():
+    """
+    按文件路径隔离加载被测模块，并临时桩掉 `app.utils.logger`。
+
+    桩必须在加载完成后还原：否则先把本模块收集进来时，
+    `sys.modules["app"]` 会留下一个 `__path__ = []` 的空壳包，
+    后续 `from app.routers import ...` 会 ModuleNotFoundError。
+    """
+    saved = {}
+    stubs = {}
+
     if "app" not in sys.modules:
         app_pkg = types.ModuleType("app")
         app_pkg.__path__ = []  # 标记为 package
-        sys.modules["app"] = app_pkg
+        stubs["app"] = app_pkg
     if "app.utils" not in sys.modules:
         utils_pkg = types.ModuleType("app.utils")
         utils_pkg.__path__ = []
-        sys.modules["app.utils"] = utils_pkg
+        stubs["app.utils"] = utils_pkg
     if "app.utils.logger" not in sys.modules:
         logger_mod = types.ModuleType("app.utils.logger")
         logger_mod.get_logger = lambda name=None: logging.getLogger(name or "test")
-        sys.modules["app.utils.logger"] = logger_mod
-    spec = importlib.util.spec_from_file_location("whisper_models_under_test", MODULE_PATH)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+        stubs["app.utils.logger"] = logger_mod
+
+    for name, module in stubs.items():
+        saved[name] = sys.modules.get(name)
+        sys.modules[name] = module
+
+    try:
+        spec = importlib.util.spec_from_file_location("whisper_models_under_test", MODULE_PATH)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        for name in stubs:
+            previous = saved.get(name)
+            if previous is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
     return mod
 
 
