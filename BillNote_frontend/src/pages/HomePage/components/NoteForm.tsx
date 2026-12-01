@@ -12,7 +12,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 
-import { Info, Loader2, Plus, FileText } from 'lucide-react'
+import { Info, Loader2, Plus, FileText, Video } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx'
 import { generateNote } from '@/services/note.ts'
 import { uploadFile } from '@/services/upload.ts'
@@ -171,7 +171,7 @@ const NoteForm = () => {
   const [batchUploadPaused, setBatchUploadPaused] = useState(false)
   const batchUploadPausedRef = useRef(false)
   /* ---- 全局状态 ---- */
-  const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask, tasks } =
+  const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask } =
     useTaskStore()
   const { loadEnabledModels, modelList, showFeatureHint, setShowFeatureHint } = useModelStore()
   const courses = useCourseStore(state => state.courses)
@@ -183,6 +183,16 @@ const NoteForm = () => {
   const [newCourseName, setNewCourseName] = useState('')
   // 课件批量上传进度
   const [pdfProgress, setPdfProgress] = useState<{
+    current: number
+    total: number
+    percent: number
+    phase: string
+  } | null>(null)
+  // 两阶段流程：待生成的视频队列 + 已上传的课件列表
+  const [pendingVideos, setPendingVideos] = useState<{ url: string; name: string }[]>([])
+  const [pendingPdfs, setPendingPdfs] = useState<string[]>([])
+  // 批量生成进度
+  const [genProgress, setGenProgress] = useState<{
     current: number
     total: number
     percent: number
@@ -264,6 +274,8 @@ const NoteForm = () => {
     try {
       const data = await uploadFile(formData)
       cb(data.url)
+      // 加入待生成队列（不立即生成）
+      setPendingVideos(prev => [...prev, { url: data.url, name: file.name }])
       setUploadSuccess(true)
     } catch (err) {
       console.error('上传失败:', err)
@@ -274,7 +286,7 @@ const NoteForm = () => {
     }
   }
 
-  /** 批量上传多个本地视频并自动依次提交生成笔记，归入当前选中课程 */
+  /** 批量上传多个本地视频：只上传文件并加入待生成队列，不立即生成 */
   const handleBatchUpload = async (fileList: FileList | File[], cb: (url: string) => void) => {
     const files = Array.from(fileList)
     if (files.length === 0) return
@@ -283,14 +295,6 @@ const NoteForm = () => {
       return
     }
 
-    const values = form.getValues()
-    const matchedModel = modelList.find(m => m.model_name === values.model_name) || modelList[0]
-    if (!matchedModel) {
-      toast.error('请先在「设置 → AI 模型设置」中配置至少一个可用模型')
-      return
-    }
-
-    saveFormDefaults(values)
     setIsUploading(true)
     setUploadSuccess(false)
     let okCount = 0
@@ -304,27 +308,16 @@ const NoteForm = () => {
           await new Promise(r => setTimeout(r, 400))
         }
         const file = files[i]
-        setUploadProgressText(`批量上传并排队 (${i + 1}/${files.length})：${file.name}`)
+        setUploadProgressText(`上传视频 (${i + 1}/${files.length})：${file.name}`)
         const fd = new FormData()
         fd.append('file', file)
         const uploaded = await uploadFile(fd)
-        cb(uploaded.url)
-
-        const payload: any = {
-          ...values,
-          platform: 'local',
-          video_url: uploaded.url,
-          model_name: matchedModel.model_name,
-          provider_id: matchedModel.provider_id,
-          task_id: '',
-        }
-        const data = await generateNote(payload)
-        addPendingTask(data.task_id, 'local', payload)
-        assignTaskToCourse(data.task_id, activeCourseId)
+        // 加入待生成队列（不立即生成笔记）
+        setPendingVideos(prev => [...prev, { url: uploaded.url, name: file.name }])
         okCount += 1
       }
       setUploadSuccess(true)
-      toast.success(`已成功批量上传并排队生成 ${okCount} 节视频笔记`)
+      toast.success(`已上传 ${okCount} 个视频，点击「生成笔记」开始批量生成`)
     } catch (err) {
       console.error('批量上传失败:', err)
       toast.error(`批量上传中断（已完成 ${okCount}/${files.length} 个）`)
@@ -334,14 +327,15 @@ const NoteForm = () => {
     }
   }
 
-  // 批量上传课件（PDF）并按文件名前缀自动配对到章节，带上传+解析两段进度
+  // 批量上传课件（PDF），带上传+解析两段进度；上传完成后加入待绑定队列
   const runPdfUpload = async (files: File[]) => {
     if (files.length === 0) return
 
-    const taskIds = tasks.map(t => t.id)
     const pdfNames = files.map(f => f.name)
     const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
     const authHeaders = useAuthStore.getState().getAuthHeaders()
+    // 上传进度节流：记录上次整数百分比，避免高频 setState 抖动
+    let lastUploadPercent = -1
 
     const uploadOne = (file: File, index: number): Promise<string> =>
       new Promise((resolve, reject) => {
@@ -353,12 +347,17 @@ const NoteForm = () => {
           if (e.lengthComputable && e.total > 0) {
             const filePct = e.loaded / e.total
             const overall = ((index + filePct) / files.length) * 60
-            setPdfProgress({
-              current: index + 1,
-              total: files.length,
-              percent: Math.round(overall),
-              phase: `上传课件 ${index + 1}/${files.length}：${file.name}`,
-            })
+            const percent = Math.round(overall)
+            // 只在整数百分比变化时更新，避免高频 setState 抖动
+            if (percent !== lastUploadPercent) {
+              lastUploadPercent = percent
+              setPdfProgress({
+                current: index + 1,
+                total: files.length,
+                percent,
+                phase: `上传课件 ${index + 1}/${files.length}：${file.name}`,
+              })
+            }
           }
         }
         xhr.onload = () => {
@@ -383,6 +382,7 @@ const NoteForm = () => {
 
     const pollJobs = async (jobIds: string[], stopSignal: { done: boolean }): Promise<void> => {
       const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+      let lastPercent = -1
       while (!stopSignal.done) {
         try {
           const res = await fetch(
@@ -404,13 +404,18 @@ const NoteForm = () => {
           )
           const avg = mine.reduce((acc, j) => acc + (j.progress || 0), 0) / mine.length
           const overall = 60 + Math.round((avg / 100) * 30)
+          const percent = Math.min(overall, 90)
 
-          setPdfProgress({
-            current: files.length,
-            total: files.length,
-            percent: Math.min(overall, 90),
-            phase: mine[0].message || `解析中 ${mine.length} 个课件...`,
-          })
+          // 只在进度变化时才更新，避免频繁 setState 导致界面抖动
+          if (percent !== lastPercent) {
+            lastPercent = percent
+            setPdfProgress({
+              current: files.length,
+              total: files.length,
+              percent,
+              phase: `正在解析课件（${Math.round(avg)}%）...`,
+            })
+          }
 
           if (done.length === mine.length) stopSignal.done = true
         } catch {
@@ -447,27 +452,18 @@ const NoteForm = () => {
       setPdfProgress({
         current: files.length,
         total: files.length,
-        percent: 92,
-        phase: '正在按文件名自动配对...',
-      })
-
-      const { batchBindPdfApi } = await import('@/services/chapter.ts')
-      const bindRes = await batchBindPdfApi(taskIds, pdfNames)
-      const matched = bindRes?.matched?.length || 0
-
-      setPdfProgress({
-        current: files.length,
-        total: files.length,
         percent: 100,
         phase: '完成',
       })
       setTimeout(() => setPdfProgress(null), 1200)
 
-      toast.success(`自动配对完成：成功 ${matched} 个，未匹配 ${(bindRes?.unmatched_tasks || []).length} 个`)
+      // 课件已上传，加入待绑定队列（不立即配对，等点「生成」时统一绑定）
+      setPendingPdfs(prev => [...prev, ...pdfNames])
+      toast.success(`已上传 ${files.length} 个课件，点击「生成笔记」后自动绑定`)
     } catch (e) {
-      console.error('批量配对失败', e)
+      console.error('批量上传课件失败', e)
       setPdfProgress(null)
-      toast.error('批量配对失败，请检查课件是否已上传')
+      toast.error('批量上传课件失败，请检查文件格式')
     }
   }
 
@@ -483,6 +479,70 @@ const NoteForm = () => {
     input.click()
   }
 
+  // 批量生成笔记（针对待生成队列中的视频）+ 绑定 PDF
+  const runBatchGenerate = async (values: NoteFormValues, matchedModel: any) => {
+    const vids = pendingVideos
+    if (vids.length === 0) return
+
+    const total = vids.length
+    const newTaskIds: string[] = []
+
+    try {
+      for (let i = 0; i < vids.length; i++) {
+        setGenProgress({
+          current: i + 1,
+          total,
+          percent: Math.round((i / total) * 90),
+          phase: `生成笔记 ${i + 1}/${total}：${vids[i].name}`,
+        })
+        const payload: any = {
+          ...values,
+          platform: 'local',
+          video_url: vids[i].url,
+          model_name: matchedModel.model_name,
+          provider_id: matchedModel.provider_id,
+          task_id: '',
+        }
+        const data = await generateNote(payload)
+        addPendingTask(data.task_id, 'local', payload)
+        assignTaskToCourse(data.task_id, activeCourseId)
+        newTaskIds.push(data.task_id)
+      }
+
+      // 生成完成后，绑定 PDF
+      if (pendingPdfs.length > 0) {
+        setGenProgress({
+          current: total,
+          total,
+          percent: 95,
+          phase: '正在绑定课件 PDF...',
+        })
+        const { batchBindPdfApi } = await import('@/services/chapter.ts')
+        // 传视频名（去扩展名）给后端做匹配，避免依赖后端反查
+        const videoNames = vids.map(v => v.name.replace(/\.[^.]+$/, ''))
+        await batchBindPdfApi(newTaskIds, pendingPdfs, undefined, videoNames)
+      }
+
+      setGenProgress({
+        current: total,
+        total,
+        percent: 100,
+        phase: '完成',
+      })
+      setTimeout(() => setGenProgress(null), 1200)
+
+      // 清空队列
+      setPendingVideos([])
+      setPendingPdfs([])
+      setUploadSuccess(false)
+      toast.success(`已生成 ${total} 节笔记${pendingPdfs.length ? '并绑定课件' : ''}`)
+    } catch (e) {
+      console.error('批量生成失败', e)
+      setGenProgress(null)
+      toast.error('批量生成中断，请重试')
+    }
+  }
+
   const onSubmit = async (values: NoteFormValues) => {
     saveFormDefaults(values)
     const matchedModel = modelList.find(m => m.model_name === values.model_name) || modelList[0]
@@ -490,6 +550,13 @@ const NoteForm = () => {
       toast.error('请先选择可用模型')
       return
     }
+
+    // 有待生成队列 → 走批量生成 + 绑定
+    if (pendingVideos.length > 0) {
+      await runBatchGenerate(values, matchedModel)
+      return
+    }
+
     const payload: any = {
       ...values,
       video_url:
@@ -551,7 +618,15 @@ const NoteForm = () => {
   }
 
   const FormButton = () => {
-    const label = generating ? '正在生成…' : editing ? '重新生成' : '生成笔记'
+    const label = generating
+      ? '正在生成…'
+      : genProgress
+        ? `生成中 ${genProgress.current}/${genProgress.total}`
+        : pendingVideos.length > 0
+          ? `生成笔记（${pendingVideos.length} 节）`
+          : editing
+            ? '重新生成'
+            : '生成笔记'
 
     return (
       <div className="space-y-1.5">
@@ -559,9 +634,9 @@ const NoteForm = () => {
           <Button
             type="submit"
             className={!editing ? 'w-full' : 'w-2/3' + ' bg-primary'}
-            disabled={generating || isUploading}
+            disabled={generating || isUploading || !!genProgress}
           >
-            {generating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {(generating || genProgress) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {label}
           </Button>
 
@@ -796,12 +871,14 @@ const NoteForm = () => {
               {pdfProgress ? (
                 <div className="flex w-full flex-col items-center gap-2 px-4">
                   <div className="flex w-full items-center justify-between text-[11px]">
-                    <span className="truncate text-primary">{pdfProgress.phase}</span>
-                    <span className="shrink-0 font-semibold text-primary">{pdfProgress.percent}%</span>
+                    <span className="min-w-0 flex-1 truncate text-primary">{pdfProgress.phase}</span>
+                    <span className="ml-2 shrink-0 font-semibold tabular-nums text-primary">
+                      {pdfProgress.percent}%
+                    </span>
                   </div>
                   <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-gray-100">
                     <div
-                      className="h-full rounded-full bg-primary transition-all duration-200"
+                      className="h-full rounded-full bg-primary transition-[width] duration-200"
                       style={{ width: `${pdfProgress.percent}%` }}
                     />
                   </div>
@@ -817,6 +894,64 @@ const NoteForm = () => {
               )}
             </div>
           </div>
+
+          {/* 待生成队列 + 批量生成进度 */}
+          {(pendingVideos.length > 0 || pendingPdfs.length > 0 || genProgress) && (
+            <div className="space-y-2 rounded-lg border border-primary/20 bg-primary-light/40 p-2.5">
+              {pendingVideos.length > 0 && (
+                <div className="text-xs">
+                  <div className="mb-1 font-medium text-foreground">
+                    待生成视频（{pendingVideos.length} 节）：
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {pendingVideos.map((v, i) => (
+                      <span
+                        key={i}
+                        className="inline-flex max-w-full items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[10px] text-slate-600 ring-1 ring-slate-200"
+                      >
+                        <Video className="h-2.5 w-2.5 shrink-0 text-primary" />
+                        <span className="truncate">{v.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {pendingPdfs.length > 0 && (
+                <div className="text-xs">
+                  <div className="mb-1 font-medium text-foreground">
+                    待绑定课件（{pendingPdfs.length} 个）：
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {pendingPdfs.map((p, i) => (
+                      <span
+                        key={i}
+                        className="inline-flex max-w-full items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[10px] text-slate-600 ring-1 ring-slate-200"
+                      >
+                        <FileText className="h-2.5 w-2.5 shrink-0 text-emerald-600" />
+                        <span className="truncate">{p}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {genProgress && (
+                <div className="text-xs">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="min-w-0 flex-1 truncate text-primary">{genProgress.phase}</span>
+                    <span className="ml-2 shrink-0 font-semibold tabular-nums text-primary">
+                      {genProgress.percent}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-200"
+                      style={{ width: `${genProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             {/* 模型选择 */}

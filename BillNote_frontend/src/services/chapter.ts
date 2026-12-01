@@ -10,12 +10,18 @@ export const bindChapterPdfApi = (task_id: string, pdf_filename: string) => {
   return request.post('/chapter/bind', { task_id, pdf_filename })
 }
 
-// 批量绑定（按文件名前缀自动配对）
-export const batchBindPdfApi = (task_ids: string[], pdf_filenames: string[], course?: string) => {
+// 批量绑定（按文件名前缀自动配对，video_names 与 task_ids 一一对应）
+export const batchBindPdfApi = (
+  task_ids: string[],
+  pdf_filenames: string[],
+  course?: string,
+  video_names?: string[],
+) => {
   return request.post('/chapter/batch-bind', {
     task_ids,
     pdf_filenames,
     course: course || 'kcsm',
+    video_names,
   })
 }
 

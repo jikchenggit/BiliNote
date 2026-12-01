@@ -60,28 +60,41 @@ def _stem(name: str) -> str:
     return Path(name).stem
 
 
+def _normalize(name: str) -> str:
+    """归一化：去扩展名、去版本号、把空格/连字符/下划线/中文标点统一，供鲁棒匹配。"""
+    s = _stem(name)
+    s = _strip_version(s)
+    # 统一所有分隔符为单个空串，忽略大小写
+    s = re.sub(r"[\s\-_—–·]+", "", s)
+    return s.lower()
+
+
 def match_pdf_for_video(video_name: str, pdf_names: List[str]) -> Optional[str]:
-    """按文件名前缀匹配，给一个视频找对应的 PDF。
+    """按文件名匹配，给一个视频找对应的 PDF。
 
     匹配策略（从严格到宽松）：
     1. 主干完全相同（去扩展名）
-    2. 主干去版本号后相同（视频 -V0.18 vs 课件 -V0.26）
-    3. 课件名以视频主干（去版本号）为前缀
+    2. 主干去版本号后相同
+    3. 归一化（去分隔符/版本号/大小写）后完全相同
+    4. 归一化后互相包含（视频名是课件名子串，或反之）
     """
     video_stem = _stem(video_name)
     video_stem_nv = _strip_version(video_stem)
+    video_norm = _normalize(video_name)
 
     for pdf in pdf_names:
         pdf_stem = _stem(pdf)
         if pdf_stem == video_stem:
             return pdf
     for pdf in pdf_names:
-        pdf_stem = _stem(pdf)
-        if _strip_version(pdf_stem) == video_stem_nv:
+        if _strip_version(_stem(pdf)) == video_stem_nv:
             return pdf
     for pdf in pdf_names:
-        pdf_stem = _stem(pdf)
-        if pdf_stem.startswith(video_stem_nv) or video_stem_nv.startswith(pdf_stem):
+        if _normalize(pdf) == video_norm and video_norm:
+            return pdf
+    for pdf in pdf_names:
+        pn = _normalize(pdf)
+        if pn and video_norm and (pn in video_norm or video_norm in pn):
             return pdf
     return None
 
@@ -95,10 +108,15 @@ class BindRequest(BaseModel):
 
 
 class BatchBindRequest(BaseModel):
-    """批量绑定：task_id 列表 + 已上传到 raw 的 pdf 文件名列表，自动按前缀配对。"""
+    """批量绑定：task_id 列表 + 已上传到 raw 的 pdf 文件名列表，自动按前缀配对。
+
+    video_names 可选，与 task_ids 一一对应（前端直接传视频文件名，
+    避免依赖后端反查 video_id，因为刚生成的任务可能尚未入库）。
+    """
     task_ids: List[str]
     pdf_filenames: List[str]
     course: str = "kcsm"
+    video_names: Optional[List[str]] = None
 
 
 class RenameRequest(BaseModel):
@@ -122,15 +140,16 @@ def batch_bind(req: BatchBindRequest):
         matched = []
         unmatched_tasks = []
 
-        for task_id in req.task_ids:
+        for idx, task_id in enumerate(req.task_ids):
             rec = get_task_by_task_id(task_id)
             video_name = ""
-            # 视频名：优先用已有的 display_name，否则用 task_id（无法反推文件名时跳过）
-            if rec and rec.get("display_name"):
+            # 视频名优先级：前端显式传入 > display_name > video_id
+            if req.video_names and idx < len(req.video_names) and req.video_names[idx]:
+                video_name = req.video_names[idx]
+            elif rec and rec.get("display_name"):
                 video_name = rec["display_name"]
-            else:
-                # 无 display_name 时，尝试从 uploads 目录反查（task 可能还没入库 video 名）
-                video_name = ""
+            elif rec and rec.get("video_id"):
+                video_name = rec["video_id"]
 
             if not video_name:
                 unmatched_tasks.append(task_id)
