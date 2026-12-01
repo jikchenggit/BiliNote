@@ -13,7 +13,10 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.db.video_task_dao import (
+    clear_pdf_filename,
     get_task_by_task_id,
+    list_known_task_ids,
+    list_pdf_bindings,
     update_display_name,
     update_pdf_filename,
 )
@@ -105,6 +108,10 @@ def match_pdf_for_video(video_name: str, pdf_names: List[str]) -> Optional[str]:
 class BindRequest(BaseModel):
     task_id: str
     pdf_filename: str
+
+
+class UnbindRequest(BaseModel):
+    task_id: str
 
 
 class BatchBindRequest(BaseModel):
@@ -276,6 +283,34 @@ def rename(req: RenameRequest):
         raise
     except Exception as e:
         logger.error(f"rename 失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── 接口 4：查询 / 解除全部绑定 ──────────────────────────────────────────
+
+
+@router.get("/bindings")
+def get_bindings():
+    """一次性返回所有「task_id → 课件文件名」绑定，供前端启动时水合。
+
+    `known_task_ids` 里包含**没有**绑定课件的章节，前端据此区分
+    「这条绑定只是本地残留」和「在这台设备上解绑过」。
+    """
+    return R.success({
+        "bindings": list_pdf_bindings(),
+        "known_task_ids": list_known_task_ids(),
+    })
+
+
+@router.post("/unbind")
+def unbind(req: UnbindRequest):
+    """解除某个章节的课件绑定（不动任务本身）。"""
+    try:
+        ok = clear_pdf_filename(req.task_id)
+        if not ok:
+            return R.error(msg="任务不存在")
+        return R.success(msg="已解绑")
+    except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 

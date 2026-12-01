@@ -1,4 +1,4 @@
-import { FC, useMemo, useState, useEffect } from 'react'
+import { FC, useMemo, useRef, useState, useEffect } from 'react'
 import { useTaskStore } from '@/store/taskStore'
 import {
   useCourseStore,
@@ -19,6 +19,7 @@ import {
   FileText,
   FolderPlus,
   GripVertical,
+  Link2,
   Pencil,
   Trash,
   Trash2,
@@ -27,7 +28,12 @@ import {
 import { Button } from '@/components/ui/button.tsx'
 import Fuse from 'fuse.js'
 import toast from 'react-hot-toast'
-import { renameChapterApi, replaceVideoApi } from '@/services/chapter.ts'
+import {
+  bindChapterPdfApi,
+  renameChapterApi,
+  replaceVideoApi,
+} from '@/services/chapter.ts'
+import { autoBindCoursePdfs, refreshChapterBindings } from '@/utils/chapterBinding.ts'
 
 const COURSE_BADGE_STYLES = [
   'bg-blue-600 text-white shadow-blue-200',
@@ -107,6 +113,66 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // ── 章节 ↔ 课件绑定：以后端为准 ──────────────────────────────────────────
+  // chapterPdfMap 原来只写 localStorage，所以换浏览器/换设备后，后端 DB 里
+  // 明明有 pdf_filename 也显示「未绑定」。这里做双向同步：
+  // 1) 拉后端绑定覆盖本地；2) 仅存在于本地的旧绑定补写回后端。
+  const syncingBindingsRef = useRef(false)
+  const loadChapterBindings = async () => {
+    if (syncingBindingsRef.current) return
+    syncingBindingsRef.current = true
+    try {
+      // 先抓本地快照，再用后端真相整体覆盖 chapterPdfMap
+      const local = useCourseStore.getState().chapterPdfMap
+      const snapshot = await refreshChapterBindings()
+      if (!snapshot) return
+      const known = new Set(snapshot.knownTaskIds)
+      // 只补写「后端完全没见过这条任务」的本地绑定（例如还在生成中就绑过）。
+      // 后端已有行但 pdf_filename 为空 = 在别的设备上主动解绑过，不能复活。
+      const localOnly = Object.entries(local).filter(
+        ([tid]) => !snapshot.bindings[tid] && !known.has(tid),
+      )
+      if (localOnly.length > 0) {
+        await Promise.allSettled(
+          localOnly.map(([tid, filename]) => bindChapterPdfApi(tid, filename)),
+        )
+        await refreshChapterBindings()
+      }
+    } catch {
+      // 绑定信息不是关键路径，失败静默
+    } finally {
+      syncingBindingsRef.current = false
+    }
+  }
+
+  useEffect(() => {
+    loadChapterBindings()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 一键自动关联：把该课程里还没绑定的章节按文件名前缀去 raw 目录配对
+  const [autoBinding, setAutoBinding] = useState(false)
+  const handleAutoBindPdfs = async (courseId: string, chapters: any[]) => {
+    if (!isAdmin) return
+    if (chapters.every(t => chapterPdfMap[t.id])) {
+      toast('本课程所有章节都已关联课件')
+      return
+    }
+    setAutoBinding(true)
+    try {
+      const result = await autoBindCoursePdfs(courseId)
+      if (result.matched > 0) {
+        toast.success(`已自动关联 ${result.matched} 个课件`)
+      } else {
+        toast.error('没有匹配到课件，请确认文件名与章节名一致')
+      }
+    } catch {
+      toast.error('自动关联失败')
+    } finally {
+      setAutoBinding(false)
+    }
+  }
+
   // 重命名章节：改显示名 + 同步重命名磁盘文件
   const startRename = (task: any) => {
     setRenamingTaskId(task.id)
@@ -181,10 +247,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
           return
         }
         const savedName = d.ingesting?.[0] || file.name
-        // 前端绑定（chapterPdfMap）
+        // 本地立即生效，后端落库保证换设备也能看到
         bindChapterPdf(task.id, savedName)
-        // 后端持久化绑定
-        const { bindChapterPdfApi } = await import('@/services/chapter.ts')
         await bindChapterPdfApi(task.id, savedName)
         toast.success('课件已替换并绑定')
       } catch {
@@ -502,6 +566,20 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                         <ArrowDown className="h-3.5 w-3.5" />
                       </button>
                     </>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={autoBinding}
+                      onClick={e => {
+                        e.stopPropagation()
+                        handleAutoBindPdfs(course.id, chapters)
+                      }}
+                      title="按文件名把 raw 目录里的课件自动关联到本课程各章节"
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-40"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                    </button>
                   )}
                   {isAdmin && (
                     <button

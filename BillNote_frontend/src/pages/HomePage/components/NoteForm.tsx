@@ -517,10 +517,19 @@ const NoteForm = () => {
           percent: 95,
           phase: '正在绑定课件 PDF...',
         })
-        const { batchBindPdfApi } = await import('@/services/chapter.ts')
+        const { batchBindPdfApi, getChapterBindings } = await import('@/services/chapter.ts')
         // 传视频名（去扩展名）给后端做匹配，避免依赖后端反查
         const videoNames = vids.map(v => v.name.replace(/\.[^.]+$/, ''))
         await batchBindPdfApi(newTaskIds, pendingPdfs, undefined, videoNames)
+        // 把后端刚写入的绑定同步进本地 store，列表立刻显示「PDF」而不是「未绑定」
+        try {
+          const data: any = await getChapterBindings()
+          if (data?.bindings) {
+            useCourseStore.getState().hydrateChapterPdfMap(data.bindings)
+          }
+        } catch {
+          // 水合失败不影响主流程
+        }
       }
 
       setGenProgress({

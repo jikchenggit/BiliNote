@@ -10,6 +10,16 @@ export const bindChapterPdfApi = (task_id: string, pdf_filename: string) => {
   return request.post('/chapter/bind', { task_id, pdf_filename })
 }
 
+// 解除绑定
+export const unbindChapterPdfApi = (task_id: string) => {
+  return request.post('/chapter/unbind', { task_id })
+}
+
+// 拉取全部绑定（task_id -> pdf 文件名），用于页面加载时水合本地状态
+export const getChapterBindings = () => {
+  return request.get('/chapter/bindings')
+}
+
 // 批量绑定（按文件名前缀自动配对，video_names 与 task_ids 一一对应）
 export const batchBindPdfApi = (
   task_ids: string[],

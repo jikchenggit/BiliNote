@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { Download, ExternalLink, FileText, Upload, Unlink, MoveHorizontal } from 'lucide-react'
 import { useCourseStore } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
+import toast from 'react-hot-toast'
+import { bindChapterPdfApi, unbindChapterPdfApi } from '@/services/chapter.ts'
 
 interface ChapterPdfTabProps {
   taskId: string
@@ -81,6 +83,12 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
       }
       const savedName = d.ingesting?.[0] || file.name
       bindChapterPdf(taskId, savedName)
+      // 绑定必须落库，否则换设备/换浏览器就变回「未绑定」
+      try {
+        await bindChapterPdfApi(taskId, savedName)
+      } catch {
+        // 落库失败不阻塞本地展示，水合时会再补
+      }
       await loadRawFiles()
     } finally {
       setUploading(false)
@@ -122,7 +130,15 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                 <p className="mb-1.5 text-xs text-slate-500">或直接关联已上传的课件：</p>
                 <select
                   defaultValue=""
-                  onChange={e => e.target.value && bindChapterPdf(taskId, e.target.value)}
+                  onChange={e => {
+                    const filename = e.target.value
+                    if (!filename) return
+                    bindChapterPdf(taskId, filename)
+                    bindChapterPdfApi(taskId, filename).catch(() => {
+                      // 水合时会以本地值为准补写，这里静默即可
+                    })
+                    e.target.value = ''
+                  }}
                   className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
                 >
                   <option value="">选择已有课件...</option>
@@ -184,7 +200,12 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
           {isAdmin && (
             <button
               type="button"
-              onClick={() => unbindChapterPdf(taskId)}
+              onClick={() => {
+                unbindChapterPdf(taskId)
+                unbindChapterPdfApi(taskId).catch(() => {
+                  toast.error('解绑未同步到服务器，刷新后可能恢复')
+                })
+              }}
               title="解绑/更换本章节课件"
               className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-500 hover:bg-slate-100 hover:text-red-600"
             >

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthStore } from '@/store/authStore'
 import { useCourseStore } from '@/store/courseStore'
+import toast from 'react-hot-toast'
+import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
 import type { Transcript } from '@/store/taskStore'
 import {
@@ -872,6 +874,21 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       }
       await fetchOverview()
       await fetchJobs()
+      // 上传只把文件落到 raw/，并不建立「章节 ↔ 课件」绑定。
+      // 这里顺手按文件名自动关联一次，省掉用户再点一次「自动关联」。
+      try {
+        const result = await autoBindCoursePdfs(useCourseStore.getState().activeCourseId)
+        if (result.matched > 0) {
+          toast.success(`已自动关联 ${result.matched} 个章节的课件`)
+        } else if (result.attempted > 0) {
+          toast(
+            '课件已上传，但没有文件名能对上现有章节，可在左侧章节里手动选择',
+            { icon: 'ℹ️' },
+          )
+        }
+      } catch {
+        // 自动关联失败不影响上传结果
+      }
     } finally {
       setBusy(false)
     }

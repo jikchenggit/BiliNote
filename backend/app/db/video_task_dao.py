@@ -5,10 +5,21 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-# 插入任务
+# 插入任务（幂等：task_id 已有占位行时补齐 video_id/platform）
 def insert_video_task(video_id: str, platform: str, task_id: str):
     db = next(get_db())
     try:
+        task = db.query(VideoTask).filter_by(task_id=task_id).first()
+        if task:
+            # 章节还在生成时就先绑了课件，update_pdf_filename 会建占位行；
+            # task_id 有唯一约束，这里必须改成补齐而不是再插一条。
+            task.video_id = video_id or task.video_id
+            task.platform = platform or task.platform
+            db.commit()
+            logger.info(
+                f"Video task updated. video_id: {video_id}, platform: {platform}, task_id: {task_id}"
+            )
+            return
         task = VideoTask(video_id=video_id, platform=platform, task_id=task_id)
         db.add(task)
         db.commit()
@@ -82,13 +93,19 @@ def update_display_name(task_id: str, display_name: str):
         db.close()
 
 
-# 绑定/更新 PDF 课件文件名
+# 绑定/更新 PDF 课件文件名（任务尚未落库时先建占位行）
 def update_pdf_filename(task_id: str, pdf_filename: str):
     db = next(get_db())
     try:
         task = db.query(VideoTask).filter_by(task_id=task_id).first()
         if not task:
-            return False
+            # video_tasks 的行要等笔记生成成功（SUCCESS）才写入。
+            # 批量生成时前端会立刻调 batch-bind，那时行还不存在——
+            # 老实现直接 return False，绑定就静默丢了。
+            # 这里建占位行占住 task_id，之后 insert_video_task 会补齐
+            # video_id / platform（见上面的幂等逻辑）。
+            task = VideoTask(video_id="", platform="pending", task_id=task_id)
+            db.add(task)
         task.pdf_filename = pdf_filename
         db.commit()
         logger.info(f"PDF bound for task_id: {task_id} -> {pdf_filename}")
@@ -96,6 +113,58 @@ def update_pdf_filename(task_id: str, pdf_filename: str):
     except Exception as e:
         logger.error(f"Failed to update pdf filename: {e}")
         return False
+    finally:
+        db.close()
+
+
+# 解绑 PDF 课件（保留任务记录）
+def clear_pdf_filename(task_id: str):
+    db = next(get_db())
+    try:
+        task = db.query(VideoTask).filter_by(task_id=task_id).first()
+        if not task:
+            return False
+        task.pdf_filename = None
+        db.commit()
+        logger.info(f"PDF unbound for task_id: {task_id}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to clear pdf filename: {e}")
+        return False
+    finally:
+        db.close()
+
+
+# 列出全部 PDF 绑定关系（task_id -> pdf_filename），供前端一次性水合
+def list_pdf_bindings():
+    db = next(get_db())
+    try:
+        rows = (
+            db.query(VideoTask)
+            .filter(VideoTask.pdf_filename.isnot(None))
+            .all()
+        )
+        return {
+            row.task_id: row.pdf_filename
+            for row in rows
+            if row.task_id and row.pdf_filename
+        }
+    except Exception as e:
+        logger.error(f"Failed to list pdf bindings: {e}")
+        return {}
+    finally:
+        db.close()
+
+
+# 已落库的全部 task_id（含未绑定课件的），前端用它区分「从没绑过」和「主动解绑」
+def list_known_task_ids():
+    db = next(get_db())
+    try:
+        rows = db.query(VideoTask.task_id).all()
+        return [row[0] for row in rows if row[0]]
+    except Exception as e:
+        logger.error(f"Failed to list known task ids: {e}")
+        return []
     finally:
         db.close()
 

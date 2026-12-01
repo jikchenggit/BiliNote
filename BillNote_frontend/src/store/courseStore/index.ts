@@ -101,6 +101,8 @@ interface CourseState {
   assignTaskToCourse: (taskId: string, courseId: string) => void
   bindChapterPdf: (taskId: string, filename: string) => void
   unbindChapterPdf: (taskId: string) => void
+  /** 用后端返回的绑定表整体覆盖（任务启动时水合） */
+  hydrateChapterPdfMap: (map: Record<string, string>) => void
   setAutoIngestToWiki: (enabled: boolean) => void
   setCourseSortMode: (mode: SortMode) => void
   setChapterSortMode: (mode: SortMode) => void
@@ -181,6 +183,8 @@ export const useCourseStore = create<CourseState>()(
           const { [taskId]: _, ...rest } = state.chapterPdfMap
           return { chapterPdfMap: rest }
         }),
+
+      hydrateChapterPdfMap: (map: Record<string, string>) => set({ chapterPdfMap: map }),
 
       setAutoIngestToWiki: (enabled: boolean) => set({ autoIngestToWiki: enabled }),
 
