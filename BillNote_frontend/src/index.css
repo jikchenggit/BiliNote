@@ -42,24 +42,24 @@ code, pre, kbd, .font-mono {
 
 :root {
   --radius: 0.625rem;
-  /* 视觉升级：主背景带一丝冷灰蓝调，让纯白卡片与面板更有层次 */
-  --background: oklch(0.977 0.004 262);
-  --foreground: oklch(0.145 0 0);
+  /* 视觉升级：主背景带冷灰蓝调，让纯白卡片与面板更有层次（克制高级风） */
+  --background: oklch(0.973 0.004 260);
+  --foreground: oklch(0.17 0 0);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.17 0 0);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  --popover-foreground: oklch(0.17 0 0);
   --primary: #3c77fb;
-  --primary-light: #e0eeff;
+  --primary-light: #eaf1ff;
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
+  --secondary: oklch(0.965 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
+  --muted: oklch(0.965 0 0);
   --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
+  --accent: oklch(0.965 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: var(    --color-neutral-200);
+  --border: oklch(0.92 0 0);
   --input: oklch(0.922 0 0);
   --ring: #096dd9;
   --chart-1: oklch(0.646 0.222 41.116);
@@ -157,5 +157,7 @@ code, pre, kbd, .font-mono {
   }
   body {
     @apply bg-background text-foreground;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    letter-spacing: -0.01em;
   }
 }

@@ -137,7 +137,7 @@ export function MarkdownHeader({
   const getStyleLabel = (s?: string) => noteStyles.find(v => v.value === s)?.label || s || '默认'
 
   return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-white/95 px-3 py-1.5 backdrop-blur-sm">
+    <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-card/95 px-3 py-2 backdrop-blur-sm">
       {/* 左侧区域：课程切换 + 上一节/章节下拉/下一节 + 按需版本切换 */}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {/* 课程标签/选择器 */}
@@ -146,7 +146,7 @@ export function MarkdownHeader({
             value={activeCourse.id}
             onChange={e => handleSwitchCourse(e.target.value)}
             title="切换课程"
-            className="h-7 rounded-md border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 outline-none hover:bg-blue-100"
+            className="h-7 rounded-md border border-primary/20 bg-primary-light px-2 text-xs font-semibold text-primary outline-none hover:bg-primary-light/70"
           >
             {courses.map(c => (
               <option key={c.id} value={c.id}>
@@ -155,20 +155,20 @@ export function MarkdownHeader({
             ))}
           </select>
         ) : (
-          <span className="inline-flex h-7 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800">
+          <span className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/20 bg-primary-light px-2 text-xs font-semibold text-primary">
             <BookMarked className="h-3.5 w-3.5" />
             <span>{activeCourse.name}</span>
           </span>
         )}
 
         {/* 上一节 / 章节列表 / 下一节 */}
-        <div className="flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 p-0.5">
+        <div className="flex items-center gap-0.5 rounded-md border border-border bg-muted p-0.5">
           <button
             type="button"
             disabled={!hasPrev}
             onClick={() => hasPrev && setCurrentTask(courseChapters[currentIdx - 1].id)}
             title="上一节"
-            className="flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-30"
+            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-card hover:text-foreground disabled:opacity-30"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
@@ -177,7 +177,7 @@ export function MarkdownHeader({
             value={currentTaskId || ''}
             onChange={e => e.target.value && setCurrentTask(e.target.value)}
             title="快速切换章节"
-            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-slate-800 outline-none"
+            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-foreground outline-none"
           >
             {courseChapters.length === 0 ? (
               <option value="">暂无章节</option>
@@ -195,7 +195,7 @@ export function MarkdownHeader({
             disabled={!hasNext}
             onClick={() => hasNext && setCurrentTask(courseChapters[currentIdx + 1].id)}
             title="下一节"
-            className="flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-30"
+            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-card hover:text-foreground disabled:opacity-30"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -204,8 +204,8 @@ export function MarkdownHeader({
         {/* 仅当同一章节存在 >=2 个版本时显示紧凑版本切换 */}
         {isMultiVersion && versions.length > 1 && (
           <Select value={currentVerId} onValueChange={setCurrentVerId}>
-            <SelectTrigger className="h-7 w-auto gap-1 px-2 text-xs text-slate-600">
-              <Layers className="h-3 w-3 text-slate-400" />
+            <SelectTrigger className="h-7 w-auto gap-1 px-2 text-xs text-muted-foreground">
+              <Layers className="h-3 w-3 text-muted-foreground/60" />
               <span>
                 {(() => {
                   const idx = versions.findIndex(v => v.ver_id === currentVerId)
@@ -227,71 +227,71 @@ export function MarkdownHeader({
 
       {/* 右侧章节选项卡（配套 PDF / 思维导图 / 演进 Wiki / AI 对话 / 笔记正文 / 原文参照） */}
       <div className="flex flex-wrap items-center gap-1">
-        <div className="mr-1 flex flex-wrap items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
+        <div className="mr-1 flex flex-wrap items-center gap-1 rounded-lg bg-muted p-1">
           <Button
             onClick={() => setRightTab('pdf')}
-            variant={rightTab === 'pdf' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="查看或绑定当前章节专属的配套 PDF/PPTX 课件"
-            className={`h-7 px-2 text-xs ${rightTab === 'pdf' ? 'bg-primary text-white hover:bg-primary/90' : ''}`}
+            className={`h-7 px-2.5 text-xs ${rightTab === 'pdf' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <FileText className="mr-1 h-3.5 w-3.5" />
             <span>配套 PDF</span>
           </Button>
           <Button
             onClick={() => setRightTab('map')}
-            variant={rightTab === 'map' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="当前章节的交互式思维导图（支持精简/中等/详细切换与视频自动跟随）"
-            className="h-7 px-2 text-xs"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'map' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <BrainCircuit className="mr-1 h-3.5 w-3.5" />
             <span>思维导图</span>
           </Button>
           <Button
             onClick={() => setRightTab('wiki')}
-            variant={rightTab === 'wiki' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="Obsidian 风格课程自演进知识库（支持双链跳转、随视频自动跟随、课件摄入与 Zip 导出）"
-            className={`h-7 px-2 text-xs ${rightTab === 'wiki' ? 'bg-primary text-white hover:bg-primary/90' : ''}`}
+            className={`h-7 px-2.5 text-xs ${rightTab === 'wiki' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <BookOpen className="mr-1 h-3.5 w-3.5" />
             <span>演进 Wiki</span>
           </Button>
           <Button
             onClick={() => setRightTab('chat')}
-            variant={rightTab === 'chat' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="基于课程 LLM Wiki 与当前章节笔记的 AI 对话（也展示左侧视频暂停框选看图答疑结果）"
-            className="h-7 px-2 text-xs"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'chat' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <MessageSquare className="mr-1 h-3.5 w-3.5" />
             <span>AI 对话</span>
           </Button>
           <Button
             onClick={() => setRightTab('note')}
-            variant={rightTab === 'note' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="查看当前章节生成的结构化 Markdown 笔记（点击时间戳可跳转左侧视频）"
-            className="h-7 px-2 text-xs"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'note' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <span>笔记正文</span>
           </Button>
           <Button
             onClick={() => setRightTab('transcript')}
-            variant={rightTab === 'transcript' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="查看视频语音转写逐字稿（点击任意片段直接跳转到对应视频时间点）"
-            className="h-7 px-2 text-xs"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'transcript' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <span>原文参照</span>
           </Button>
           <Button
             onClick={() => setRightTab('comments')}
-            variant={rightTab === 'comments' ? 'default' : 'ghost'}
+            variant="ghost"
             size="sm"
             title="学员记录疑问与反馈（管理员可一键让 AI 总结课程与系统改进清单）"
-            className="h-7 px-2 text-xs"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'comments' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <MessageCircle className="mr-1 h-3.5 w-3.5" />
             <span>评论</span>

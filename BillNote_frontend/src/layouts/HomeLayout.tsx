@@ -1,12 +1,13 @@
 import React, { FC, useRef, useState } from 'react'
 import {
   SlidersHorizontal,
-  BookOpen,
-  FilePlus2,
   X,
   LogOut,
   Shield,
   GraduationCap,
+  LayoutDashboard,
+  Library,
+  FilePlus2,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -82,22 +83,66 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50">
-      {/* 极窄常驻导航条：前端表单设置 / 生成历史 / 后端全局设置 */}
-      <nav className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-slate-200 bg-white py-3">
-        <div className="flex flex-col items-center gap-3">
+    <div className="flex h-screen w-screen overflow-hidden bg-background">
+      {/* 左侧分组导航栏：工作台 / 管理 分组 + 图标文字 + 柔和选中态 */}
+      <nav className="flex w-52 shrink-0 flex-col border-r border-border bg-card py-3">
+        {/* Logo */}
+        <div className="flex items-center gap-2.5 px-4 pb-3">
+          <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-primary shadow-sm shadow-primary/30">
+            <img src={logo} alt="BiliNote" className="h-5 w-5 object-contain invert" />
+          </div>
+          <span className="text-sm font-semibold tracking-tight text-foreground">BiliNote</span>
+        </div>
+
+        <div className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5">
+          {/* 工作台分组 */}
+          <div className="px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground/70">工作台</div>
+
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
-                <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl">
-                  <img src={logo} alt="BiliNote" className="h-full w-full object-contain" />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveDrawer('none')}
+                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                    activeDrawer === 'none'
+                      ? 'bg-primary-light text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  {activeDrawer === 'none' && (
+                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
+                  )}
+                  <LayoutDashboard className="h-[18px] w-[18px] shrink-0" />
+                  <span>学习工作区</span>
+                </button>
               </TooltipTrigger>
-              <TooltipContent side="right">BiliNote</TooltipContent>
+              <TooltipContent side="right">聚焦视频播放 + Wiki + AI 对话</TooltipContent>
             </Tooltip>
           </TooltipProvider>
 
-          <div className="h-px w-6 bg-slate-200" />
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => toggleDrawer('history')}
+                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                    activeDrawer === 'history'
+                      ? 'bg-primary-light text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  {activeDrawer === 'history' && (
+                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
+                  )}
+                  <Library className="h-[18px] w-[18px] shrink-0" />
+                  <span>课程与章节</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">课程与章节列表</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
 
           {isAdmin && (
             <TooltipProvider>
@@ -106,13 +151,17 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   <button
                     type="button"
                     onClick={() => toggleDrawer('form')}
-                    className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                    className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
                       activeDrawer === 'form'
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-primary-light text-primary'
+                        : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                     }`}
                   >
-                    <FilePlus2 className="h-4 w-4" />
+                    {activeDrawer === 'form' && (
+                      <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
+                    )}
+                    <FilePlus2 className="h-[18px] w-[18px] shrink-0" />
+                    <span>新建章节</span>
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="right">新建章节 / 前端参数设置（管理员）</TooltipContent>
@@ -120,75 +169,51 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             </TooltipProvider>
           )}
 
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => toggleDrawer('history')}
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-                    activeDrawer === 'history'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <BookOpen className="h-[18px] w-[18px]" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">课程与章节</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          {/* 管理分组 */}
+          {isAdmin && (
+            <>
+              <div className="px-2 pb-1 pt-4 text-[11px] font-medium text-muted-foreground/70">管理</div>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to="/settings"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      <SlidersHorizontal className="h-[18px] w-[18px] shrink-0" />
+                      <span>系统设置</span>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">管理员后台设置（模型/存储/学员管理）</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </>
+          )}
         </div>
 
-        {/* 底部：管理员设置 + 角色身份 + 退出登录 */}
-        <div className="flex flex-col items-center gap-2">
-          {isAdmin && (
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Link
-                    to="/settings"
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-blue-600"
-                  >
-                    <SlidersHorizontal className="h-4 w-4" />
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent side="right">管理员后台设置（模型/存储/学员管理）</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          )}
-
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div
-                  className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
-                    isAdmin ? 'bg-violet-100 text-violet-700' : 'bg-emerald-100 text-emerald-700'
-                  }`}
-                >
-                  {isAdmin ? <Shield className="h-4 w-4" /> : <GraduationCap className="h-4 w-4" />}
-                </div>
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                {user?.name} ({isAdmin ? '管理员' : '学员'}) · {user?.email}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">退出登录</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+        {/* 底部：用户信息 + 退出 */}
+        <div className="mt-2 flex flex-col gap-1 border-t border-border px-2.5 pt-2">
+          <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
+            <div
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                isAdmin ? 'bg-violet-100 text-violet-700' : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              {isAdmin ? <Shield className="h-3.5 w-3.5" /> : <GraduationCap className="h-3.5 w-3.5" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12px] font-medium text-foreground">{user?.name}</div>
+              <div className="text-[10px] text-muted-foreground">{isAdmin ? '管理员' : '学员'}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={logout}
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600"
+          >
+            <LogOut className="h-[18px] w-[18px] shrink-0" />
+            <span>退出登录</span>
+          </button>
         </div>
       </nav>
 
@@ -196,16 +221,16 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
       {activeDrawer !== 'none' && (
         <aside
           style={{ width: `${drawerWidth}px` }}
-          className="relative flex shrink-0 flex-col border-r border-slate-200 bg-white shadow-xs"
+          className="relative flex shrink-0 flex-col border-r border-border bg-card shadow-sm"
         >
-          <header className="flex h-11 shrink-0 items-center justify-between border-b border-slate-100 px-3">
-            <span className="text-sm font-semibold text-slate-700">
+          <header className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
+            <span className="text-sm font-semibold text-foreground">
               {activeDrawer === 'form' ? '新建章节 & 前端设置' : '课程与章节'}
             </span>
             <button
               type="button"
               onClick={() => setActiveDrawer('none')}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               title="收起侧栏"
             >
               <X className="h-4 w-4" />
@@ -221,15 +246,15 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           <div
             onMouseDown={startResize}
             title="按住左右拖动调整侧栏宽度"
-            className="group absolute top-0 right-0 z-30 flex h-full w-1.5 cursor-col-resize items-center justify-center transition-colors hover:bg-blue-400/70"
+            className="group absolute top-0 right-0 z-30 flex h-full w-1.5 cursor-col-resize items-center justify-center transition-colors hover:bg-primary/40"
           >
-            <div className="h-8 w-0.5 rounded-full bg-slate-300 group-hover:bg-white" />
+            <div className="h-8 w-0.5 rounded-full bg-border group-hover:bg-white" />
           </div>
         </aside>
       )}
 
       {/* 主工作区：占据全部剩余空间，聚焦「视频播放 + Wiki + AI 对话」 */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {Preview}
       </main>
     </div>

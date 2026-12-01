@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BiliNote 现代风格预览</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --primary: #3C77FB;
+    --primary-600: #2f5fd4;
+    --primary-light: #EAF1FF;
+    --primary-ring: #096DD9;
+    --bg: #F7F8FB;
+    --surface: #FFFFFF;
+    --surface-2: #F4F6FA;
+    --border: #E7EAF1;
+    --border-strong: #D9DEE8;
+    --text: #1A1D26;
+    --text-2: #5A6270;
+    --text-3: #9AA1AE;
+    --success: #16A34A;
+    --radius: 10px;
+    --radius-lg: 14px;
+    --shadow-sm: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06);
+    --shadow-md: 0 4px 12px rgba(16,24,40,.08), 0 2px 4px rgba(16,24,40,.04);
+    --shadow-lg: 0 12px 32px rgba(16,24,40,.12);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  code, pre { font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace; }
+
+  /* 顶部产品栏 */
+  .topbar {
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-logo {
+    width: 30px; height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #3C77FB, #5B8CFF);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 15px;
+    box-shadow: 0 2px 6px rgba(60,119,251,.35);
+  }
+  .brand-name { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
+  .brand-tag {
+    font-size: 11px; color: var(--text-3);
+    background: var(--surface-2); padding: 2px 8px; border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .search {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    color: var(--text-3); font-size: 12px;
+    min-width: 220px;
+    cursor: pointer;
+  }
+  .search kbd {
+    margin-left: auto;
+    background: #fff; border: 1px solid var(--border);
+    border-radius: 4px; padding: 1px 6px; font-size: 10px;
+    font-family: 'JetBrains Mono', monospace; color: var(--text-3);
+  }
+  .avatar {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: linear-gradient(135deg, #A78BFA, #7C5CFC);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 600; font-size: 12px;
+  }
+
+  /* 主布局 */
+  .layout { display: flex; height: calc(100vh - 52px); }
+
+  /* 左侧导航 */
+  .rail {
+    width: 208px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .rail-label {
+    font-size: 11px; color: var(--text-3);
+    padding: 8px 12px 6px;
+    letter-spacing: 0.02em;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    color: var(--text-2);
+    cursor: pointer;
+    font-weight: 500;
+    font-size: 13px;
+    position: relative;
+    transition: all .15s;
+  }
+  .nav-item:hover { background: var(--surface-2); color: var(--text); }
+  .nav-item.active {
+    background: var(--primary-light);
+    color: var(--primary);
+  }
+  .nav-item.active::before {
+    content: '';
+    position: absolute;
+    left: -10px; top: 50%;
+    transform: translateY(-50%);
+    width: 3px; height: 18px;
+    background: var(--primary);
+    border-radius: 0 3px 3px 0;
+  }
+  .nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .nav-item .badge {
+    margin-left: auto;
+    background: var(--primary);
+    color: #fff;
+    font-size: 10px; font-weight: 600;
+    border-radius: 10px;
+    padding: 1px 7px;
+  }
+  .rail-foot { margin-top: auto; }
+
+  /* 课程树 */
+  .coursetree {
+    width: 260px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .ct-header {
+    padding: 16px 14px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ct-title { display: flex; align-items: center; justify-content: space-between; }
+  .ct-course { font-weight: 600; font-size: 13px; }
+  .ct-progress { font-size: 11px; color: var(--text-3); }
+  .progressbar {
+    height: 4px; background: var(--surface-2);
+    border-radius: 2px; margin-top: 10px; overflow: hidden;
+  }
+  .progressbar > div { height: 100%; background: var(--primary); border-radius: 2px; width: 50%; }
+  .ct-list { flex: 1; overflow-y: auto; padding: 8px; }
+  .chapter { margin-bottom: 2px; }
+  .chapter-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 8px;
+    font-weight: 600; font-size: 12px; color: var(--text);
+    cursor: pointer;
+  }
+  .chapter-head:hover { background: var(--surface-2); }
+  .chev { width: 14px; height: 14px; color: var(--text-3); transition: transform .15s; }
+  .lesson {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 10px 7px 28px;
+    border-radius: 8px;
+    font-size: 12px; color: var(--text-2);
+    cursor: pointer;
+  }
+  .lesson:hover { background: var(--surface-2); }
+  .lesson.active {
+    background: var(--primary-light);
+    color: var(--primary);
+    font-weight: 500;
+  }
+  .lesson .dot { width: 16px; height: 16px; flex-shrink: 0; }
+  .lesson .dur { margin-left: auto; font-size: 11px; color: var(--text-3); }
+  .lesson.locked { opacity: .45; }
+  .sync-bar {
+    margin: 8px; padding: 9px 12px;
+    background: var(--surface-2);
+    border-radius: 8px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11px; color: var(--text-2);
+  }
+  .sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+
+  /* 主工作区 */
+  .workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  /* Tab 栏 */
+  .tabbar {
+    display: flex; align-items: center; gap: 4px;
+    padding: 8px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .tab {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 12px; font-weight: 500;
+    color: var(--text-2);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .tab:hover { background: var(--surface-2); }
+  .tab.active { background: var(--primary-light); color: var(--primary); }
+  .tab svg { width: 15px; height: 15px; }
+  .tabbar-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .icon-btn {
+    width: 30px; height: 30px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 7px; color: var(--text-2); cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--surface-2); }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  /* 内容区 */
+  .content { flex: 1; display: flex; min-height: 0; padding: 14px; gap: 14px; }
+
+  /* 左列：视频 */
+  .left-col { flex: 1.3; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .video-card {
+    background: #0B0E14;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow-md);
+    position: relative;
+  }
+  .video-stage { aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+  .slide {
+    text-align: center; color: #fff;
+    padding: 20px;
+  }
+  .slide-tag {
+    font-size: 10px; letter-spacing: 1px; color: #8B93A7;
+    text-transform: uppercase;
+  }
+  .slide-formula {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 22px; font-weight: 500;
+    margin: 12px 0;
+    color: #fff;
+  }
+  .slide-note { font-size: 12px; color: #6B7280; }
+  .video-controls {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 14px;
+    color: #9BA3B5; font-size: 12px;
+  }
+  .video-controls svg { width: 16px; height: 16px; }
+  .video-time { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .speed {
+    background: rgba(255,255,255,.1);
+    padding: 2px 8px; border-radius: 6px;
+    font-size: 11px; color: #fff;
+  }
+  .progress-track { height: 3px; background: #1F2633; }
+  .progress-fill { height: 100%; background: var(--primary); width: 43%; }
+
+  /* 信息卡 */
+  .info-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  .info-title { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+  .info-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
+  .platform-badge {
+    background: linear-gradient(135deg, #FB7299, #F05A82);
+    color: #fff; font-size: 10px; font-weight: 600;
+    padding: 2px 8px; border-radius: 5px;
+  }
+  .verified { display: flex; align-items: center; gap: 3px; color: var(--primary); font-weight: 500; }
+
+  /* 流水线 */
+  .pipeline {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  .pipe-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .pipe-title { font-weight: 600; font-size: 13px; }
+  .synced {
+    display: flex; align-items: center; gap: 4px;
+    color: var(--success); font-size: 11px; font-weight: 500;
+  }
+  .pipe-steps { display: flex; gap: 8px; margin-bottom: 12px; }
+  .pipe-step {
+    flex: 1; padding: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    text-align: center;
+  }
+  .pipe-step.done { border-color: #D1F0DB; background: #F4FBF6; }
+  .pipe-step.active { border-color: #C7D9FF; background: var(--primary-light); }
+  .pipe-step .check {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--success); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; margin-bottom: 4px;
+  }
+  .pipe-step.active .check { background: var(--primary); }
+  .pipe-step-label { font-size: 11px; color: var(--text-2); font-weight: 500; }
+  .pipe-actions { display: flex; gap: 8px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 14px; border-radius: 8px;
+    font-size: 12px; font-weight: 500; cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface); color: var(--text-2);
+    transition: all .15s;
+  }
+  .btn:hover { background: var(--surface-2); }
+  .btn-primary {
+    background: var(--primary); color: #fff; border-color: var(--primary);
+    box-shadow: 0 2px 6px rgba(60,119,251,.3);
+  }
+  .btn-primary:hover { background: var(--primary-600); }
+  .btn svg { width: 14px; height: 14px; }
+
+  /* 右列：笔记 + 聊天 */
+  .right-col { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .note-card {
+    flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .note-body { flex: 1; overflow-y: auto; padding: 20px 22px; }
+  .note-eyebrow {
+    font-size: 10px; letter-spacing: 1.5px;
+    color: var(--primary); font-weight: 600;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  .note-body h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 4px; }
+  .note-anchor { font-size: 12px; color: var(--text-3); margin-bottom: 18px; }
+  .note-anchor a { color: var(--primary); text-decoration: none; }
+  .note-body h2 {
+    font-size: 15px; font-weight: 600; margin: 18px 0 8px;
+    padding-bottom: 6px; border-bottom: 1px solid var(--border);
+  }
+  .note-body p { margin-bottom: 10px; color: var(--text); }
+  .formula-card {
+    background: var(--primary-light);
+    border: 1px solid #D6E4FF;
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin: 12px 0;
+    text-align: center;
+  }
+  .formula-card .f {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 15px; color: var(--primary-ring);
+  }
+  .formula-card .cap { font-size: 11px; color: var(--text-3); margin-top: 6px; }
+  .code-block {
+    background: #0B0E14;
+    border-radius: 8px;
+    margin: 12px 0;
+    overflow: hidden;
+  }
+  .code-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 12px;
+    color: #6B7280; font-size: 11px;
+    border-bottom: 1px solid #1F2633;
+  }
+  .code-block pre {
+    padding: 14px 16px;
+    font-size: 12px; line-height: 1.7;
+    color: #E5E7EB;
+    overflow-x: auto;
+  }
+  .code-block .kw { color: #C792EA; }
+  .code-block .fn { color: #82AAFF; }
+  .code-block .str { color: #C3E88D; }
+  .callout {
+    display: flex; gap: 10px;
+    background: var(--primary-light);
+    border-left: 3px solid var(--primary);
+    border-radius: 6px;
+    padding: 12px 14px;
+    margin: 12px 0;
+    font-size: 12px; color: #33415C;
+  }
+
+  /* 聊天面板 */
+  .chat-card {
+    height: 240px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .chat-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .chat-ai {
+    width: 24px; height: 24px; border-radius: 7px;
+    background: var(--primary);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff;
+  }
+  .chat-ai svg { width: 14px; height: 14px; }
+  .chat-title { font-weight: 600; font-size: 12px; }
+  .chat-model {
+    font-size: 10px; color: var(--text-3);
+    background: var(--surface-2); padding: 1px 6px; border-radius: 4px;
+  }
+  .chat-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg-user {
+    align-self: flex-end;
+    background: var(--primary);
+    color: #fff;
+    padding: 8px 12px;
+    border-radius: 10px 10px 3px 10px;
+    font-size: 12px; max-width: 80%;
+    box-shadow: 0 2px 5px rgba(60,119,251,.25);
+  }
+  .msg-ai {
+    align-self: flex-start;
+    display: flex; gap: 8px;
+    max-width: 85%;
+  }
+  .msg-ai .bubble {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    border-radius: 10px 10px 10px 3px;
+    font-size: 12px;
+  }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 14px 8px; }
+  .chip {
+    font-size: 11px; color: var(--primary);
+    background: var(--primary-light);
+    border: 1px solid #D6E4FF;
+    padding: 4px 10px; border-radius: 14px;
+    cursor: pointer;
+  }
+  .chat-input {
+    display: flex; align-items: center; gap: 8px;
+    margin: 0 12px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 6px 6px 6px 12px;
+    transition: border-color .15s;
+  }
+  .chat-input:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(60,119,251,.12); }
+  .chat-input input {
+    flex: 1; border: none; outline: none;
+    font-size: 12px; color: var(--text);
+    font-family: inherit; background: transparent;
+  }
+  .send-btn {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: var(--primary); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 2px 5px rgba(60,119,251,.3);
+  }
+  .send-btn svg { width: 15px; height: 15px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">
+    <div class="brand-logo">B</div>
+    <span class="brand-name">BiliNote</span>
+    <span class="brand-tag">Workspace</span>
+  </div>
+  <div class="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+    搜索课程、章节或笔记
+    <kbd>⌘ K</kbd>
+  </div>
+  <div class="avatar">A</div>
+</div>
+
+<div class="layout">
+  <!-- 左侧导航 -->
+  <div class="rail">
+    <div class="rail-label">工作台</div>
+    <div class="nav-item active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>
+      学习工作区
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      知识库
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      我的笔记
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      文档
+    </div>
+    <div class="rail-label">管理</div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.2 4.2l2.8 2.8M17 17l2.8 2.8M1 12h4M19 12h4M4.2 19.8 7 17M17 7l2.8-2.8"/></svg>
+      系统设置
+    </div>
+    <div class="nav-item rail-foot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
+      退出登录
+    </div>
+  </div>
+
+  <!-- 课程树 -->
+  <div class="coursetree">
+    <div class="ct-header">
+      <div class="ct-title">
+        <span class="ct-course">Stanford CS229 · 机器学习</span>
+      </div>
+      <div class="ct-progress">12 / 24 课时 · 50%</div>
+      <div class="progressbar"><div></div></div>
+    </div>
+    <div class="ct-list">
+      <div class="chapter">
+        <div class="chapter-head">
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
+          第 1 章 · 线性回归
+        </div>
+        <div class="lesson">
+          <svg class="dot" viewBox="0 0 24 24" fill="none" stroke="#16A34A" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>
+          1.1 监督学习概览 <span class="dur">24:15</span>
+        </div>
+        <div class="lesson active">
+          <svg class="dot" viewBox="0 0 24 24" fill="none" stroke="#3C77FB" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg>
+          1.2 代价函数与梯度下降 <span class="dur">32:40</span>
+        </div>
+        <div class="lesson">
+          <svg class="dot" viewBox="0 0 24 24" fill="none" stroke="#9AA1AE" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>
+          1.3 正规方程与矩阵 <span class="dur">28:10</span>
+        </div>
+      </div>
+      <div class="chapter">
+        <div class="chapter-head">
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
+          第 2 章 · 分类与逻辑回归
+        </div>
+        <div class="lesson locked">
+          <svg class="dot" viewBox="0 0 24 24" fill="none" stroke="#9AA1AE" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          2.1 逻辑回归与优势比
+        </div>
+      </div>
+      <div class="chapter">
+        <div class="chapter-head">
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
+          第 3 章 · 正则化与深度学习
+        </div>
+        <div class="lesson locked">
+          <svg class="dot" viewBox="0 0 24 24" fill="none" stroke="#9AA1AE" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          3.1 正则化
+        </div>
+      </div>
+    </div>
+    <div class="sync-bar">
+      <span class="sync-dot"></span>
+      云端自动同步已开启
+    </div>
+  </div>
+
+  <!-- 主工作区 -->
+  <div class="workspace">
+    <div class="tabbar">
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        配套 PDF
+      </div>
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.3c1.8-1.2 3-3.3 3-5.7a7 7 0 0 0-7-7z"/></svg>
+        思维导图
+      </div>
+      <div class="tab active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        笔记正文
+      </div>
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        AI 对话
+      </div>
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+        评论
+      </div>
+      <div class="tabbar-right">
+        <div class="icon-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </div>
+        <div class="icon-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="content">
+      <!-- 左列 -->
+      <div class="left-col">
+        <div class="video-card">
+          <div class="video-stage">
+            <div class="slide">
+              <div class="slide-tag">CS229 · Lecture 1.2</div>
+              <div class="slide-formula">θⱼ := θⱼ − α · ∇J(θ)</div>
+              <div class="slide-note">梯度下降更新规则 · Slide 14 / 42</div>
+            </div>
+          </div>
+          <div class="progress-track"><div class="progress-fill"></div></div>
+          <div class="video-controls">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+            <div class="video-time">
+              14:22 / 32:40
+              <span class="speed">1.5x</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="info-card">
+          <div class="info-title">CS229 · Lecture 1.2 — 代价函数、批量梯度下降与收敛</div>
+          <div class="info-meta">
+            <span class="platform-badge">哔哩哔哩</span>
+            <span class="verified">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 7.7l5.4-.8z"/></svg>
+              Stanford Online
+            </span>
+            <span>248.6K 次观看</span>
+            <span>·</span>
+            <span>2023年10月</span>
+          </div>
+        </div>
+
+        <div class="pipeline">
+          <div class="pipe-head">
+            <span class="pipe-title">AI 笔记生成流水线</span>
+            <span class="synced">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>
+              2 分钟前已同步
+            </span>
+          </div>
+          <div class="pipe-steps">
+            <div class="pipe-step done"><span class="check">✓</span><div class="pipe-step-label">音频提取</div></div>
+            <div class="pipe-step done"><span class="check">✓</span><div class="pipe-step-label">语音转写</div></div>
+            <div class="pipe-step done"><span class="check">✓</span><div class="pipe-step-label">LLM 结构化</div></div>
+            <div class="pipe-step active"><span class="check">✓</span><div class="pipe-step-label">同步完成</div></div>
+          </div>
+          <div class="pipe-actions">
+            <button class="btn">重新分析</button>
+            <button class="btn">同步视频</button>
+            <button class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+              导出笔记 .md
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右列 -->
+      <div class="right-col">
+        <div class="note-card">
+          <div class="note-body">
+            <div class="note-eyebrow">BiliNote 结构化笔记</div>
+            <h1>Lecture 1.2: 代价函数与批量梯度下降</h1>
+            <div class="note-anchor">时间戳锚点 <a href="#">14:22</a> · 作者 Stanford CS229 自动转写</div>
+
+            <h2>1. 线性假设表示</h2>
+            <p>我们定义假设函数 <code>h_θ(x)</code> 由权重 <code>θ ∈ ℝⁿ⁺¹</code> 参数化，用于预测连续目标变量。</p>
+
+            <div class="formula-card">
+              <div class="f">J(θ) = (1/2m) Σᵢ₌₁ᵐ ( h_θ(x⁽ⁱ⁾) − y⁽ⁱ⁾ )²</div>
+              <div class="cap">公式 (1.2)：均方误差代价函数</div>
+            </div>
+
+            <h2>2. 梯度下降算法实现</h2>
+            <div class="code-block">
+              <div class="code-head">
+                <span>gradient_descent.py</span>
+                <span>复制</span>
+              </div>
+              <pre><span class="kw">def</span> <span class="fn">gradient_descent</span>(X, y, theta, alpha, num_iters):
+    m = len(y)
+    <span class="kw">for</span> _ <span class="kw">in</span> range(num_iters):
+        hypothesis = np.dot(X, theta)
+        loss = hypothesis - y
+        gradient = np.dot(X.T, loss) / m
+        theta = theta - alpha * gradient
+    <span class="kw">return</span> theta</pre>
+            </div>
+
+            <div class="callout">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#3C77FB" stroke-width="2" width="16" height="16" style="flex-shrink:0;margin-top:2px;"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+              <span>关键要点：学习率 α 必须谨慎选择，以避免发散，同时保证及时收敛。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-card">
+          <div class="chat-head">
+            <div class="chat-ai">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a5 5 0 0 1 5 5v3a5 5 0 0 1-10 0V7a5 5 0 0 1 5-5z"/><path d="M12 20a3 3 0 0 0 3-3"/></svg>
+            </div>
+            <span class="chat-title">BiliNote AI 助手</span>
+            <span class="chat-model">Claude 3.5 Sonnet</span>
+          </div>
+          <div class="chat-body">
+            <div class="msg-user">为什么代价函数 J(θ) 里有 1/2 这个系数？</div>
+            <div class="msg-ai">
+              <div class="bubble">1/2 是数学上的便利！当我们对 J(θ) 求关于 θⱼ 的偏导时，平方误差的 2 次方会与 1/2 抵消，从而简化梯度更新公式，同时不改变最小值的位置。</div>
+            </div>
+          </div>
+          <div class="chips">
+            <span class="chip">总结本节</span>
+            <span class="chip">解释第 6 行代码</span>
+            <span class="chip">生成闪卡</span>
+          </div>
+          <div class="chat-input">
+            <input placeholder="就当前时间戳（14:22）提问…">
+            <div class="send-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

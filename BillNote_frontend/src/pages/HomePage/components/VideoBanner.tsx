@@ -29,7 +29,7 @@ export default function VideoBanner({ audioMeta, videoUrl }: VideoBannerProps) {
   const originalUrl = videoUrl || audioMeta.raw_info?.webpage_url || ''
 
   return (
-    <div className="relative mb-4 overflow-hidden rounded-lg">
+    <div className="relative mb-4 overflow-hidden rounded-xl shadow-sm">
       {/* 模糊背景封面 */}
       <div className="absolute inset-0">
         {coverUrl ? (

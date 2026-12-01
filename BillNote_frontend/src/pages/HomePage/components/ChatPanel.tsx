@@ -112,7 +112,7 @@ function AiAvatar() {
 
 function UserAvatar() {
   return (
-    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500 text-white">
+    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-white">
       <UserRound className="h-4 w-4" />
     </div>
   )
@@ -690,8 +690,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                     <div
                       className={
                         isUser
-                          ? 'rounded-2xl rounded-tr-sm bg-blue-500 px-3 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words'
-                          : 'rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-neutral-800 shadow-2xs'
+                          ? 'rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words shadow-sm shadow-primary/25'
+                          : 'rounded-2xl rounded-tl-sm border border-border bg-card px-3.5 py-2 text-foreground shadow-sm'
                       }
                     >
                       {isUser ? (
