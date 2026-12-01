@@ -32,9 +32,10 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    Request,
     UploadFile,
 )
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from openai import OpenAI
 from pypdf import PdfReader
@@ -129,6 +130,12 @@ def _create_job(course: str, filename: str) -> str:
         _ingest_jobs.insert(0, job)
         del _ingest_jobs[30:]
     return job_id
+
+
+def list_all_ingest_jobs() -> list[dict]:
+    """返回全部课程的 Wiki 摄入任务快照（供统一任务进度中心聚合）。"""
+    with _jobs_lock:
+        return [dict(j) for j in _ingest_jobs]
 
 
 def _update_job(job_id: str, **kwargs) -> None:
@@ -263,6 +270,7 @@ def bg_ingest_doc(
     course: str = "kcsm",
     job_id: Optional[str] = None,
     source_tags: tuple[str, ...] = ("courseware",),
+    force: bool = False,
 ) -> None:
     """摄入算子：把原始课件（及关联视频笔记）编译成结构化双链 Wiki 词条。"""
     started = time.time()
@@ -313,6 +321,7 @@ def bg_ingest_doc(
                 source_tags=source_tags,
                 progress=_progress,
                 should_continue=_should_continue,
+                force=force,
             )
             _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...")
             if job_id:
@@ -412,6 +421,81 @@ class WikiMigrateReq(BaseModel):
 class WikiSchemaReq(BaseModel):
     content: str = ""
     course: str = "kcsm"
+
+
+class WikiIngestStagedReq(BaseModel):
+    course: str = "kcsm"
+    filenames: list[str] = Field(..., min_length=1)
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+    video_context: str = ""
+    force: bool = False
+
+
+@router.post("/wiki/upload-raw")
+async def upload_raw_courseware(
+    files: list[UploadFile] = File(...),
+    course: str = Form(default="kcsm"),
+    _admin: dict = Depends(require_admin_dep),
+):
+    """仅上传原始课件到 raw/ 暂存，不触发 LLM Wiki 摄入（供批量整理后统一触发）。"""
+    paths = _wiki_paths(course)
+    uploaded: list[str] = []
+    for f in files:
+        name = Path(f.filename or "").name
+        if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
+            raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
+        dest = (paths.raw_dir / name).resolve()
+        if dest.parent != paths.raw_dir.resolve():
+            raise HTTPException(400, f"非法文件名: {name}")
+        dest.write_bytes(await f.read())
+        uploaded.append(name)
+    return {"uploaded": uploaded, "course": course}
+
+
+@router.post("/wiki/ingest-staged")
+def ingest_staged_courseware(
+    req: WikiIngestStagedReq,
+    bg: BackgroundTasks,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """对已暂存在 raw/ 中的课件按需启动 LLM Wiki 后台摄入任务。"""
+    resolve_llm(req.provider_id, req.model_name, role="compile")
+    paths = _wiki_paths(req.course)
+    raw_root = paths.raw_dir.resolve()
+
+    resolved_targets: list[tuple[str, Path]] = []
+    for raw_name in req.filenames:
+        safe_name = Path(raw_name or "").name
+        if not safe_name:
+            raise HTTPException(400, "课件文件名不能为空")
+        p = (paths.raw_dir / safe_name).resolve()
+        if p.parent != raw_root or not p.exists() or not p.is_file():
+            raise HTTPException(404, f"原始课件不存在: {safe_name}")
+        resolved_targets.append((safe_name, p))
+
+    ingesting: list[str] = []
+    job_ids: list[str] = []
+    for safe_name, p in resolved_targets:
+        job_id = _create_job(req.course, safe_name)
+        _update_job(job_id, stage="parsing", progress=20, message=f"正在解析暂存课件《{safe_name}》...")
+        parsed_text = parse_courseware(p)
+        bg.add_task(
+            bg_ingest_doc,
+            safe_name,
+            parsed_text,
+            req.provider_id,
+            req.model_name,
+            req.video_context,
+            req.course,
+            job_id,
+            ("courseware",),
+            req.force,
+        )
+        ingesting.append(safe_name)
+        job_ids.append(job_id)
+
+    return {"course": req.course, "job_ids": job_ids, "ingesting": ingesting}
 
 
 @router.post("/wiki/ingest")
@@ -929,21 +1013,115 @@ def get_page(slug: str, course: str = Query(default="kcsm")):
     }
 
 
+def _parse_byte_range(range_header: str, file_size: int) -> Optional[tuple[int, int]]:
+    """解析单段 HTTP Range 头（bytes=start-end / bytes=start- / bytes=-suffix）。"""
+    if not range_header or not range_header.strip().lower().startswith("bytes="):
+        return None
+    spec = range_header.strip()[6:].split(",", 1)[0].strip()
+    if "-" not in spec:
+        return None
+    start_str, end_str = spec.split("-", 1)
+    start_str = start_str.strip()
+    end_str = end_str.strip()
+    if file_size <= 0:
+        return (-1, -1)
+    try:
+        if start_str == "":
+            # suffix range: bytes=-500
+            suffix_len = int(end_str)
+            if suffix_len <= 0:
+                return (-1, -1)
+            start = max(0, file_size - suffix_len)
+            end = file_size - 1
+        else:
+            start = int(start_str)
+            end = int(end_str) if end_str else (file_size - 1)
+            if start < 0 or start >= file_size:
+                return (-1, -1)
+            end = min(end, file_size - 1)
+            if end < start:
+                return (-1, -1)
+        return (start, end)
+    except ValueError:
+        return (-1, -1)
+
+
+def _iter_file_range(path: Path, start: int, end: int, chunk_size: int = 65536):
+    remaining = end - start + 1
+    with open(path, "rb") as f:
+        f.seek(start)
+        while remaining > 0:
+            chunk = f.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
 @router.get("/wiki/raw/{filename}")
-def get_raw_file(filename: str, course: str = Query(default="kcsm")):
-    """在线预览或下载 raw/ 中的原始课件（PDF 默认 inline 内嵌预览）"""
+def get_raw_file(filename: str, request: Request, course: str = Query(default="kcsm")):
+    """在线预览或下载 raw/ 中的原始课件，完整支持 HTTP Range (206) 流式首屏加载。"""
     paths = _wiki_paths(course)
     safe_name = Path(filename).name
     p = (paths.raw_dir / safe_name).resolve()
     if not p.exists() or p.parent != paths.raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
+
     media_type, _ = mimetypes.guess_type(str(p))
     if p.suffix.lower() == ".pdf":
         media_type = "application/pdf"
-    return FileResponse(
-        path=str(p),
-        media_type=media_type or "application/octet-stream",
-        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(safe_name)}"},
+    media_type = media_type or "application/octet-stream"
+
+    stat = p.stat()
+    file_size = stat.st_size
+    etag = f'"{stat.st_mtime_ns:x}-{file_size:x}"'
+    disposition = f"inline; filename*=UTF-8''{quote(safe_name)}"
+
+    common_headers = {
+        "Accept-Ranges": "bytes",
+        "ETag": etag,
+        "Cache-Control": "public, max-age=3600",
+        "Content-Disposition": disposition,
+    }
+
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match and if_none_match.strip() == etag:
+        return Response(status_code=304, headers=common_headers)
+
+    range_header = request.headers.get("range")
+    if range_header:
+        parsed = _parse_byte_range(range_header, file_size)
+        if parsed is not None:
+            start, end = parsed
+            if start < 0 or end < start:
+                return Response(
+                    status_code=416,
+                    headers={**common_headers, "Content-Range": f"bytes */{file_size}"},
+                )
+            content_length = end - start + 1
+            headers = {
+                **common_headers,
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Content-Length": str(content_length),
+            }
+            return StreamingResponse(
+                _iter_file_range(p, start, end),
+                status_code=206,
+                media_type=media_type,
+                headers=headers,
+            )
+
+    headers = {
+        **common_headers,
+        "Content-Length": str(file_size),
+    }
+    if file_size == 0:
+        return Response(content=b"", status_code=200, media_type=media_type, headers=headers)
+    return StreamingResponse(
+        _iter_file_range(p, 0, file_size - 1),
+        status_code=200,
+        media_type=media_type,
+        headers=headers,
     )
 
 

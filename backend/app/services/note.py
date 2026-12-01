@@ -211,7 +211,37 @@ class NoteGenerator:
                     task_id=task_id,
                 )
 
-            # 3. GPT 总结
+            # 3.5 自动 AI 字幕纠错与 WebVTT 挂载（失败不影响笔记生成主流程）
+            if task_id and transcript and transcript.segments:
+                try:
+                    self._update_status(task_id, TaskStatus.TRANSCRIBING, message="正在 AI 修复字幕并生成 WebVTT...")
+                    from app.services.subtitle_service import repair_subtitles_with_ai
+
+                    sub_res = repair_subtitles_with_ai(
+                        task_id=task_id,
+                        segments=transcript.segments,
+                        provider_id=provider_id,
+                        model_name=model_name,
+                    )
+                    repaired_segs = sub_res.get("segments") or []
+                    if sub_res.get("repaired") and repaired_segs:
+                        transcript = TranscriptResult(
+                            language=transcript.language,
+                            full_text=" ".join(s["text"] for s in repaired_segs),
+                            segments=[
+                                TranscriptSegment(
+                                    start=float(s["start"]),
+                                    end=float(s["end"]),
+                                    text=str(s["text"]),
+                                )
+                                for s in repaired_segs
+                            ],
+                            raw=transcript.raw,
+                        )
+                except Exception as sub_exc:
+                    logger.warning(f"AI 字幕修复/VTT 生成跳过（不影响笔记）: {sub_exc}")
+
+            # 4. GPT 总结
             _check_pause(TaskStatus.SUMMARIZING)
             markdown = self._summarize_text(
                 audio_meta=audio_meta,

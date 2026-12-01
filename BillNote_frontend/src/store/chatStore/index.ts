@@ -24,6 +24,7 @@ export interface ChatSession {
   title: string
   createdAt: number
   updatedAt: number
+  pinned?: boolean
   messages: ChatMessage[]
 }
 
@@ -37,6 +38,7 @@ interface ChatState {
   createSession: (taskId: string, courseId?: string) => string
   switchSession: (taskId: string, sessionId: string) => void
   renameSession: (sessionId: string, title: string) => void
+  togglePinSession: (taskId: string, sessionId: string) => void
   deleteSession: (taskId: string, sessionId: string) => void
   clearChat: (taskId: string) => void
   addMessage: (
@@ -112,10 +114,37 @@ export function migrateChatStateV1(persisted: any): Pick<
       title: _titleFromMessages(messages),
       createdAt: now,
       updatedAt: now,
+      pinned: false,
       messages,
     }
     activeSessionByTask[taskId] = sessionId
   }
+  return { sessions, activeSessionByTask }
+}
+
+/**
+ * v2 → v3 迁移：为已有会话补齐可选 `pinned` 字段，完整保留所有历史会话与消息。
+ * 导出为纯函数，不读 store、不产生副作用。
+ */
+export function migrateChatStateV2ToV3(persisted: any): Pick<
+  ChatState,
+  'sessions' | 'activeSessionByTask'
+> {
+  const rawSessions = persisted?.sessions
+  const sessions: Record<string, ChatSession> = {}
+  if (rawSessions && typeof rawSessions === 'object') {
+    for (const [id, s] of Object.entries<any>(rawSessions)) {
+      if (!s || typeof s !== 'object') continue
+      sessions[id] = {
+        ...s,
+        pinned: Boolean(s.pinned),
+      }
+    }
+  }
+  const activeSessionByTask: Record<string, string> =
+    persisted?.activeSessionByTask && typeof persisted.activeSessionByTask === 'object'
+      ? { ...persisted.activeSessionByTask }
+      : {}
   return { sessions, activeSessionByTask }
 }
 
@@ -188,6 +217,18 @@ export const useChatStore = create<ChatState>()(
             sessions: {
               ...state.sessions,
               [sessionId]: { ...s, title: clean || DEFAULT_TITLE, updatedAt: Date.now() },
+            },
+          }
+        }),
+
+      togglePinSession: (_taskId, sessionId) =>
+        set(state => {
+          const s = state.sessions[sessionId]
+          if (!s) return state
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: { ...s, pinned: !s.pinned },
             },
           }
         }),
@@ -280,11 +321,17 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: 'bilinote-chat-storage',
-      version: 2,
+      version: 3,
       migrate: (persisted: any, version: number): ChatState => {
-        // v1 = 单章节一个数组（chatHistory）；v2 = 多会话
-        if (!version || version < 2) return migrateChatStateV1(persisted) as ChatState
-        return persisted as ChatState
+        // v1 = 单章节一个数组（chatHistory）；v2 = 多会话；v3 = 会话置顶（pinned）
+        let state = persisted
+        if (!version || version < 2) {
+          state = migrateChatStateV1(state)
+        }
+        if (!version || version < 3) {
+          state = migrateChatStateV2ToV3(state)
+        }
+        return state as ChatState
       },
     },
   ),

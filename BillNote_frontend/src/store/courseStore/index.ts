@@ -7,6 +7,12 @@ export interface CourseItem {
   createdAt?: number
 }
 
+export interface StagedVideoItem {
+  url: string
+  name: string
+  platform: string
+}
+
 export type SortMode = 'manual' | 'name_asc' | 'name_desc' | 'time_asc' | 'time_desc'
 
 export function extractChapterName(task: any): string {
@@ -79,13 +85,69 @@ export function sortChapters<T extends { id: string; createdAt?: string }>(
   return list
 }
 
+function buildLegacyPdfMap(pdfsMap: Record<string, string[]>): Record<string, string> {
+  const legacy: Record<string, string> = {}
+  for (const [tid, list] of Object.entries(pdfsMap)) {
+    if (Array.isArray(list) && list.length > 0 && list[0]) {
+      legacy[tid] = list[0]
+    }
+  }
+  return legacy
+}
+
+function normalizeChapterPdfsMap(
+  rawPdfsMap: Record<string, string[]> | undefined,
+  rawLegacyMap: Record<string, string> | undefined,
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {}
+  if (rawPdfsMap && typeof rawPdfsMap === 'object') {
+    for (const [tid, list] of Object.entries(rawPdfsMap)) {
+      if (Array.isArray(list)) {
+        const cleaned = Array.from(new Set(list.filter(Boolean)))
+        if (cleaned.length > 0) result[tid] = cleaned
+      }
+    }
+  }
+  if (rawLegacyMap && typeof rawLegacyMap === 'object') {
+    for (const [tid, fn] of Object.entries(rawLegacyMap)) {
+      if (!fn) continue
+      const existing = result[tid] || []
+      if (!existing.includes(fn)) {
+        result[tid] = [fn, ...existing]
+      }
+    }
+  }
+  return result
+}
+
+export function migrateCourseStateV1(persistedState: any): any {
+  if (!persistedState || typeof persistedState !== 'object') return persistedState
+  const chapterPdfsMap = normalizeChapterPdfsMap(
+    persistedState.chapterPdfsMap,
+    persistedState.chapterPdfMap,
+  )
+  return {
+    ...persistedState,
+    chapterPdfsMap,
+    chapterPdfMap: buildLegacyPdfMap(chapterPdfsMap),
+    stagedVideos: persistedState.stagedVideos || {},
+    stagedCourseware: persistedState.stagedCourseware || {},
+  }
+}
+
 interface CourseState {
   courses: CourseItem[]
   activeCourseId: string
   /** taskId -> courseId */
   taskCourseMap: Record<string, string>
-  /** taskId -> raw filename (e.g. "01-迁移信息搜集.pdf") */
+  /** Legacy single-file map: taskId -> primary raw filename (kept in sync with chapterPdfsMap) */
   chapterPdfMap: Record<string, string>
+  /** N:M map: taskId -> raw filenames[] (1 video -> many PDFs, 1 PDF -> many videos) */
+  chapterPdfsMap: Record<string, string[]>
+  /** Course staging cache: courseId -> uploaded videos waiting for「生成课程」 */
+  stagedVideos: Record<string, StagedVideoItem[]>
+  /** Course staging cache: courseId -> uploaded raw courseware filenames waiting for「生成课程」 */
+  stagedCourseware: Record<string, string[]>
   /** 视频笔记生成完成后自动入库 Wiki（默认开启） */
   autoIngestToWiki: boolean
   /** 课程排序方式 */
@@ -99,10 +161,23 @@ interface CourseState {
   removeCourse: (id: string) => void
   setActiveCourse: (id: string) => void
   assignTaskToCourse: (taskId: string, courseId: string) => void
+  /** Append deduplicated filename to taskId's bound courseware list */
   bindChapterPdf: (taskId: string, filename: string) => void
-  unbindChapterPdf: (taskId: string) => void
-  /** 用后端返回的绑定表整体覆盖（任务启动时水合） */
-  hydrateChapterPdfMap: (map: Record<string, string>) => void
+  /** Remove a specific filename from taskId, or all if filename is omitted */
+  unbindChapterPdf: (taskId: string, filename?: string) => void
+  /** Bind one courseware filename to multiple video chapters (1 -> N) */
+  bindPdfToChapters: (filename: string, taskIds: string[]) => void
+  /** Get all courseware filenames bound to a video chapter */
+  getChapterPdfs: (taskId: string) => string[]
+  /** 用后端返回的绑定表水合本地状态（兼容单文件与多文件） */
+  hydrateChapterPdfMap: (map: Record<string, string | string[]>) => void
+
+  addStagedVideo: (courseId: string, video: StagedVideoItem) => void
+  removeStagedVideo: (courseId: string, indexOrUrl: number | string) => void
+  addStagedCourseware: (courseId: string, filename: string) => void
+  removeStagedCourseware: (courseId: string, filename: string) => void
+  clearCourseStaging: (courseId: string) => void
+
   setAutoIngestToWiki: (enabled: boolean) => void
   setCourseSortMode: (mode: SortMode) => void
   setChapterSortMode: (mode: SortMode) => void
@@ -115,6 +190,10 @@ interface CourseState {
     dir: 'up' | 'down',
     currentOrderedIds: string[],
   ) => void
+  /** Clear all courses/bindings/staging back to default course (for KB clear / init) */
+  resetAllCourseData: () => void
+  /** Restore courses & bindings from backup client_state snapshot */
+  restoreClientCourseState: (snapshot: Partial<CourseState>) => void
 }
 
 const DEFAULT_COURSE: CourseItem = { id: 'kcsm', name: 'KCSM', createdAt: 1 }
@@ -126,6 +205,9 @@ export const useCourseStore = create<CourseState>()(
       activeCourseId: DEFAULT_COURSE.id,
       taskCourseMap: {},
       chapterPdfMap: {},
+      chapterPdfsMap: {},
+      stagedVideos: {},
+      stagedCourseware: {},
       autoIngestToWiki: true,
       courseSortMode: 'manual',
       chapterSortMode: 'name_asc',
@@ -156,12 +238,16 @@ export const useCourseStore = create<CourseState>()(
           for (const [tid, cid] of Object.entries(state.taskCourseMap)) {
             nextMap[tid] = cid === id ? fallbackId : cid
           }
-          const { [id]: _, ...nextManual } = state.manualChapterOrder
+          const { [id]: _m, ...nextManual } = state.manualChapterOrder
+          const { [id]: _sv, ...nextStagedVideos } = state.stagedVideos
+          const { [id]: _sc, ...nextStagedCourseware } = state.stagedCourseware
           return {
             courses: remaining,
             activeCourseId: state.activeCourseId === id ? fallbackId : state.activeCourseId,
             taskCourseMap: nextMap,
             manualChapterOrder: nextManual,
+            stagedVideos: nextStagedVideos,
+            stagedCourseware: nextStagedCourseware,
           }
         })
       },
@@ -173,18 +259,160 @@ export const useCourseStore = create<CourseState>()(
           taskCourseMap: { ...state.taskCourseMap, [taskId]: courseId },
         })),
 
-      bindChapterPdf: (taskId: string, filename: string) =>
-        set(state => ({
-          chapterPdfMap: { ...state.chapterPdfMap, [taskId]: filename },
-        })),
-
-      unbindChapterPdf: (taskId: string) =>
+      bindChapterPdf: (taskId: string, filename: string) => {
+        if (!taskId || !filename) return
         set(state => {
-          const { [taskId]: _, ...rest } = state.chapterPdfMap
-          return { chapterPdfMap: rest }
-        }),
+          const prevList =
+            state.chapterPdfsMap[taskId] ||
+            (state.chapterPdfMap[taskId] ? [state.chapterPdfMap[taskId]] : [])
+          const nextList = prevList.includes(filename) ? prevList : [...prevList, filename]
+          const nextPdfsMap = { ...state.chapterPdfsMap, [taskId]: nextList }
+          return {
+            chapterPdfsMap: nextPdfsMap,
+            chapterPdfMap: { ...state.chapterPdfMap, [taskId]: nextList[0] },
+          }
+        })
+      },
 
-      hydrateChapterPdfMap: (map: Record<string, string>) => set({ chapterPdfMap: map }),
+      unbindChapterPdf: (taskId: string, filename?: string) => {
+        if (!taskId) return
+        set(state => {
+          const prevList =
+            state.chapterPdfsMap[taskId] ||
+            (state.chapterPdfMap[taskId] ? [state.chapterPdfMap[taskId]] : [])
+          const nextList = filename ? prevList.filter(f => f !== filename) : []
+          const nextPdfsMap = { ...state.chapterPdfsMap }
+          const nextLegacy = { ...state.chapterPdfMap }
+          if (nextList.length === 0) {
+            delete nextPdfsMap[taskId]
+            delete nextLegacy[taskId]
+          } else {
+            nextPdfsMap[taskId] = nextList
+            nextLegacy[taskId] = nextList[0]
+          }
+          return {
+            chapterPdfsMap: nextPdfsMap,
+            chapterPdfMap: nextLegacy,
+          }
+        })
+      },
+
+      bindPdfToChapters: (filename: string, taskIds: string[]) => {
+        if (!filename || !Array.isArray(taskIds) || taskIds.length === 0) return
+        set(state => {
+          const nextPdfsMap = { ...state.chapterPdfsMap }
+          const nextLegacy = { ...state.chapterPdfMap }
+          for (const taskId of taskIds) {
+            if (!taskId) continue
+            const prevList =
+              nextPdfsMap[taskId] || (nextLegacy[taskId] ? [nextLegacy[taskId]] : [])
+            const nextList = prevList.includes(filename) ? prevList : [...prevList, filename]
+            nextPdfsMap[taskId] = nextList
+            nextLegacy[taskId] = nextList[0]
+          }
+          return {
+            chapterPdfsMap: nextPdfsMap,
+            chapterPdfMap: nextLegacy,
+          }
+        })
+      },
+
+      getChapterPdfs: (taskId: string) => {
+        const state = get()
+        const list = state.chapterPdfsMap[taskId]
+        if (Array.isArray(list) && list.length > 0) return list
+        const single = state.chapterPdfMap[taskId]
+        return single ? [single] : []
+      },
+
+      hydrateChapterPdfMap: (map: Record<string, string | string[]>) => {
+        set(state => {
+          const nextPdfsMap: Record<string, string[]> = { ...state.chapterPdfsMap }
+          for (const [tid, val] of Object.entries(map || {})) {
+            const incoming = Array.isArray(val) ? val.filter(Boolean) : val ? [val] : []
+            if (incoming.length === 0) continue
+            const existing = nextPdfsMap[tid] || []
+            const merged = Array.from(new Set([...incoming, ...existing]))
+            nextPdfsMap[tid] = merged
+          }
+          return {
+            chapterPdfsMap: nextPdfsMap,
+            chapterPdfMap: buildLegacyPdfMap(nextPdfsMap),
+          }
+        })
+      },
+
+      addStagedVideo: (courseId: string, video: StagedVideoItem) => {
+        if (!courseId || !video?.url) return
+        set(state => {
+          const prev = state.stagedVideos[courseId] || []
+          if (prev.some(v => v.url === video.url)) return state
+          return {
+            stagedVideos: {
+              ...state.stagedVideos,
+              [courseId]: [...prev, video],
+            },
+          }
+        })
+      },
+
+      removeStagedVideo: (courseId: string, indexOrUrl: number | string) => {
+        if (!courseId) return
+        set(state => {
+          const prev = state.stagedVideos[courseId] || []
+          const next =
+            typeof indexOrUrl === 'number'
+              ? prev.filter((_, idx) => idx !== indexOrUrl)
+              : prev.filter(v => v.url !== indexOrUrl)
+          return {
+            stagedVideos: {
+              ...state.stagedVideos,
+              [courseId]: next,
+            },
+          }
+        })
+      },
+
+      addStagedCourseware: (courseId: string, filename: string) => {
+        if (!courseId || !filename) return
+        set(state => {
+          const prev = state.stagedCourseware[courseId] || []
+          if (prev.includes(filename)) return state
+          return {
+            stagedCourseware: {
+              ...state.stagedCourseware,
+              [courseId]: [...prev, filename],
+            },
+          }
+        })
+      },
+
+      removeStagedCourseware: (courseId: string, filename: string) => {
+        if (!courseId) return
+        set(state => {
+          const prev = state.stagedCourseware[courseId] || []
+          return {
+            stagedCourseware: {
+              ...state.stagedCourseware,
+              [courseId]: prev.filter(f => f !== filename),
+            },
+          }
+        })
+      },
+
+      clearCourseStaging: (courseId: string) => {
+        if (!courseId) return
+        set(state => {
+          const nextVideos = { ...state.stagedVideos }
+          const nextCourseware = { ...state.stagedCourseware }
+          delete nextVideos[courseId]
+          delete nextCourseware[courseId]
+          return {
+            stagedVideos: nextVideos,
+            stagedCourseware: nextCourseware,
+          }
+        })
+      },
 
       setAutoIngestToWiki: (enabled: boolean) => set({ autoIngestToWiki: enabled }),
 
@@ -208,9 +436,9 @@ export const useCourseStore = create<CourseState>()(
       moveCourse: (courseId: string, dir: 'up' | 'down', visibleOrderedIds?: string[]) => {
         set(state => {
           const base = visibleOrderedIds
-            ? visibleOrderedIds
+            ? (visibleOrderedIds
                 .map(id => state.courses.find(c => c.id === id))
-                .filter(Boolean) as CourseItem[]
+                .filter(Boolean) as CourseItem[])
             : sortCourses(state.courses, state.courseSortMode)
           const idx = base.findIndex(c => c.id === courseId)
           const target = dir === 'up' ? idx - 1 : idx + 1
@@ -250,7 +478,54 @@ export const useCourseStore = create<CourseState>()(
           },
         }))
       },
+
+      resetAllCourseData: () =>
+        set({
+          courses: [DEFAULT_COURSE],
+          activeCourseId: DEFAULT_COURSE.id,
+          taskCourseMap: {},
+          chapterPdfMap: {},
+          chapterPdfsMap: {},
+          stagedVideos: {},
+          stagedCourseware: {},
+          manualChapterOrder: {},
+        }),
+
+      restoreClientCourseState: (snapshot: Partial<CourseState>) => {
+        if (!snapshot || typeof snapshot !== 'object') return
+        const nextPdfsMap = normalizeChapterPdfsMap(
+          snapshot.chapterPdfsMap,
+          snapshot.chapterPdfMap,
+        )
+        const nextCourses =
+          Array.isArray(snapshot.courses) && snapshot.courses.length > 0
+            ? snapshot.courses
+            : [DEFAULT_COURSE]
+        const nextActive =
+          snapshot.activeCourseId && nextCourses.some(c => c.id === snapshot.activeCourseId)
+            ? snapshot.activeCourseId
+            : nextCourses[0].id
+        set({
+          courses: nextCourses,
+          activeCourseId: nextActive,
+          taskCourseMap: snapshot.taskCourseMap || {},
+          chapterPdfsMap: nextPdfsMap,
+          chapterPdfMap: buildLegacyPdfMap(nextPdfsMap),
+          stagedVideos: {},
+          stagedCourseware: {},
+          manualChapterOrder: snapshot.manualChapterOrder || {},
+        })
+      },
     }),
-    { name: 'bilinote-course-storage' },
+    {
+      name: 'bilinote-course-storage',
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
+        if (version < 2) {
+          return migrateCourseStateV1(persistedState)
+        }
+        return migrateCourseStateV1(persistedState)
+      },
+    },
   ),
 )

@@ -849,8 +849,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       <div className="flex h-screen w-full flex-col items-center justify-center space-y-3 text-neutral-500">
         <Idle />
         <div className="text-center">
-          <p className="text-lg font-bold">输入视频链接并点击"生成笔记"</p>
-          <p className="mt-2 text-xs text-neutral-500">支持哔哩哔哩、YouTube 、抖音等视频平台</p>
+          <p className="text-lg font-bold">上传视频/课件或输入链接并点击"生成课程"</p>
+          <p className="mt-2 text-xs text-neutral-500">支持本地课程批量上传及哔哩哔哩、YouTube、抖音等视频平台</p>
         </div>
       </div>
     )

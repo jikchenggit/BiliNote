@@ -667,23 +667,26 @@ def ingest_source(
     progress: ProgressFn | None = None,
     should_continue: Callable[[], bool] | None = None,
     detect_contradictions: bool = True,
+    force: bool = False,
 ) -> IngestResult:
     """
     把一份原始课件摄入 Wiki。
 
     `should_continue` 返回 False 时中止（用于暂停/取消）。
+    `force=True` 时跳过内容哈希去重，强制重新摄入。
     """
     result = IngestResult()
     today = today_str()
     system_prompt = build_system_prompt(schema_text)
     content_hash = compute_content_hash(content)
 
-    existing_source = _find_existing_source_page(store, content_hash)
-    if existing_source is not None:
-        result.skipped = True
-        result.reason = "该课件内容已摄入（内容哈希一致）"
-        result.source_page = existing_source.rel_path
-        return result
+    if not force:
+        existing_source = _find_existing_source_page(store, content_hash)
+        if existing_source is not None:
+            result.skipped = True
+            result.reason = "该课件内容已摄入（内容哈希一致）"
+            result.source_page = existing_source.rel_path
+            return result
 
     if progress:
         progress("analyzing", 30, f"正在解析课件《{source_name}》...")

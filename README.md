@@ -3,7 +3,7 @@
     <p align="center">
   <img src="./doc/icon.svg" alt="BiliNote Banner" width="50" height="50"  />
 </p>
-<h1 align="center" > BiliNote v2.5.0</h1>
+<h1 align="center" > BiliNote v3.0.0</h1>
 </div>
 
 <p align="center"><i>AI 视频笔记与课程自演进知识库学习平台 · 让 AI 为你的课程与视频构建知识图谱</i></p>
@@ -39,7 +39,9 @@
 
 BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，自动提取字幕/音频转写并生成结构化 Markdown 笔记、交互式思维导图与课程级 Obsidian 风格自演进 LLM Wiki。
 
-> 📖 **完整安装与生产部署手册（含 Docker / GPU / uv / Linux systemd / FAQ）**：请直接查看仓库内 **[BiliNote部署笔记.md](./BiliNote部署笔记.md)**。
+> 📖 **完整安装与生产部署手册（含 Docker / GPU / uv / Linux systemd 一键脚本 / FAQ）**：请直接查看仓库内 **[BiliNote部署笔记.md](./BiliNote部署笔记.md)**。
+>
+> 📐 **完整项目需求与可复现架构规范（数据模型 / REST API / 前端交互 / 核心原理）**：请查看 **[PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md)**。
 
 > 💡 **想直接用、不想本地部署？** —— [BiliNote Pro 在线版 www.bilinote.app](https://www.bilinote.app/) 已上线，云端托管、开箱即用，省去依赖安装 / 代理配置 / 模型下载的全部麻烦。
 
@@ -69,6 +71,25 @@ BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcoo
 </table>
 
 ## 🔧 功能特性
+
+### 🚀 v3.0.0 课程编排、AI 字幕与运维闭环升级
+- **左侧一级课程导航 & 全局后台任务进度中心**：
+  - 左侧工作台「课程与章节」菜单下直接嵌套一级课程目录（章节数徽标、快捷新建/排序/删除），点击课程即时展开该课程章节抽屉；
+  - 侧边栏底部新增 **全局后台任务中心**（`/api/tasks/center`），统一汇聚视频笔记、AI 字幕、Wiki 课件摄入、知识库与备份还原进度，支持按类型筛选、控制与一键下载产物。
+- **分离上传暂存 + 一键「生成课程」+ N:M 视频-课件多对多绑定**：
+  - 「视频上传」与「课件上传」独立分区并先暂存（`/api/ext/wiki/upload-raw`），不再误触发自动编译；点击 **「生成课程」** 一次性编排视频转写笔记、课件 Wiki 摄入与 N:M 自动关联；
+  - 单节视频支持绑定多份 PDF 讲义（顶部标签胶囊切换），单份讲义也支持 **「批量关联到多节视频」**。
+- **AI 字幕自动纠偏（WebVTT） & PDF 新窗口秒开**：
+  - 视频转写后自动调用 LLM 修正同音错别字与专业术语并缓存为 `.vtt`（严格保留时间戳），播放器自动挂载 `<track>` 字幕并支持开关与管理员一键 AI 修复；
+  - 后端改用 **选择性 GZip 中间件** + `GET /api/ext/wiki/raw/{filename}` **HTTP 206 Byte-Range** 流式传输，配合 Nginx `proxy_buffering off`，新窗口打开大体积 PDF 首屏秒开。
+- **长对话右侧悬浮导览条 & 分组置顶历史会话**：
+  - 长对话滚动区右侧悬浮 5 键快捷导览（置顶/上一条/对话目录/下一条/置底），鼠标悬浮滑出「对话目录」定位卡片；
+  - 历史会话按 **已置顶 / 今天 / 近 7 天 / 近 2 周 / 近 1 个月 / 更早** 自动分组，支持悬浮置顶与删除。
+- **知识库清理/导入导出 & 3 档应用备份/还原/系统初始化**：
+  - 「设置 → 存储位置」支持清空当前课程 Wiki / 一键清空整个知识库（同步清理磁盘文件）、知识库 `.zip` 导入导出；
+  - 支持按 **`config`（仅配置）/ `courses`（仅课程）/ `all`（全部）** 三档范围一键备份、上传还原（含前端课程与绑定状态回填）及系统出厂初始化。
+- **Linux 一键源码部署与 systemd 运维脚本**：
+  - 新增 `scripts/deploy-linux.sh`、`scripts/bilinote-backend.service.template` 与 `scripts/bilinote-ctl.sh`（支持 `start | stop | restart | status | logs | update | health | uninstall`），一条命令完成 Ubuntu/Debian 生产部署。
 
 ### 🚀 v2.5.0 课程学习与 LLM Wiki 增强
 - **课程组 → 章节层级工作台**：
@@ -282,6 +303,21 @@ docker logs -f bilinote-backend
 如果你 fork 后改过 compose 文件、把 restart 策略改成了 `on-failure:3`：任何 3 次连续崩溃都会让容器永远不再启动，之后改 `.env` 也没用。本项目自带的 compose 已经统一用 `unless-stopped`。
 
 ### 方式二：源码部署
+
+#### Linux（Ubuntu / Debian）一键生产部署（systemd + Nginx，推荐）
+
+```bash
+git clone https://github.com/jikchenggit/BiliNote.git /home/bilinote/BiliNote
+cd /home/bilinote/BiliNote
+
+# 自动检查/安装前置依赖、检测 NVIDIA GPU、同步 uv 环境、构建前端并配置 systemd + Nginx
+sudo bash scripts/deploy-linux.sh --auto-install
+
+# 日常运维（status / health / logs -f / restart / update / uninstall）
+sudo bash scripts/bilinote-ctl.sh status
+```
+
+#### 手动开发启动
 
 #### 1. 克隆仓库
 

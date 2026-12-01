@@ -1,6 +1,18 @@
 from fastapi import FastAPI
 
-from .routers import note, provider, model, config, chat, wiki_ext, auth_comments, chat_feedback, chapter_manage
+from .routers import (
+    note,
+    provider,
+    model,
+    config,
+    chat,
+    wiki_ext,
+    auth_comments,
+    chat_feedback,
+    chapter_manage,
+    tasks_center,
+    backup,
+)
 
 
 
@@ -15,5 +27,7 @@ def create_app(lifespan) -> FastAPI:
     app.include_router(chat_feedback.router)
     app.include_router(auth_comments.router)
     app.include_router(chapter_manage.router)
+    app.include_router(tasks_center.router)
+    app.include_router(backup.router)
 
     return app

@@ -1,11 +1,14 @@
+import gzip
+import io
 import os
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.cors import CORSMiddleware
-from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from dotenv import load_dotenv
 
 from app.db.init_db import init_db
@@ -106,7 +109,117 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+_GZIP_BYPASS_PREFIXES = (
+    "/api/ext/wiki/raw/",
+    "/uploads/",
+    "/api/admin/backup/download/",
+    "/api/admin/kb/download/",
+)
+
+_GZIP_BYPASS_CONTENT_TYPES = (
+    "application/pdf",
+    "video/",
+    "audio/",
+    "application/zip",
+    "image/",
+)
+
+
+class SelectiveGZipMiddleware:
+    """
+    选择性 GZip 压缩中间件：
+    - 跳过 PDF/视频/音频/压缩包/图片等二进制流路径与 Content-Type，避免全量缓冲导致
+      浏览器新标签页打开 PDF 缓慢或破坏 HTTP Range (206) 实时流式加载。
+    - 对常规 JSON/HTML/文本响应仍按 minimum_size 启用 gzip 压缩。
+    """
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1000, compresslevel: int = 6) -> None:
+        self.app = app
+        self.minimum_size = minimum_size
+        self.compresslevel = compresslevel
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "") or ""
+        if any(path.startswith(prefix) for prefix in _GZIP_BYPASS_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+
+        req_headers = Headers(scope=scope)
+        if "gzip" not in req_headers.get("accept-encoding", "").lower():
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+        bypass = False
+        initial_message: Message = {}
+        body_chunks: list[bytes] = []
+
+        async def _send_wrapper(message: Message) -> None:
+            nonlocal started, bypass, initial_message
+            msg_type = message["type"]
+
+            if msg_type == "http.response.start":
+                status_code = message.get("status", 200)
+                resp_headers = Headers(raw=message.get("headers", []))
+                content_type = resp_headers.get("content-type", "").lower().split(";", 1)[0].strip()
+                has_encoding = "content-encoding" in resp_headers
+                is_binary_ct = any(content_type.startswith(ct) for ct in _GZIP_BYPASS_CONTENT_TYPES)
+
+                if status_code in (204, 206, 304) or status_code < 200 or has_encoding or is_binary_ct:
+                    bypass = True
+                    started = True
+                    await send(message)
+                    return
+
+                initial_message = message
+                return
+
+            if msg_type == "http.response.body":
+                if bypass:
+                    await send(message)
+                    return
+
+                chunk = message.get("body", b"")
+                more_body = message.get("more_body", False)
+                if chunk:
+                    body_chunks.append(chunk)
+
+                if more_body:
+                    return
+
+                raw_body = b"".join(body_chunks)
+                headers = MutableHeaders(raw=list(initial_message.get("headers", [])))
+
+                if len(raw_body) >= self.minimum_size:
+                    buf = io.BytesIO()
+                    with gzip.GzipFile(mode="wb", fileobj=buf, compresslevel=self.compresslevel) as gz:
+                        gz.write(raw_body)
+                    compressed = buf.getvalue()
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Content-Length"] = str(len(compressed))
+                    headers.add_vary_header("Accept-Encoding")
+                    initial_message["headers"] = headers.raw
+                    if not started:
+                        started = True
+                        await send(initial_message)
+                    await send({"type": "http.response.body", "body": compressed, "more_body": False})
+                else:
+                    if not started:
+                        started = True
+                        await send(initial_message)
+                    await send({"type": "http.response.body", "body": raw_body, "more_body": False})
+                return
+
+            await send(message)
+
+        await self.app(scope, receive, _send_wrapper)
+
+
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 register_exception_handlers(app)
 app.mount(static_path, StaticFiles(directory=static_dir), name="static")
 app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")

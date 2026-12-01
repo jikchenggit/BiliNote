@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   FolderOpen,
   Copy,
@@ -13,11 +13,24 @@ import {
   Eye,
   Sparkles,
   MessageSquare,
+  Trash2,
+  Download,
+  Upload,
+  Archive,
+  RotateCcw,
+  AlertTriangle,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  ShieldAlert,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import request from '@/utils/request'
 import { useModelStore } from '@/store/modelStore'
+import { useCourseStore } from '@/store/courseStore'
+import { useTaskStore } from '@/store/taskStore'
+import { useAuthStore } from '@/store/authStore'
 import toast from 'react-hot-toast'
 
 interface DirStat {
@@ -46,6 +59,28 @@ interface AIRolesState {
   vlm: RolePair
   compile: RolePair
   chat: RolePair
+}
+
+type BackupScope = 'config' | 'courses' | 'all'
+
+interface TrackedJobState {
+  jobId: string
+  label: string
+  status: 'running' | 'done' | 'failed' | 'cancelled'
+  progress: number
+  message: string
+  downloadUrl?: string
+  extra?: Record<string, any>
+}
+
+interface BackupListItem {
+  id?: string
+  filename: string
+  scope?: string
+  size_mb?: number
+  size_bytes?: number
+  created_at?: string
+  download_url?: string
 }
 
 const ITEMS: Array<{
@@ -111,8 +146,29 @@ const ROLE_META: Array<{
   },
 ]
 
+const SCOPE_OPTIONS: { value: BackupScope; label: string; desc: string }[] = [
+  {
+    value: 'config',
+    label: '配置数据',
+    desc: '模型供应商、AI 角色分工、存储路径与账号配置',
+  },
+  {
+    value: 'courses',
+    label: '课程数据',
+    desc: '全部课程 Wiki、原始课件、上传视频、笔记与章节关联',
+  },
+  {
+    value: 'all',
+    label: '配置 + 课程全部',
+    desc: '完整全量快照，适合跨机迁移或灾备还原',
+  },
+]
+
 export default function StorageSettings() {
   const { modelList, loadEnabledModels } = useModelStore()
+  const courses = useCourseStore(state => state.courses)
+  const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   const [status, setStatus] = useState<StorageStatus | null>(null)
   const [form, setForm] = useState({
@@ -128,6 +184,51 @@ export default function StorageSettings() {
   })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+
+  // ---- 知识库管理状态 ----
+  const defaultCourseName =
+    courses.find(c => c.id === activeCourseId)?.name || courses[0]?.name || 'KCSM'
+  const [targetCourseName, setTargetCourseName] = useState(defaultCourseName)
+  const [clearIncludeRaw, setClearIncludeRaw] = useState(false)
+  const [showClearAllKbConfirm, setShowClearAllKbConfirm] = useState(false)
+  const [clearAllKbInput, setClearAllKbInput] = useState('')
+  const [kbJob, setKbJob] = useState<TrackedJobState | null>(null)
+  const kbImportInputRef = useRef<HTMLInputElement | null>(null)
+
+  // ---- 备份 / 还原 / 初始化状态 ----
+  const [scope, setScope] = useState<BackupScope>('all')
+  const [backupList, setBackupList] = useState<BackupListItem[]>([])
+  const [loadingBackups, setLoadingBackups] = useState(false)
+  const [backupJob, setBackupJob] = useState<TrackedJobState | null>(null)
+  const [showInitConfirm, setShowInitConfirm] = useState(false)
+  const [initConfirmInput, setInitConfirmInput] = useState('')
+  const backupRestoreInputRef = useRef<HTMLInputElement | null>(null)
+
+  const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+
+  useEffect(() => {
+    if (!courses.some(c => c.name === targetCourseName) && defaultCourseName) {
+      setTargetCourseName(defaultCourseName)
+    }
+  }, [courses, defaultCourseName, targetCourseName])
+
+  const fetchBackups = async () => {
+    if (!isAdmin) return
+    setLoadingBackups(true)
+    try {
+      const res = await fetch(`${apiBase}/api/admin/backup/list`, {
+        headers: useAuthStore.getState().getAuthHeaders(),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      const items = Array.isArray(data) ? data : Array.isArray(data?.backups) ? data.backups : []
+      setBackupList(items)
+    } catch {
+      // ignore
+    } finally {
+      setLoadingBackups(false)
+    }
+  }
 
   const fetchAll = async () => {
     setLoading(true)
@@ -153,6 +254,7 @@ export default function StorageSettings() {
           chat: rolesRes.chat || { provider_id: '', model_name: '' },
         })
       }
+      await fetchBackups()
     } catch {
       toast.error('加载存储与模型分工配置失败')
     } finally {
@@ -164,9 +266,23 @@ export default function StorageSettings() {
     fetchAll()
   }, [])
 
+  /** 局域网 HTTP 兼容的剪贴板复制 */
   const handleCopy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(text)
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        const textarea = document.createElement('textarea')
+        textarea.value = text
+        textarea.style.position = 'fixed'
+        textarea.style.left = '-9999px'
+        document.body.appendChild(textarea)
+        textarea.focus()
+        textarea.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(textarea)
+        if (!ok) throw new Error('execCommand failed')
+      }
       toast.success('已复制路径')
     } catch {
       toast.error('复制失败')
@@ -176,18 +292,14 @@ export default function StorageSettings() {
   const handleSave = async () => {
     setSaving(true)
     try {
-      // 拦截器已经把响应换成 `data` 本体，但 axios 的类型仍是 AxiosResponse，
-      // 这里显式断言成 any，避免真实构建时 setStatus(...) 的类型不匹配。
       const storagePromise = request.post('/storage_paths', form) as Promise<any>
       const rolesPromise = request.post('/ai_roles', roles) as Promise<any>
-      // 两个保存互相独立：用 allSettled，避免「角色分工失败」被误报成「目录权限问题」
       const [storageRes, rolesRes] = await Promise.allSettled([storagePromise, rolesPromise])
       if (storageRes.status === 'fulfilled') setStatus(storageRes.value)
       const failed = [storageRes, rolesRes].filter(r => r.status === 'rejected').length
       if (failed === 0) {
         toast.success('存储路径与模型角色分工已保存')
       } else {
-        // 具体失败原因已由请求拦截器逐条提示，这里只补一句汇总
         toast.error(`${failed} 项保存失败，请查看上方具体提示`)
       }
     } finally {
@@ -210,17 +322,430 @@ export default function StorageSettings() {
     }))
   }
 
+  /** 轮询后台任务中心直到指定 jobId 完成 */
+  const pollCenterJob = async (
+    jobId: string,
+    label: string,
+    setter: React.Dispatch<React.SetStateAction<TrackedJobState | null>>,
+    onDone?: (job: any) => void,
+    fallbackDownloadUrl?: string,
+  ) => {
+    setter({
+      jobId,
+      label,
+      status: 'running',
+      progress: 5,
+      message: '任务已提交，正在后台执行...',
+    })
+    window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
+
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+    for (let attempt = 0; attempt < 300; attempt++) {
+      await sleep(1000)
+      try {
+        const res = await fetch(`${apiBase}/api/tasks/center`, {
+          headers: useAuthStore.getState().getAuthHeaders(),
+        })
+        if (!res.ok) continue
+        const data = await res.json()
+        const found = (data?.tasks || []).find((t: any) => t.id === jobId)
+        if (!found) continue
+
+        const st = found.status as TrackedJobState['status']
+        setter({
+          jobId,
+          label,
+          status: st,
+          progress: Math.max(0, Math.min(100, Math.round(found.progress || 0))),
+          message: found.message || found.stage || '',
+          downloadUrl: found.download_url || (st === 'done' ? fallbackDownloadUrl : undefined),
+          extra: found.extra,
+        })
+
+        if (st === 'done') {
+          onDone?.(found)
+          window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
+          return
+        }
+        if (st === 'failed' || st === 'cancelled') {
+          toast.error(`${label}失败：${found.message || '请检查后端日志'}`)
+          return
+        }
+      } catch {
+        // 忽略偶发轮询异常
+      }
+    }
+  }
+
+  /* ==================== 知识库管理操作 ==================== */
+
+  const handleClearCourseWiki = async () => {
+    if (!targetCourseName) return
+    const ok = window.confirm(
+      `确认清空课程「${targetCourseName}」的 Wiki 知识库${clearIncludeRaw ? '（含原始课件 raw/）' : ''}？此操作不可撤销。`,
+    )
+    if (!ok) return
+
+    try {
+      const res = await fetch(`${apiBase}/api/admin/wiki/clear`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...useAuthStore.getState().getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          course: targetCourseName,
+          include_raw: clearIncludeRaw,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '清空课程 Wiki 失败')
+        return
+      }
+      if (data?.job_id) {
+        await pollCenterJob(data.job_id, `清空「${targetCourseName}」Wiki`, setKbJob, () => {
+          toast.success(`已清空课程「${targetCourseName}」Wiki`)
+          fetchAll()
+        })
+      } else {
+        toast.success(`已清空课程「${targetCourseName}」Wiki`)
+        fetchAll()
+      }
+    } catch {
+      toast.error('网络错误，清空课程 Wiki 失败')
+    }
+  }
+
+  const handleClearAllKb = async () => {
+    if (clearAllKbInput.trim() !== 'CLEAR_ALL_KB') {
+      toast.error('请输入确认词 CLEAR_ALL_KB')
+      return
+    }
+    try {
+      const res = await fetch(`${apiBase}/api/admin/kb/clear`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...useAuthStore.getState().getAuthHeaders(),
+        },
+        body: JSON.stringify({ confirm: 'CLEAR_ALL_KB' }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '清空整个知识库失败')
+        return
+      }
+      setShowClearAllKbConfirm(false)
+      setClearAllKbInput('')
+
+      const finishClearLocal = () => {
+        useTaskStore.getState().clearTasks()
+        useCourseStore.getState().resetAllCourseData()
+        toast.success('已一键清空整个知识库并同步重置本地课程列表')
+        fetchAll()
+      }
+
+      if (data?.job_id) {
+        await pollCenterJob(data.job_id, '清空整个知识库', setKbJob, finishClearLocal)
+      } else {
+        finishClearLocal()
+      }
+    } catch {
+      toast.error('网络错误，清空知识库失败')
+    }
+  }
+
+  const handleExportKb = async (singleCourse?: string) => {
+    try {
+      const res = await fetch(`${apiBase}/api/admin/kb/export`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...useAuthStore.getState().getAuthHeaders(),
+        },
+        body: JSON.stringify(singleCourse ? { course: singleCourse } : {}),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '启动知识库导出失败')
+        return
+      }
+      const jobId = data?.job_id
+      if (jobId) {
+        await pollCenterJob(
+          jobId,
+          singleCourse ? `导出「${singleCourse}」知识库` : '导出全部知识库',
+          setKbJob,
+          () => toast.success('知识库导出完成，可点击下方按钮下载'),
+          `/api/admin/kb/download/${encodeURIComponent(jobId)}`,
+        )
+      }
+    } catch {
+      toast.error('网络错误，无法导出知识库')
+    }
+  }
+
+  const handleImportKb = async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    try {
+      const res = await fetch(`${apiBase}/api/admin/kb/import`, {
+        method: 'POST',
+        headers: useAuthStore.getState().getAuthHeaders(),
+        body: fd,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '启动知识库导入失败')
+        return
+      }
+      if (data?.job_id) {
+        await pollCenterJob(data.job_id, `导入知识库 (${file.name})`, setKbJob, () => {
+          toast.success('知识库导入完成')
+          fetchAll()
+        })
+      }
+    } catch {
+      toast.error('网络错误，知识库导入失败')
+    }
+  }
+
+  /* ==================== 备份 / 还原 / 系统初始化 ==================== */
+
+  const handleCreateBackup = async () => {
+    const courseState = useCourseStore.getState()
+    const taskState = useTaskStore.getState()
+    const clientState = {
+      courses: courseState.courses,
+      activeCourseId: courseState.activeCourseId,
+      taskCourseMap: courseState.taskCourseMap,
+      chapterPdfsMap: courseState.chapterPdfsMap,
+      chapterPdfMap: courseState.chapterPdfMap,
+      manualChapterOrder: courseState.manualChapterOrder,
+      tasks: taskState.tasks,
+    }
+
+    try {
+      const res = await fetch(`${apiBase}/api/admin/backup/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...useAuthStore.getState().getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          scope,
+          client_state: clientState,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '创建备份失败')
+        return
+      }
+      const jobId = data?.job_id
+      if (jobId) {
+        await pollCenterJob(
+          jobId,
+          `创建应用备份 (${scope})`,
+          setBackupJob,
+          () => {
+            toast.success('应用备份已完成，点击下方按钮立即下载')
+            fetchBackups()
+          },
+          `/api/admin/backup/download/${encodeURIComponent(jobId)}`,
+        )
+      }
+    } catch {
+      toast.error('网络错误，创建备份失败')
+    }
+  }
+
+  const handleRestoreBackup = async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('scope', scope)
+
+    try {
+      const res = await fetch(`${apiBase}/api/admin/backup/restore`, {
+        method: 'POST',
+        headers: useAuthStore.getState().getAuthHeaders(),
+        body: fd,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '还原备份失败')
+        return
+      }
+      if (data?.job_id) {
+        await pollCenterJob(
+          data.job_id,
+          `还原应用备份 (${file.name})`,
+          setBackupJob,
+          finishedJob => {
+            const restoredClientState = finishedJob?.extra?.client_state
+            if (restoredClientState && typeof restoredClientState === 'object') {
+              useCourseStore.getState().restoreClientCourseState(restoredClientState)
+              if (Array.isArray(restoredClientState.tasks)) {
+                useTaskStore.setState({
+                  tasks: restoredClientState.tasks,
+                  currentTaskId: restoredClientState.tasks[0]?.id || null,
+                })
+              }
+            }
+            toast.success('备份已还原完成！建议刷新页面以加载最新配置与课程数据')
+            fetchAll()
+          },
+        )
+      }
+    } catch {
+      toast.error('网络错误，还原备份失败')
+    }
+  }
+
+  const handleSystemInit = async () => {
+    if (initConfirmInput.trim() !== 'INIT_SYSTEM') {
+      toast.error('请输入确认词 INIT_SYSTEM')
+      return
+    }
+    try {
+      const res = await fetch(`${apiBase}/api/admin/system/init`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...useAuthStore.getState().getAuthHeaders(),
+        },
+        body: JSON.stringify({ scope, confirm: 'INIT_SYSTEM' }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.detail || data?.msg || '系统初始化失败')
+        return
+      }
+      setShowInitConfirm(false)
+      setInitConfirmInput('')
+
+      const afterInit = () => {
+        if (scope === 'courses' || scope === 'all') {
+          useTaskStore.getState().clearTasks()
+          useCourseStore.getState().resetAllCourseData()
+        }
+        toast.success(`系统初始化已完成（范围：${scope}），建议刷新页面`)
+        fetchAll()
+      }
+
+      if (data?.job_id) {
+        await pollCenterJob(data.job_id, `系统初始化 (${scope})`, setBackupJob, afterInit)
+      } else {
+        afterInit()
+      }
+    } catch {
+      toast.error('网络错误，系统初始化失败')
+    }
+  }
+
+  const resolveUrl = (url?: string) => {
+    if (!url) return ''
+    if (/^https?:\/\//i.test(url)) return url
+    return `${apiBase}${url.startsWith('/') ? url : `/${url}`}`
+  }
+
+  /** 带管理员鉴权 Header 的压缩包下载 */
+  const handleAuthDownload = async (url?: string, fallbackName = 'bilinote_archive.zip') => {
+    if (!url) return
+    try {
+      const res = await fetch(resolveUrl(url), {
+        headers: useAuthStore.getState().getAuthHeaders(),
+      })
+      if (!res.ok) {
+        toast.error(`下载失败 (${res.status})`)
+        return
+      }
+      const disp = res.headers.get('Content-Disposition') || ''
+      const mUtf8 = disp.match(/filename\*=UTF-8''([^;]+)/i)
+      const mPlain = disp.match(/filename="?([^";]+)"?/i)
+      const filename = mUtf8
+        ? decodeURIComponent(mUtf8[1])
+        : mPlain
+          ? mPlain[1]
+          : fallbackName
+      const blob = await res.blob()
+      const objUrl = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = objUrl
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(objUrl)
+    } catch {
+      toast.error('下载失败，请检查网络连接')
+    }
+  }
+
+  const renderInlineJobProgress = (job: TrackedJobState | null) => {
+    if (!job) return null
+    return (
+      <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 font-medium text-slate-800">
+            {job.status === 'running' && (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+            )}
+            {job.status === 'done' && (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            )}
+            {(job.status === 'failed' || job.status === 'cancelled') && (
+              <XCircle className="h-3.5 w-3.5 shrink-0 text-red-600" />
+            )}
+            <span className="truncate">{job.label}</span>
+          </div>
+          <span className="shrink-0 font-mono font-semibold text-blue-700">{job.progress}%</span>
+        </div>
+
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              job.status === 'done'
+                ? 'bg-emerald-500'
+                : job.status === 'failed'
+                  ? 'bg-red-500'
+                  : 'bg-blue-600'
+            }`}
+            style={{ width: `${job.progress}%` }}
+          />
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 truncate text-[11px] text-slate-600">
+            {job.message || (job.status === 'done' ? '执行完成' : '处理中...')}
+          </span>
+          {job.status === 'done' && job.downloadUrl && (
+            <button
+              type="button"
+              onClick={() => handleAuthDownload(job.downloadUrl, `${job.jobId}.zip`)}
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
+            >
+              <Download className="h-3 w-3" />
+              <span>下载压缩包</span>
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="h-full overflow-y-auto bg-white p-6">
-      <div className="mx-auto max-w-3xl space-y-8">
+      <div className="mx-auto max-w-3xl space-y-8 pb-10">
         <div className="flex items-center justify-between border-b pb-4">
           <div>
             <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900">
               <FolderOpen className="h-5 w-5 text-blue-600" />
-              <span>存储路径与模型分工</span>
+              <span>存储路径、模型分工与备份维护</span>
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              管理视频、笔记、Wiki 知识库的本地存储目录，并为 VLM 看图与 Wiki 编译指定专属模型。
+              管理视频、笔记、Wiki 知识库的本地存储目录，配置 AI 角色分工，并执行知识库清理或全量备份还原。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -320,7 +845,10 @@ export default function StorageSettings() {
 
                   {stat?.resolved && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs">
-                      <div className="min-w-0 truncate font-mono text-slate-600" title={stat.resolved}>
+                      <div
+                        className="min-w-0 truncate font-mono text-slate-600"
+                        title={stat.resolved}
+                      >
                         <span className="mr-1.5 font-sans text-slate-400">当前实际位置:</span>
                         {stat.resolved}
                       </div>
@@ -370,6 +898,416 @@ export default function StorageSettings() {
             </div>
           </div>
         )}
+
+        {/* 区块三：知识库管理（Wiki 与课程文件清理 / 导入导出） */}
+        <section className="space-y-3 border-t border-slate-200 pt-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-emerald-600" />
+              <h2 className="text-base font-semibold text-slate-800">
+                知识库管理（Wiki 与课程文件清理 / 导入导出）
+              </h2>
+            </div>
+            {!isAdmin && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+                仅管理员可操作
+              </span>
+            )}
+          </div>
+
+          {!isAdmin ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+              请使用管理员账号登录后执行知识库清理或导入导出操作。
+            </div>
+          ) : (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+              {/* 清空当前课程 Wiki */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-slate-800">清空指定课程 Wiki</p>
+                  <p className="text-xs text-slate-500">
+                    删除磁盘上的词条、索引与日志并重新初始化空目录，可选择是否同时清理原始课件。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <select
+                      value={targetCourseName}
+                      onChange={e => setTargetCourseName(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-500"
+                    >
+                      {courses.map(c => (
+                        <option key={c.id} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={clearIncludeRaw}
+                        onChange={e => setClearIncludeRaw(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300"
+                      />
+                      <span>同时清空原始课件 (raw/)</span>
+                    </label>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleClearCourseWiki}
+                  disabled={kbJob?.status === 'running'}
+                  className="border-amber-300 text-amber-700 hover:bg-amber-50"
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  清空当前课程 Wiki
+                </Button>
+              </div>
+
+              {/* 导出 / 导入知识库 (.zip) */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-800">导出知识库 (.zip)</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      打包导出全部课程 Wiki、笔记与上传视频，或仅导出当前所选课程。
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleExportKb(targetCourseName)}
+                      disabled={kbJob?.status === 'running'}
+                    >
+                      <Download className="mr-1.5 h-3.5 w-3.5" />
+                      导出「{targetCourseName}」
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleExportKb()}
+                      disabled={kbJob?.status === 'running'}
+                    >
+                      <Download className="mr-1.5 h-3.5 w-3.5" />
+                      导出全部知识库
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-800">导入知识库 (.zip)</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      上传之前导出的知识库压缩包，后台自动安全解压并合并到存储目录。
+                    </p>
+                  </div>
+                  <div>
+                    <input
+                      ref={kbImportInputRef}
+                      type="file"
+                      accept=".zip"
+                      className="hidden"
+                      onChange={e => {
+                        const f = e.target.files?.[0]
+                        if (f) handleImportKb(f)
+                        e.target.value = ''
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => kbImportInputRef.current?.click()}
+                      disabled={kbJob?.status === 'running'}
+                    >
+                      <Upload className="mr-1.5 h-3.5 w-3.5" />
+                      选择 .zip 导入知识库
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 一键清空整个知识库（高危二次确认） */}
+              <div className="rounded-lg border border-red-200 bg-red-50/40 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-semibold text-red-700">
+                      <AlertTriangle className="h-4 w-4" />
+                      <span>一键清空整个知识库</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-red-600/80">
+                      彻底删除磁盘上所有课程 Wiki、上传视频、笔记结果与截图，并清空任务列表（保留系统模型与账号配置）。
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => setShowClearAllKbConfirm(v => !v)}
+                    disabled={kbJob?.status === 'running'}
+                  >
+                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                    一键清空知识库
+                  </Button>
+                </div>
+
+                {showClearAllKbConfirm && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-red-200 pt-3">
+                    <span className="text-xs text-red-700">
+                      请输入 <code className="rounded bg-white px-1.5 py-0.5 font-mono font-bold">CLEAR_ALL_KB</code> 确认：
+                    </span>
+                    <Input
+                      value={clearAllKbInput}
+                      onChange={e => setClearAllKbInput(e.target.value)}
+                      placeholder="CLEAR_ALL_KB"
+                      className="h-8 w-44 bg-white font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={handleClearAllKb}
+                      disabled={clearAllKbInput.trim() !== 'CLEAR_ALL_KB'}
+                    >
+                      确认彻底清空
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setShowClearAllKbConfirm(false)
+                        setClearAllKbInput('')
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {renderInlineJobProgress(kbJob)}
+            </div>
+          )}
+        </section>
+
+        {/* 区块四：应用备份、还原与系统初始化 */}
+        <section className="space-y-3 border-t border-slate-200 pt-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Archive className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-semibold text-slate-800">
+                应用备份、还原与系统初始化
+              </h2>
+            </div>
+            {!isAdmin && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+                仅管理员可操作
+              </span>
+            )}
+          </div>
+
+          {!isAdmin ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+              请使用管理员账号登录后执行应用备份、还原或系统初始化操作。
+            </div>
+          ) : (
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+              {/* 3 档范围选择器 */}
+              <div>
+                <p className="mb-2 text-xs font-semibold text-slate-700">选择操作数据范围：</p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {SCOPE_OPTIONS.map(opt => {
+                    const selected = scope === opt.value
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setScope(opt.value)}
+                        className={`rounded-lg border p-3 text-left transition-all ${
+                          selected
+                            ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-200'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`h-3 w-3 rounded-full border-2 ${
+                              selected ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300'
+                            }`}
+                          />
+                          <span className="text-xs font-semibold text-slate-800">{opt.label}</span>
+                        </div>
+                        <p className="mt-1 text-[11px] leading-4 text-slate-500">{opt.desc}</p>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* 操作按钮行 */}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleCreateBackup}
+                  disabled={backupJob?.status === 'running'}
+                >
+                  <Archive className="mr-1.5 h-3.5 w-3.5" />
+                  一键备份（{SCOPE_OPTIONS.find(o => o.value === scope)?.label}）
+                </Button>
+
+                <input
+                  ref={backupRestoreInputRef}
+                  type="file"
+                  accept=".zip"
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0]
+                    if (f) handleRestoreBackup(f)
+                    e.target.value = ''
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => backupRestoreInputRef.current?.click()}
+                  disabled={backupJob?.status === 'running'}
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  上传备份并还原
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowInitConfirm(v => !v)}
+                  disabled={backupJob?.status === 'running'}
+                  className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                >
+                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                  系统初始化
+                </Button>
+              </div>
+
+              {/* 系统初始化二次确认 */}
+              {showInitConfirm && (
+                <div className="rounded-lg border border-red-200 bg-red-50/50 p-3 text-xs">
+                  <p className="flex items-center gap-1.5 font-semibold text-red-700">
+                    <ShieldAlert className="h-4 w-4" />
+                    <span>
+                      即将按范围「{SCOPE_OPTIONS.find(o => o.value === scope)?.label}」恢复出厂设置
+                    </span>
+                  </p>
+                  <p className="mt-1 text-red-600/80">
+                    初始化后将重置所选范围的数据并重新写入默认管理员与内置供应商配置。请输入{' '}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-mono font-bold">
+                      INIT_SYSTEM
+                    </code>{' '}
+                    确认：
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Input
+                      value={initConfirmInput}
+                      onChange={e => setInitConfirmInput(e.target.value)}
+                      placeholder="INIT_SYSTEM"
+                      className="h-8 w-44 bg-white font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={handleSystemInit}
+                      disabled={initConfirmInput.trim() !== 'INIT_SYSTEM'}
+                    >
+                      确认执行初始化
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setShowInitConfirm(false)
+                        setInitConfirmInput('')
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {renderInlineJobProgress(backupJob)}
+
+              {/* 历史备份列表 */}
+              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">服务器已保存的历史备份</span>
+                  <button
+                    type="button"
+                    onClick={fetchBackups}
+                    disabled={loadingBackups}
+                    className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingBackups ? 'animate-spin' : ''}`} />
+                    刷新列表
+                  </button>
+                </div>
+                {backupList.length === 0 ? (
+                  <p className="py-3 text-center text-xs text-slate-400">暂无历史备份文件</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {backupList.map((item, idx) => {
+                      const dlUrl =
+                        item.download_url ||
+                        (item.id
+                          ? `/api/admin/backup/download/${encodeURIComponent(item.id)}`
+                          : `/api/admin/backup/download/${encodeURIComponent(item.filename)}`)
+                      const sizeText =
+                        typeof item.size_mb === 'number'
+                          ? `${item.size_mb} MB`
+                          : typeof item.size_bytes === 'number'
+                            ? `${(item.size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                            : ''
+                      return (
+                        <div
+                          key={`${item.filename}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="truncate font-mono text-[11px] font-medium text-slate-800"
+                              title={item.filename}
+                            >
+                              {item.filename}
+                            </p>
+                            <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                              {item.scope && <span>范围: {item.scope}</span>}
+                              {sizeText && <span>{sizeText}</span>}
+                              {item.created_at && <span>{item.created_at}</span>}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleAuthDownload(dlUrl, item.filename)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>下载</span>
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   )

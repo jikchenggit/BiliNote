@@ -24,12 +24,20 @@
 - **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
 
 ## AI 对话（右侧面板）
-- **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 2`）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 的迁移函数是 `migrateChatStateV1`，纯函数）。
+- **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 3`，支持会话 `pinned` 置顶与时间分组）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 → v3 均使用纯函数迁移）。
 - **渲染**：与 Wiki 页共用 `components/markdown/WikiMarkdown`（H2 紫条、引用紫边、代码深底）；AI 正文字号 13px。
 - **反馈落库**：👍/👎 写 `chat_feedback` 表（`POST/GET/DELETE /api/ext/chat/feedback`），登录即可、不需要管理员；同一用户 + 同一消息 upsert 一条。
 - **问答只读**：回答不自动回写 Wiki；「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
 
+## 课程编排、任务中心与数据管理约束
+- **N:M 视频-课件绑定**：前端 `courseStore`（`bilinote-course-storage`，`version: 2`）以 `chapterPdfsMap: Record<string, string[]>` 为主数据源并同步维护 `chapterPdfMap` 兼容旧版；支持单节视频绑定多份 PDF 与单份 PDF 批量关联多节视频。
+- **暂存先行工作流**：视频上传（`/api/upload`）与课件上传（`POST /api/ext/wiki/upload-raw`）仅落盘并暂存至课程暂存区，不自动触发生成/摄入；由「生成课程」统一提交视频任务、`POST /api/ext/wiki/ingest-staged` 并建立 N:M 关联。
+- **AI 字幕纠偏（WebVTT）**：转写后由 `backend/app/services/subtitle_service.py` 通过 `resolve_llm(..., role="chat")` 自动修复错别字并缓存 `note_results/{task_id}.vtt`（严格保留时间戳，失败静默降级不阻塞笔记生成）。
+- **统一后台任务中心**：`backend/app/services/task_center.py` 与 `GET /api/tasks/center` 统一聚合视频、Wiki、字幕修复、知识库与备份还原任务；所有后台长耗时维护操作均须上报至 `task_center`。
+- **知识库清理与 3 档备份/还原/初始化**：`backend/app/services/backup_service.py` 与 `backend/app/routers/backup.py`（全部 `require_admin_dep`）支持 `config` / `courses` / `all` 三档作用域；所有 ZIP 解压必须做 Zip-Slip 路径校验，清理操作必须真实删除磁盘文件。
+
 ## 后端开发防坑
+- **选择性 GZip 与 HTTP 206 PDF 流式加载**：`backend/main.py` 禁止对 `/api/ext/wiki/raw/`、`/uploads/`、`/api/admin/backup/download/`、`/api/admin/kb/download/` 及 `application/pdf` / `video/` / `audio/` / `application/zip` / `image/` 启用 GZip 压缩；`GET /api/ext/wiki/raw/{filename}` 必须支持 `206 Partial Content` Byte-Range 与 `Accept-Ranges: bytes`，Nginx 对应 location 必须开启 `proxy_buffering off`。
 - **Python 3.10 语法兼容**：`pyproject.toml` 声明 `>=3.10,<3.13`，但 PEP 701（f-string 表达式里允许反斜杠、允许同种引号嵌套）**要到 3.12 才放开**。本地若是 3.11+/3.12+ 能跑，部署机 3.10/3.11 会直接 `SyntaxError: f-string expression part cannot include a backslash`。写 f-string 时先把含 `\n` / 同种引号的表达式算成变量再插值：
   ```python
   # ✗ 3.10/3.11 语法错误

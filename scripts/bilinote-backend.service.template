@@ -1,0 +1,26 @@
+[Unit]
+Description=BiliNote Backend (FastAPI)
+Documentation=https://github.com/jikchenggit/BiliNote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__GROUP__
+WorkingDirectory=__APP_DIR__/backend
+# Leading "-" allows startup even if .env does not exist yet
+EnvironmentFile=-__APP_DIR__/.env
+Environment=PYTHONUNBUFFERED=1
+# Auto-populated by deploy-linux.sh when NVIDIA GPU libraries are present
+Environment=LD_LIBRARY_PATH=__LD_LIBRARY_PATH__
+# Use the uv-managed virtualenv Python directly to avoid runtime re-sync
+ExecStart=__APP_DIR__/backend/.venv/bin/python main.py
+Restart=on-failure
+RestartSec=5
+# Allow graceful shutdown during long Whisper transcriptions or model downloads
+TimeoutStopSec=30
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -7,7 +7,7 @@ tags:
   - 部署/Docker
   - 工具/AI视频笔记
   - 项目/BiliNote
-version: v2.5.0
+version: v3.0.0
 repo: https://github.com/jikchenggit/BiliNote
 date: 2026-12-01
 status: ready
@@ -16,10 +16,12 @@ status: ready
 # BiliNote 部署笔记
 
 > [!abstract] 项目简介
-> **BiliNote**（当前增强版 `v2.5.0`）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，集成：
-> - **课程 → 章节工作台**：全高 1080p 视频播放、暂停框选视觉问答 (VLM)、全屏右上角悬浮跟随思维导图、每章节独立自适应宽度 PDF 讲义。
-> - **自演进 Obsidian 风格 LLM Wiki**：按课程隔离知识库，支持课件自动摄入（带暂停/继续/取消与进度条）、视频笔记自动入库、随视频进度自动打开对应 `[[双链]]` 词条、Lint 巡检与一键导出 Obsidian `.zip`。
+> **BiliNote**（当前增强版 `v3.0.0`）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，集成：
+> - **课程 → 章节工作台**：左侧导航直接嵌套一级课程目录、分离上传暂存与一键「生成课程」、全高 1080p 视频播放与 **AI 字幕自动纠偏（WebVTT）**、暂停框选视觉问答 (VLM)、全屏右上角悬浮跟随思维导图、**N:M 视频-课件多对多绑定**（HTTP 206 流式秒开 PDF）。
+> - **自演进 Obsidian 风格 LLM Wiki**：按课程隔离知识库（零嵌入 BM25F + PPR），支持课件暂存/批量摄入、视频笔记自动入库、随视频进度自动打开对应 `[[双链]]` 词条、0-Token Lint 巡检与一键导出 Obsidian `.zip`。
+> - **运维与数据闭环**：全局后台任务进度中心、知识库清理/导出/导入、3 档范围（`config` / `courses` / `all`）应用备份/还原/系统初始化、以及 Linux 一键源码部署与 systemd 运维脚本。
 > - **多模型角色分工 & 角色鉴权**：内置 OpenAI / DeepSeek / Qwen / Claude / Gemini / Groq / Ollama / **MiniMax Token Plan**，支持按 VLM / Wiki 编译 / Wiki 对话分别指定模型；提供**管理者与学员分离邮箱鉴权**、批量辅助注册、学员评论与 AI 诊断分析。
+> - 完整需求与架构规格：[PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md)
 > - 源码仓库：[jikchenggit/BiliNote（master 分支）](https://github.com/jikchenggit/BiliNote/tree/refs/heads/master)（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）
 > - 在线文档：[docs.bilinote.app](https://docs.bilinote.app/)
 
@@ -305,9 +307,43 @@ uv run --no-sync python -c "import torch; print(torch.__version__, torch.cuda.is
 > [!note] 说明
 > 以上命令基于仓库的依赖锁定（torch 2.6.0 / ctranslate2 4.6.0）整理，我没有在 3090 上实机跑过；若 `torch.cuda.is_available()` 为 `False`，优先检查驱动、是否装成了 CPU 版 torch（Windows 最常见）。
 
-### 7. 配置 systemd 守护进程（Linux）
+### 7. Linux 一键源码部署与 systemd 运维（推荐）
 
-用 systemd 让后端开机自启、崩溃自动重启，并统一用 `journalctl` 看日志。以下假设：项目在 `/home/bilinote/BiliNote`，运行用户为 `bilinote`（可换成你自己的用户），已按上文执行过 `uv sync`。
+仓库内置了面向 Ubuntu / Debian 的一键部署脚本 `scripts/deploy-linux.sh`、systemd 单元模板 `scripts/bilinote-backend.service.template` 与统一运维脚本 `scripts/bilinote-ctl.sh`（默认部署路径 `/home/bilinote/BiliNote`，默认运行用户 `bilinote`）。
+
+#### 方式 A：一键脚本部署（推荐）
+
+```bash
+# 1. 克隆仓库到默认路径（也可放在任意目录，通过 --dir 指定）
+git clone https://github.com/jikchenggit/BiliNote.git /home/bilinote/BiliNote
+cd /home/bilinote/BiliNote
+
+# 2. 执行一键部署（自动检测 ffmpeg/uv/node>=20/pnpm 9.x/nginx、自动识别 NVIDIA GPU、
+#    清理 .env 行内注释、构建前端至 /var/www/bilinote、安装 systemd 与 Nginx 并执行健康检查）
+sudo bash scripts/deploy-linux.sh --auto-install
+
+# 如需自定义路径、用户、端口或强制开启/关闭 GPU：
+# sudo bash scripts/deploy-linux.sh --dir /home/bilinote/BiliNote --user bilinote --port 80 --gpu auto
+```
+
+#### 日常运维（`scripts/bilinote-ctl.sh`）
+
+```bash
+sudo bash scripts/bilinote-ctl.sh status      # 查看后端 systemd 与 Nginx 运行状态
+sudo bash scripts/bilinote-ctl.sh health      # 检查服务、/api/sys_health 与 GPU 状态
+sudo bash scripts/bilinote-ctl.sh logs -f     # 实时查看后端日志（支持透传 journalctl 参数）
+sudo bash scripts/bilinote-ctl.sh restart     # 重启后端并重载 Nginx
+sudo bash scripts/bilinote-ctl.sh update      # 一键 git pull + uv sync + 重建前端 + 重启验证
+sudo bash scripts/bilinote-ctl.sh start|stop  # 启动 / 停止服务
+sudo bash scripts/bilinote-ctl.sh uninstall   # 卸载 systemd 服务与 Nginx 配置（保留仓库与数据）
+```
+
+> [!tip] PDF / 视频流式加速已内置
+> `scripts/deploy-linux.sh` 生成的 `/etc/nginx/conf.d/bilinote.conf` 已为 `/api/ext/wiki/raw/` 与 `/uploads/` 开启 `proxy_buffering off; proxy_request_buffering off;`，配合后端选择性 GZip 与 HTTP `206 Partial Content`，新窗口打开大体积 PDF 可首屏秒开。
+
+#### 方式 B：手动配置 systemd 与 Nginx（参考）
+
+如需完全手动部署，可参考以下步骤（默认路径 `/home/bilinote/BiliNote`，用户 `bilinote`）：
 
 **① 固定 Python 并安装依赖（让 venv 路径可预期）**
 
@@ -441,8 +477,14 @@ sudo nginx -t && sudo systemctl reload nginx
 | Whisper 模型缓存 | `bilinote-models` → `/app/backend/models` | `./backend/models/` |
 | 上传的本地视频 | 容器内 `/app/backend/uploads` | `./backend/uploads/` |
 | 自演进 Wiki 知识库（按课程隔离 `raw/`、`wiki/`） | `bilinote-data` → `/app/backend/data/wiki_store` | `./data/wiki_store/` → `/app/data/wiki_store` |
+| 应用备份存档（`.zip`） | `bilinote-data` → `/app/backend/data/backups` | `./backend/data/backups/` |
 
-**彻底重置（Compose 模式）：**
+> [!tip] Web 端可视化备份、还原与清理（推荐）
+> 管理员可直接在 **「设置 → 存储位置」** 中操作，所有长耗时任务均会实时汇报至左侧边栏的 **后台任务进度中心**：
+> - **知识库管理**：支持清空当前课程 Wiki（可选是否清空 `raw/`）、一键清空整个知识库（同步清理磁盘文件）、导出/导入知识库 `.zip`；
+> - **应用备份 / 还原 / 系统初始化**：支持按 **仅配置数据 (`config`)**、**仅课程数据 (`courses`)** 或 **全部 (`all`)** 三档范围一键打包备份、上传还原（含前端课程/章节/绑定状态自动回填）或出厂初始化。
+
+**彻底重置（Compose 命令行模式）：**
 
 ```bash
 docker-compose down

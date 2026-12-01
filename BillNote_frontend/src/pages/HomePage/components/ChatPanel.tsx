@@ -13,11 +13,13 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
-  MessageSquarePlus,
+  ChevronsUp,
+  ChevronsDown,
+  List,
+  Pin,
+  Plus,
   MessagesSquare,
   ListOrdered,
-  Pencil,
-  X,
 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession } from '@/store/chatStore'
@@ -88,6 +90,59 @@ function formatDate(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+interface SessionGroup {
+  label: string
+  isPinned?: boolean
+  items: ChatSession[]
+}
+
+function getSessionDisplayTitle(s: ChatSession): string {
+  if (s.title && s.title !== '新对话') return s.title
+  const firstUser = s.messages.find(m => m.role === 'user')
+  const raw = (firstUser?.content || '').replace(/\s+/g, ' ').trim()
+  return raw ? raw.slice(0, 24) : s.title || '新对话'
+}
+
+function groupSessionsByTime(sessions: ChatSession[]): SessionGroup[] {
+  const now = new Date()
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const sevenDaysAgo = startOfToday - 6 * DAY_MS
+  const twoWeeksAgo = startOfToday - 13 * DAY_MS
+  const oneMonthAgo = startOfToday - 29 * DAY_MS
+
+  const pinned: ChatSession[] = []
+  const today: ChatSession[] = []
+  const past7Days: ChatSession[] = []
+  const past2Weeks: ChatSession[] = []
+  const pastMonth: ChatSession[] = []
+  const earlier: ChatSession[] = []
+
+  for (const s of sessions) {
+    if (s.pinned) {
+      pinned.push(s)
+      continue
+    }
+    const ts = s.updatedAt || s.createdAt || 0
+    if (ts >= startOfToday) today.push(s)
+    else if (ts >= sevenDaysAgo) past7Days.push(s)
+    else if (ts >= twoWeeksAgo) past2Weeks.push(s)
+    else if (ts >= oneMonthAgo) pastMonth.push(s)
+    else earlier.push(s)
+  }
+
+  const groups: SessionGroup[] = [
+    { label: '已置顶', isPinned: true, items: pinned },
+    { label: '今天', items: today },
+    { label: '近 7 天', items: past7Days },
+    { label: '近 2 周', items: past2Weeks },
+    { label: '近 1 个月', items: pastMonth },
+    { label: '更早', items: earlier },
+  ]
+  return groups.filter(g => g.items.length > 0)
+}
+
 function TypingDots() {
   return (
     <span className="inline-flex items-center gap-1 align-middle">
@@ -156,6 +211,10 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
   const [turnMenuOpen, setTurnMenuOpen] = useState(false)
   const [activeTurn, setActiveTurn] = useState(0)
+  const [tocOpen, setTocOpen] = useState(false)
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null)
+  const tocCloseTimerRef = useRef<number | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
 
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
@@ -164,7 +223,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   const ensureSession = useChatStore(state => state.ensureSession)
   const createSession = useChatStore(state => state.createSession)
   const switchSession = useChatStore(state => state.switchSession)
-  const renameSession = useChatStore(state => state.renameSession)
+  const togglePinSession = useChatStore(state => state.togglePinSession)
   const deleteSession = useChatStore(state => state.deleteSession)
   const addMessage = useChatStore(state => state.addMessage)
   const markSaved = useChatStore(state => state.markSaved)
@@ -186,6 +245,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       .filter(s => s.taskId === taskId)
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }, [sessionsMap, taskId])
+
+  const groupedSessions = useMemo(() => groupSessionsByTime(sessions), [sessions])
 
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const tasks = useTaskStore(state => state.tasks)
@@ -268,11 +329,11 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     resetKey: messages[lastAssistantIndex]?.id,
   })
 
-  // ── 轮次导航 ─────────────────────────────────────────────────────────────
+  // ── 轮次导航 & 右侧悬浮目录 ──────────────────────────────────────────────
   const turns = useMemo(
     () =>
-      messages.reduce<Array<{ index: number; question: string }>>((acc, m, i) => {
-        if (m.role === 'user') acc.push({ index: i, question: m.content })
+      messages.reduce<Array<{ index: number; msgId: string; question: string }>>((acc, m, i) => {
+        if (m.role === 'user') acc.push({ index: i, msgId: m.id, question: m.content })
         return acc
       }, []),
     [messages],
@@ -282,18 +343,69 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     setActiveTurn(turns.length > 0 ? turns.length - 1 : 0)
   }, [turns.length])
 
-  const jumpToTurn = (n: number) => {
-    const target = turns[n]
-    if (!target) return
+  useEffect(() => {
+    return () => {
+      if (tocCloseTimerRef.current) window.clearTimeout(tocCloseTimerRef.current)
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current)
+    }
+  }, [])
+
+  const openToc = useCallback(() => {
+    if (tocCloseTimerRef.current) {
+      window.clearTimeout(tocCloseTimerRef.current)
+      tocCloseTimerRef.current = null
+    }
+    setTocOpen(true)
+  }, [])
+
+  const scheduleCloseToc = useCallback(() => {
+    if (tocCloseTimerRef.current) window.clearTimeout(tocCloseTimerRef.current)
+    tocCloseTimerRef.current = window.setTimeout(() => {
+      setTocOpen(false)
+      tocCloseTimerRef.current = null
+    }, 150)
+  }, [])
+
+  const triggerHighlight = useCallback((msgId: string) => {
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current)
+    setHighlightedMsgId(msgId)
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId(null)
+      highlightTimerRef.current = null
+    }, 1400)
+  }, [])
+
+  const jumpToTurn = useCallback(
+    (n: number) => {
+      const target = turns[n]
+      if (!target) return
+      stickToBottomRef.current = false
+      setActiveTurn(n)
+      setTurnMenuOpen(false)
+      requestAnimationFrame(() => {
+        const container = scrollRef.current
+        const byData = container?.querySelector(`[data-msg-id="${CSS.escape(target.msgId)}"]`)
+        const el = byData || document.getElementById(`turn-${taskId}-${target.index}`)
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+      triggerHighlight(target.msgId)
+    },
+    [turns, taskId, triggerHighlight],
+  )
+
+  const scrollToTop = useCallback(() => {
     stickToBottomRef.current = false
-    setActiveTurn(n)
-    setTurnMenuOpen(false)
-    requestAnimationFrame(() => {
-      document
-        .getElementById(`turn-${taskId}-${target.index}`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-  }
+    setActiveTurn(0)
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [])
+
+  const scrollToBottom = useCallback(() => {
+    stickToBottomRef.current = true
+    if (turns.length > 0) setActiveTurn(turns.length - 1)
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
+    }
+  }, [turns.length])
 
   // ── 自动滚动：只跟随底部，用户主动上滚后不再打断阅读 ─────────────────────
   useEffect(() => {
@@ -477,14 +589,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     setSessionMenuOpen(false)
   }
 
-  const handleRenameSession = (s: ChatSession) => {
-    const next = window.prompt('会话名称', s.title)
-    if (next === null) return
-    renameSession(s.id, next)
-  }
-
   const handleDeleteSession = (s: ChatSession) => {
-    if (!window.confirm(`确定删除会话「${s.title}」吗？该会话的对话记录将不可恢复。`)) return
+    if (!window.confirm(`确定删除会话「${getSessionDisplayTitle(s)}」吗？该会话的对话记录将不可恢复。`)) return
     deleteSession(taskId, s.id)
   }
 
@@ -548,54 +654,92 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             {sessionMenuOpen && (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setSessionMenuOpen(false)} />
-                <div className="absolute left-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg">
-                  <button
-                    type="button"
-                    onClick={handleNewSession}
-                    className="flex w-full items-center gap-1.5 border-b border-neutral-100 px-2.5 py-2 text-left text-xs font-medium text-violet-600 hover:bg-violet-50"
-                  >
-                    <MessageSquarePlus className="h-3.5 w-3.5" />
-                    <span>新建会话</span>
-                  </button>
-                  <div className="max-h-64 overflow-y-auto">
-                    {sessions.length === 0 ? (
-                      <div className="px-3 py-3 text-center text-[11px] text-neutral-400">
+                <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                  {/* 头部：历史会话 + 新建会话 */}
+                  <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2.5">
+                    <span className="text-xs font-semibold tracking-wide text-slate-700">历史会话</span>
+                    <button
+                      type="button"
+                      onClick={handleNewSession}
+                      className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-1 text-[11px] font-medium text-violet-600 transition-colors hover:bg-violet-100"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>新建会话</span>
+                    </button>
+                  </div>
+
+                  {/* 按置顶与时间分组的会话列表 */}
+                  <div className="max-h-80 overflow-y-auto py-1.5">
+                    {groupedSessions.length === 0 ? (
+                      <div className="px-3 py-6 text-center text-xs text-slate-400">
                         暂无历史会话
                       </div>
                     ) : (
-                      sessions.map(s => (
-                        <div
-                          key={s.id}
-                          className={`group flex items-center gap-1 px-2 py-1.5 hover:bg-neutral-50 ${
-                            s.id === activeSessionId ? 'bg-violet-50/60' : ''
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleSwitchSession(s.id)}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <div className="truncate text-xs text-neutral-700">{s.title}</div>
-                            <div className="text-[10px] text-neutral-400">
-                              {s.messages.length} 条 · {formatDate(s.updatedAt)}
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRenameSession(s)}
-                            title="重命名"
-                            className="rounded p-0.5 text-neutral-300 opacity-0 hover:bg-neutral-100 hover:text-neutral-600 group-hover:opacity-100"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSession(s)}
-                            title="删除"
-                            className="rounded p-0.5 text-neutral-300 opacity-0 hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
+                      groupedSessions.map(group => (
+                        <div key={group.label} className="mb-1.5 last:mb-0">
+                          <div className="flex items-center gap-1 px-3 pb-1 pt-1.5 text-[11px] font-medium text-slate-400">
+                            {group.isPinned && <Pin className="h-2.5 w-2.5 text-violet-500" />}
+                            <span>{group.label}</span>
+                          </div>
+                          <div className="space-y-0.5 px-1.5">
+                            {group.items.map(s => {
+                              const displayTitle = getSessionDisplayTitle(s)
+                              const isActive = s.id === activeSessionId
+                              return (
+                                <div
+                                  key={s.id}
+                                  className={`group flex items-center gap-1.5 rounded-lg px-2.5 py-2 transition-colors ${
+                                    isActive
+                                      ? 'bg-violet-50 text-violet-700'
+                                      : 'text-slate-700 hover:bg-slate-100/80'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSwitchSession(s.id)}
+                                    title={displayTitle}
+                                    className="min-w-0 flex-1 text-left"
+                                  >
+                                    <div
+                                      className={`truncate text-xs ${
+                                        isActive ? 'font-medium text-violet-700' : 'text-slate-700'
+                                      }`}
+                                    >
+                                      {displayTitle}
+                                    </div>
+                                  </button>
+                                  <div className="flex shrink-0 items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        togglePinSession(taskId, s.id)
+                                      }}
+                                      title={s.pinned ? '取消置顶' : '置顶会话'}
+                                      className={`rounded p-1 transition-all ${
+                                        s.pinned
+                                          ? 'text-violet-600 opacity-100 hover:bg-violet-100'
+                                          : 'text-slate-400 opacity-0 hover:bg-slate-200/70 hover:text-slate-700 group-hover:opacity-100'
+                                      }`}
+                                    >
+                                      <Pin className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        handleDeleteSession(s)
+                                      }}
+                                      title="删除会话"
+                                      className="rounded p-1 text-slate-400 opacity-0 transition-all hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
                         </div>
                       ))
                     )}
@@ -662,117 +806,219 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         </div>
       </div>
 
-      {/* 消息列表 */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3">
-        {isEmpty ? (
-          <div className="flex h-full items-center justify-center text-center text-sm text-neutral-400">
-            <div>
-              <p>基于课程 LLM Wiki 与当前笔记提问</p>
-              <p className="mt-1 text-xs">问答为只读检索，需要时可把某轮回答「存入知识库」</p>
+      {/* 消息列表 + 右侧长对话悬浮导航栏 */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={scrollRef}
+          className={`h-full overflow-y-auto px-3 py-3 ${turns.length >= 2 ? 'pr-12' : ''}`}
+        >
+          {isEmpty ? (
+            <div className="flex h-full items-center justify-center text-center text-sm text-neutral-400">
+              <div>
+                <p>基于课程 LLM Wiki 与当前笔记提问</p>
+                <p className="mt-1 text-xs">问答为只读检索，需要时可把某轮回答「存入知识库」</p>
+              </div>
             </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {messages.map((msg, i) => {
-              const isUser = msg.role === 'user'
-              const isLastAi = i === lastAssistantIndex
-              const body = isUser ? msg.content : isLastAi ? typed.text : stripCitations(msg.content)
-              const stillTyping = isLastAi && !typed.done
+          ) : (
+            <div className="space-y-4">
+              {messages.map((msg, i) => {
+                const isUser = msg.role === 'user'
+                const isLastAi = i === lastAssistantIndex
+                const body = isUser ? msg.content : isLastAi ? typed.text : stripCitations(msg.content)
+                const stillTyping = isLastAi && !typed.done
+                const isHighlighted = highlightedMsgId === msg.id
 
-              return (
-                <div
-                  key={msg.id}
-                  id={`turn-${taskId}-${i}`}
-                  className={`flex gap-2 scroll-mt-2 ${isUser ? 'justify-end' : 'justify-start'}`}
-                >
-                  {!isUser && <AiAvatar />}
-                  <div className={isUser ? 'flex max-w-[78%] flex-col items-end' : 'max-w-[86%]'}>
-                    <div
-                      className={
-                        isUser
-                          ? 'rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words shadow-sm shadow-primary/25'
-                          : 'rounded-2xl rounded-tl-sm border border-border bg-card px-3.5 py-2 text-foreground shadow-sm'
-                      }
-                    >
-                      {isUser ? (
-                        body
-                      ) : (
-                        <div className="text-[13px]">
-                          <ChatMarkdown content={body} />
-                          {stillTyping && (
-                            <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
+                return (
+                  <div
+                    key={msg.id}
+                    id={`turn-${taskId}-${i}`}
+                    data-msg-id={msg.id}
+                    className={`flex gap-2 scroll-mt-3 ${isUser ? 'justify-end' : 'justify-start'}`}
+                  >
+                    {!isUser && <AiAvatar />}
+                    <div className={isUser ? 'flex max-w-[78%] flex-col items-end' : 'max-w-[86%]'}>
+                      <div
+                        className={`${
+                          isUser
+                            ? 'rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words shadow-sm shadow-primary/25'
+                            : 'rounded-2xl rounded-tl-sm border border-border bg-card px-3.5 py-2 text-foreground shadow-sm'
+                        } transition-shadow duration-300 ${
+                          isHighlighted ? 'ring-2 ring-violet-400 ring-offset-2' : ''
+                        }`}
+                      >
+                        {isUser ? (
+                          body
+                        ) : (
+                          <div className="text-[13px]">
+                            <ChatMarkdown content={body} />
+                            {stillTyping && (
+                              <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 操作栏：复制 / 点赞 / 点踩 / 重试 / 存入知识库 / 时间 */}
+                      {!isUser && !stillTyping && (
+                        <div className="mt-1 flex flex-wrap items-center gap-0.5 pl-0.5">
+                          <IconButton title="复制" onClick={() => handleCopy(msg)}>
+                            <Copy className="h-3.5 w-3.5" />
+                          </IconButton>
+                          <IconButton
+                            title="有帮助"
+                            active={msg.feedback === 'up'}
+                            onClick={() => handleFeedback(msg, 'up')}
+                          >
+                            <ThumbsUp className="h-3.5 w-3.5" />
+                          </IconButton>
+                          <IconButton
+                            title="没帮助"
+                            active={msg.feedback === 'down'}
+                            onClick={() => handleFeedback(msg, 'down')}
+                          >
+                            <ThumbsDown className="h-3.5 w-3.5" />
+                          </IconButton>
+                          <IconButton title="重试（追加一轮新回答）" onClick={() => handleRetry(i)}>
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </IconButton>
+
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleSaveToWiki(i)}
+                              disabled={!!msg.savedAt || savingIndex >= 0}
+                              title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
+                              className={
+                                msg.savedAt
+                                  ? 'rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
+                                  : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
+                              }
+                            >
+                              {msg.savedAt
+                                ? '✓ 已存入知识库'
+                                : savingIndex === i
+                                  ? '存入中…'
+                                  : '存入知识库'}
+                            </button>
                           )}
+
+                          <span className="ml-1 text-[10px] text-neutral-300">
+                            {formatDate(msg.createdAt)}
+                          </span>
                         </div>
                       )}
                     </div>
-
-                    {/* 操作栏：复制 / 点赞 / 点踩 / 重试 / 存入知识库 / 时间 */}
-                    {!isUser && !stillTyping && (
-                      <div className="mt-1 flex flex-wrap items-center gap-0.5 pl-0.5">
-                        <IconButton title="复制" onClick={() => handleCopy(msg)}>
-                          <Copy className="h-3.5 w-3.5" />
-                        </IconButton>
-                        <IconButton
-                          title="有帮助"
-                          active={msg.feedback === 'up'}
-                          onClick={() => handleFeedback(msg, 'up')}
-                        >
-                          <ThumbsUp className="h-3.5 w-3.5" />
-                        </IconButton>
-                        <IconButton
-                          title="没帮助"
-                          active={msg.feedback === 'down'}
-                          onClick={() => handleFeedback(msg, 'down')}
-                        >
-                          <ThumbsDown className="h-3.5 w-3.5" />
-                        </IconButton>
-                        <IconButton title="重试（追加一轮新回答）" onClick={() => handleRetry(i)}>
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </IconButton>
-
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => handleSaveToWiki(i)}
-                            disabled={!!msg.savedAt || savingIndex >= 0}
-                            title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
-                            className={
-                              msg.savedAt
-                                ? 'rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
-                                : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
-                            }
-                          >
-                            {msg.savedAt
-                              ? '✓ 已存入知识库'
-                              : savingIndex === i
-                                ? '存入中…'
-                                : '存入知识库'}
-                          </button>
-                        )}
-
-                        <span className="ml-1 text-[10px] text-neutral-300">
-                          {formatDate(msg.createdAt)}
-                        </span>
-                      </div>
-                    )}
+                    {isUser && <UserAvatar />}
                   </div>
-                  {isUser && <UserAvatar />}
-                </div>
-              )
-            })}
+                )
+              })}
 
-            {loading && (
-              <div className="flex gap-2 justify-start">
-                <AiAvatar />
-                <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 shadow-2xs">
-                  <span className="inline-flex items-center gap-2">
-                    <TypingDots />
-                    <span>正在检索知识库…</span>
-                  </span>
+              {loading && (
+                <div className="flex gap-2 justify-start">
+                  <AiAvatar />
+                  <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 shadow-2xs">
+                    <span className="inline-flex items-center gap-2">
+                      <TypingDots />
+                      <span>正在检索知识库…</span>
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 右侧悬浮导航条 + 悬停展开「对话目录」卡片（提问 >= 2 轮时出现） */}
+        {turns.length >= 2 && (
+          <>
+            {tocOpen && (
+              <div
+                onMouseEnter={openToc}
+                onMouseLeave={scheduleCloseToc}
+                className="absolute right-12 top-1/2 z-30 w-64 -translate-y-1/2 overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-xl backdrop-blur-md transition-opacity duration-150"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+                  <span className="text-xs font-semibold text-slate-700">对话目录</span>
+                  <span className="text-[10px] text-slate-400">{turns.length} 条提问</span>
+                </div>
+                <div className="max-h-60 overflow-y-auto py-1">
+                  {turns.map((t, idx) => {
+                    const cleanQ = t.question.replace(/\s+/g, ' ').trim()
+                    const isCurrent = idx === activeTurn
+                    return (
+                      <button
+                        key={t.msgId}
+                        type="button"
+                        title={cleanQ}
+                        onClick={() => jumpToTurn(idx)}
+                        className={`flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs transition-colors ${
+                          isCurrent
+                            ? 'bg-violet-50 font-medium text-violet-700'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <span className="shrink-0 text-[11px] text-slate-400">{idx + 1}.</span>
+                        <span className="truncate">{cleanQ}</span>
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             )}
-          </div>
+
+            <div
+              onMouseEnter={openToc}
+              onMouseLeave={scheduleCloseToc}
+              className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border border-slate-200/90 bg-white/90 p-1 shadow-md backdrop-blur-sm"
+            >
+              <button
+                type="button"
+                onClick={scrollToTop}
+                title="回到顶部"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              >
+                <ChevronsUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToTurn(Math.max(0, activeTurn - 1))}
+                disabled={activeTurn <= 0}
+                title="上一条提问"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTocOpen(v => !v)}
+                title="对话目录"
+                className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                  tocOpen
+                    ? 'bg-violet-50 text-violet-600'
+                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToTurn(Math.min(turns.length - 1, activeTurn + 1))}
+                disabled={activeTurn >= turns.length - 1}
+                title="下一条提问"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={scrollToBottom}
+                title="滚动到底部"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              >
+                <ChevronsDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </>
         )}
       </div>
 

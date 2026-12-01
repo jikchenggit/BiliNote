@@ -1,4 +1,4 @@
-import React, { FC, useRef, useState } from 'react'
+import React, { FC, useMemo, useRef, useState } from 'react'
 import {
   SlidersHorizontal,
   X,
@@ -10,6 +10,12 @@ import {
   FilePlus2,
   PanelLeftClose,
   PanelLeftOpen,
+  BookOpen,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
+  Trash2,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -20,8 +26,29 @@ import {
 import { Link } from 'react-router-dom'
 import { ScrollArea } from '@/components/ui/scroll-area.tsx'
 import { useTaskStore } from '@/store/taskStore'
+import { useCourseStore, sortCourses, type SortMode } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
+import { BackgroundTaskCenterButton } from '@/components/ext/BackgroundTaskCenter'
+import toast from 'react-hot-toast'
 import logo from '@/assets/icon.svg'
+
+const COURSE_BADGE_STYLES = [
+  'bg-blue-600 text-white shadow-blue-200',
+  'bg-indigo-600 text-white shadow-indigo-200',
+  'bg-emerald-600 text-white shadow-emerald-200',
+  'bg-amber-500 text-white shadow-amber-200',
+  'bg-violet-600 text-white shadow-violet-200',
+  'bg-rose-500 text-white shadow-rose-200',
+]
+
+const COURSE_SORT_ORDER: SortMode[] = ['manual', 'name_asc', 'name_desc', 'time_asc', 'time_desc']
+const COURSE_SORT_LABELS: Record<SortMode, string> = {
+  manual: '手动排序',
+  name_asc: '名称 A→Z',
+  name_desc: '名称 Z→A',
+  time_asc: '时间 早→晚',
+  time_desc: '时间 晚→早',
+}
 
 interface IProps {
   NoteForm: React.ReactNode
@@ -32,10 +59,103 @@ interface IProps {
 type LeftDrawer = 'none' | 'form' | 'history'
 
 const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
+  const tasks = useTaskStore(state => state.tasks)
+  const removeTask = useTaskStore(state => state.removeTask)
   const currentTask = useTaskStore(state => state.getCurrentTask())
   const user = useAuthStore(state => state.user)
   const logout = useAuthStore(state => state.logout)
   const isAdmin = user?.role === 'admin'
+
+  const {
+    courses,
+    activeCourseId,
+    taskCourseMap,
+    courseSortMode,
+    addCourse,
+    removeCourse,
+    setActiveCourse,
+    setCourseSortMode,
+    moveCourse,
+  } = useCourseStore()
+
+  const [creatingCourse, setCreatingCourse] = useState(false)
+  const [newCourseName, setNewCourseName] = useState('')
+
+  const defaultCourseId = courses[0]?.id || 'kcsm'
+  const sortedCourses = useMemo(
+    () => sortCourses(courses, courseSortMode),
+    [courses, courseSortMode],
+  )
+  const sortedCourseIds = useMemo(() => sortedCourses.map(c => c.id), [sortedCourses])
+
+  const tasksByCourse = useMemo(() => {
+    const map: Record<string, typeof tasks> = {}
+    for (const c of courses) map[c.id] = []
+    for (const t of tasks) {
+      const cid = taskCourseMap[t.id]
+      const targetId = cid && map[cid] ? cid : defaultCourseId
+      if (!map[targetId]) map[targetId] = []
+      map[targetId].push(t)
+    }
+    return map
+  }, [courses, tasks, taskCourseMap, defaultCourseId])
+
+  const activeCourse = useMemo(
+    () => courses.find(c => c.id === activeCourseId) || courses[0],
+    [courses, activeCourseId],
+  )
+
+  const handleCreateCourse = () => {
+    const name = newCourseName.trim()
+    if (!name) return
+    addCourse(name)
+    setNewCourseName('')
+    setCreatingCourse(false)
+    setActiveDrawer('history')
+  }
+
+  const handleCycleCourseSort = () => {
+    const idx = COURSE_SORT_ORDER.indexOf(courseSortMode)
+    const next = COURSE_SORT_ORDER[(idx + 1) % COURSE_SORT_ORDER.length]
+    setCourseSortMode(next)
+    toast.success(`课程排序：${COURSE_SORT_LABELS[next]}`)
+  }
+
+  const handleDeleteCourse = (
+    e: React.MouseEvent,
+    course: { id: string; name: string },
+    chapters: typeof tasks,
+  ) => {
+    e.stopPropagation()
+    if (!isAdmin) return
+
+    if (courses.length <= 1) {
+      if (chapters.length === 0) {
+        toast.error('至少需要保留一个默认课程')
+        return
+      }
+      if (
+        !window.confirm(
+          `「${course.name}」是当前唯一课程，确定一键清空其下全部 ${chapters.length} 个章节吗？此操作不可恢复。`,
+        )
+      ) {
+        return
+      }
+      chapters.forEach(t => removeTask(t.id))
+      toast.success(`已清空课程「${course.name}」下的 ${chapters.length} 个章节`)
+      return
+    }
+
+    const msg =
+      chapters.length > 0
+        ? `确定一键删除课程「${course.name}」及其下的 ${chapters.length} 个章节吗？此操作不可恢复。`
+        : `确定删除课程「${course.name}」吗？`
+    if (!window.confirm(msg)) return
+
+    chapters.forEach(t => removeTask(t.id))
+    removeCourse(course.id)
+    toast.success(`已删除课程「${course.name}」`)
+  }
 
   // 管理员无任务时默认展开新建表单；学员始终不展开新建表单，默认聚焦课程学习
   const [activeDrawer, setActiveDrawer] = useState<LeftDrawer>(() =>
@@ -233,6 +353,185 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             </Tooltip>
           </TooltipProvider>
 
+          {/* 嵌套在「课程与章节」下方的顶级课程目录 */}
+          {!navCollapsed ? (
+            <div className="mb-1 ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-border/80 pl-2">
+              {sortedCourses.map((course, idx) => {
+                const chapters = tasksByCourse[course.id] || []
+                const isActiveCourse = activeCourseId === course.id
+                const badgeStyle = COURSE_BADGE_STYLES[idx % COURSE_BADGE_STYLES.length]
+                return (
+                  <div
+                    key={course.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setActiveCourse(course.id)
+                      setActiveDrawer('history')
+                    }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setActiveCourse(course.id)
+                        setActiveDrawer('history')
+                      }
+                    }}
+                    title={`${course.name}（共 ${chapters.length} 节章节）`}
+                    className={`group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs transition-colors select-none ${
+                      isActiveCourse
+                        ? 'bg-primary-light/80 font-medium text-primary'
+                        : 'text-slate-600 hover:bg-accent hover:text-foreground'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md shadow-2xs ${badgeStyle}`}
+                    >
+                      <BookOpen className="h-3 w-3" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{course.name}</span>
+
+                    {/* 章节数量徽章（管理员悬停时让位给操作按钮） */}
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                        isActiveCourse
+                          ? 'bg-primary/15 text-primary'
+                          : 'bg-slate-100 text-slate-500'
+                      } ${isAdmin ? 'group-hover:hidden' : ''}`}
+                    >
+                      {chapters.length}
+                    </span>
+
+                    {/* 管理员悬停操作：上移 / 下移 / 删除课程 */}
+                    {isAdmin && (
+                      <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                        {sortedCourses.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={e => {
+                                e.stopPropagation()
+                                moveCourse(course.id, 'up', sortedCourseIds)
+                              }}
+                              title="课程上移"
+                              className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === sortedCourses.length - 1}
+                              onClick={e => {
+                                e.stopPropagation()
+                                moveCourse(course.id, 'down', sortedCourseIds)
+                              }}
+                              title="课程下移"
+                              className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={e => handleDeleteCourse(e, course, chapters)}
+                          title={
+                            courses.length <= 1
+                              ? '清空当前课程所有章节（管理员）'
+                              : '删除课程及下属章节（管理员）'
+                          }
+                          className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+
+              {/* 管理员快捷操作：新建课程 + 课程排序 */}
+              {isAdmin && (
+                <div className="mt-0.5 flex items-center gap-1 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreatingCourse(v => !v)}
+                    className="flex flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-accent hover:text-primary"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>新建课程</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCycleCourseSort}
+                    title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
+              {isAdmin && creatingCourse && (
+                <div className="mt-1 flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/60 p-1">
+                  <input
+                    autoFocus
+                    type="text"
+                    placeholder="课程名，如 KCSM"
+                    value={newCourseName}
+                    onChange={e => setNewCourseName(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') handleCreateCourse()
+                      if (e.key === 'Escape') {
+                        setCreatingCourse(false)
+                        setNewCourseName('')
+                      }
+                    }}
+                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCreateCourse}
+                    className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700"
+                  >
+                    确定
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="my-0.5 flex flex-col items-center gap-1">
+              {sortedCourses.map((course, idx) => {
+                const chapters = tasksByCourse[course.id] || []
+                const isActiveCourse = activeCourseId === course.id
+                const badgeStyle = COURSE_BADGE_STYLES[idx % COURSE_BADGE_STYLES.length]
+                return (
+                  <TooltipProvider key={course.id}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveCourse(course.id)
+                            setActiveDrawer('history')
+                          }}
+                          className={`flex h-7 w-7 items-center justify-center rounded-md transition-all ${badgeStyle} ${
+                            isActiveCourse ? 'ring-2 ring-primary/40 ring-offset-1' : 'opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">
+                        {course.name}（{chapters.length} 节）
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )
+              })}
+            </div>
+          )}
+
           {isAdmin && (
             <TooltipProvider>
               <Tooltip>
@@ -282,8 +581,11 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           )}
         </div>
 
-        {/* 底部：用户信息 + 退出 */}
+        {/* 底部：后台任务中心 + 用户信息 + 退出 */}
         <div className={`mt-2 flex flex-col gap-1 border-t border-border pt-2 ${navCollapsed ? 'w-full items-center px-0' : 'px-2.5'}`}>
+          <div className={navCollapsed ? 'w-9 overflow-hidden' : 'w-full'}>
+            <BackgroundTaskCenterButton />
+          </div>
           {!navCollapsed && (
             <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
               <div
@@ -328,8 +630,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           className="relative flex shrink-0 flex-col border-r border-border bg-card shadow-sm"
         >
           <header className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
-            <span className="text-sm font-semibold text-foreground">
-              {activeDrawer === 'form' ? '新建章节 & 前端设置' : '课程与章节'}
+            <span className="truncate text-sm font-semibold text-foreground">
+              {activeDrawer === 'form'
+                ? '新建章节 & 前端设置'
+                : activeCourse
+                  ? `${activeCourse.name} · 章节列表`
+                  : '课程与章节'}
             </span>
             <button
               type="button"

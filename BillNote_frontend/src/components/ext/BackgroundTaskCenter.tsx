@@ -1,0 +1,510 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Activity,
+  X,
+  Pause,
+  Play,
+  Ban,
+  Download,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  Trash2,
+  Video,
+  Subtitles,
+  BookOpen,
+  Database,
+  Archive,
+  Settings2,
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+import { useAuthStore } from '@/store/authStore'
+import { pause_task, resume_task } from '@/services/note.ts'
+
+export type CenterTaskKind = 'video' | 'wiki' | 'subtitle' | 'kb' | 'backup' | 'system'
+export type CenterTaskStatus = 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
+
+export interface CenterTaskItem {
+  id: string
+  kind: CenterTaskKind
+  title: string
+  course?: string
+  stage?: string
+  status: CenterTaskStatus
+  progress: number
+  message?: string
+  download_url?: string
+  created_at?: string | number
+  updated_at?: string | number
+  extra?: Record<string, any>
+}
+
+type FilterKey = 'all' | 'video' | 'subtitle' | 'wiki' | 'kb' | 'backup'
+
+const FILTER_TABS: { key: FilterKey; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'video', label: '视频' },
+  { key: 'subtitle', label: '字幕' },
+  { key: 'wiki', label: '课件Wiki' },
+  { key: 'kb', label: '知识库' },
+  { key: 'backup', label: '备份还原' },
+]
+
+const KIND_META: Record<
+  CenterTaskKind,
+  { label: string; badgeClass: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  video: { label: '视频笔记', badgeClass: 'bg-blue-50 text-blue-700', icon: Video },
+  subtitle: { label: 'AI 字幕', badgeClass: 'bg-violet-50 text-violet-700', icon: Subtitles },
+  wiki: { label: '课件 Wiki', badgeClass: 'bg-emerald-50 text-emerald-700', icon: BookOpen },
+  kb: { label: '知识库', badgeClass: 'bg-amber-50 text-amber-700', icon: Database },
+  backup: { label: '备份还原', badgeClass: 'bg-indigo-50 text-indigo-700', icon: Archive },
+  system: { label: '系统任务', badgeClass: 'bg-slate-100 text-slate-700', icon: Settings2 },
+}
+
+const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; barColor: string }> =
+  {
+    running: {
+      label: '进行中',
+      className: 'bg-blue-50 text-blue-700',
+      barColor: 'bg-blue-500',
+    },
+    paused: {
+      label: '已暂停',
+      className: 'bg-amber-50 text-amber-700',
+      barColor: 'bg-amber-500',
+    },
+    done: {
+      label: '已完成',
+      className: 'bg-emerald-50 text-emerald-700',
+      barColor: 'bg-emerald-500',
+    },
+    failed: {
+      label: '失败',
+      className: 'bg-red-50 text-red-700',
+      barColor: 'bg-red-500',
+    },
+    cancelled: {
+      label: '已取消',
+      className: 'bg-slate-100 text-slate-500',
+      barColor: 'bg-slate-400',
+    },
+  }
+
+export const BackgroundTaskCenterButton: React.FC = () => {
+  const [open, setOpen] = useState(false)
+  const [tasks, setTasks] = useState<CenterTaskItem[]>([])
+  const [activeCount, setActiveCount] = useState(0)
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const [loading, setLoading] = useState(false)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+
+  const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+
+  const fetchCenterTasks = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setLoading(true)
+      try {
+        const res = await fetch(`${apiBase}/api/tasks/center`, {
+          headers: useAuthStore.getState().getAuthHeaders(),
+        })
+        if (!res.ok) return
+        const data = await res.json()
+        const list: CenterTaskItem[] = Array.isArray(data?.tasks) ? data.tasks : []
+        setTasks(list)
+        const count =
+          typeof data?.active_count === 'number'
+            ? data.active_count
+            : list.filter(t => t.status === 'running' || t.status === 'paused').length
+        setActiveCount(count)
+      } catch {
+        // 静默忽略轮询网络抖动
+      } finally {
+        if (showSpinner) setLoading(false)
+      }
+    },
+    [apiBase],
+  )
+
+  // 初始拉取 + 监听全局事件
+  useEffect(() => {
+    fetchCenterTasks()
+    const onOpen = () => {
+      setOpen(true)
+      fetchCenterTasks(true)
+    }
+    const onRefresh = () => {
+      fetchCenterTasks()
+    }
+    window.addEventListener('bilinote-open-task-center', onOpen)
+    window.addEventListener('bilinote-refresh-task-center', onRefresh)
+    return () => {
+      window.removeEventListener('bilinote-open-task-center', onOpen)
+      window.removeEventListener('bilinote-refresh-task-center', onRefresh)
+    }
+  }, [fetchCenterTasks])
+
+  // 有活跃任务或抽屉打开时每 3 秒轮询，空闲时 15 秒轻量检查
+  useEffect(() => {
+    const intervalMs = open || activeCount > 0 ? 3000 : 15000
+    const timer = window.setInterval(() => {
+      fetchCenterTasks()
+    }, intervalMs)
+    return () => window.clearInterval(timer)
+  }, [open, activeCount, fetchCenterTasks])
+
+  const filteredTasks = useMemo(() => {
+    if (filter === 'all') return tasks
+    if (filter === 'backup') {
+      return tasks.filter(t => t.kind === 'backup' || t.kind === 'system')
+    }
+    return tasks.filter(t => t.kind === filter)
+  }, [tasks, filter])
+
+  const handlePauseResume = async (task: CenterTaskItem) => {
+    const isPaused = task.status === 'paused'
+    try {
+      if (task.kind === 'video') {
+        if (isPaused) {
+          await resume_task(task.id)
+          toast.success('已恢复视频任务')
+        } else {
+          await pause_task(task.id)
+          toast.success('已暂停视频任务')
+        }
+      } else if (task.kind === 'wiki') {
+        const action = isPaused ? 'resume' : 'pause'
+        const res = await fetch(
+          `${apiBase}/api/ext/wiki/jobs/${encodeURIComponent(task.id)}/${action}`,
+          {
+            method: 'POST',
+            headers: useAuthStore.getState().getAuthHeaders(),
+          },
+        )
+        if (!res.ok) throw new Error('failed')
+        toast.success(isPaused ? '已恢复课件入库任务' : '已暂停课件入库任务')
+      }
+      fetchCenterTasks()
+    } catch {
+      toast.error('操作失败，请稍后重试')
+    }
+  }
+
+  const handleCancelWiki = async (task: CenterTaskItem) => {
+    try {
+      const res = await fetch(
+        `${apiBase}/api/ext/wiki/jobs/${encodeURIComponent(task.id)}/cancel`,
+        {
+          method: 'POST',
+          headers: useAuthStore.getState().getAuthHeaders(),
+        },
+      )
+      if (!res.ok) throw new Error('failed')
+      toast.success('已取消该课件任务')
+      fetchCenterTasks()
+    } catch {
+      toast.error('取消失败')
+    }
+  }
+
+  const handleDismiss = async (taskId: string) => {
+    try {
+      await fetch(`${apiBase}/api/tasks/center/${encodeURIComponent(taskId)}/dismiss`, {
+        method: 'POST',
+        headers: useAuthStore.getState().getAuthHeaders(),
+      })
+      setTasks(prev => prev.filter(t => t.id !== taskId))
+    } catch {
+      toast.error('移除记录失败')
+    }
+  }
+
+  const resolveDownloadUrl = (url: string) => {
+    if (/^https?:\/\//i.test(url)) return url
+    return `${apiBase}${url.startsWith('/') ? url : `/${url}`}`
+  }
+
+  /** 带管理员鉴权 Header 的文件下载（避免 <a href> 丢失 Authorization） */
+  const handleAuthenticatedDownload = async (url: string, fallbackName = 'download.zip') => {
+    try {
+      const res = await fetch(resolveDownloadUrl(url), {
+        headers: useAuthStore.getState().getAuthHeaders(),
+      })
+      if (!res.ok) {
+        toast.error(`下载失败 (${res.status})`)
+        return
+      }
+      const disp = res.headers.get('Content-Disposition') || ''
+      const mUtf8 = disp.match(/filename\*=UTF-8''([^;]+)/i)
+      const mPlain = disp.match(/filename="?([^";]+)"?/i)
+      const filename = mUtf8
+        ? decodeURIComponent(mUtf8[1])
+        : mPlain
+          ? mPlain[1]
+          : fallbackName
+      const blob = await res.blob()
+      const objUrl = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = objUrl
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(objUrl)
+    } catch {
+      toast.error('下载失败，请稍后重试')
+    }
+  }
+
+  return (
+    <>
+      {/* 侧边栏入口按钮 */}
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(true)
+          fetchCenterTasks(true)
+        }}
+        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+        title="查看视频生成、AI字幕、课件入库与备份还原的实时后台进度"
+      >
+        <span className="flex items-center gap-2">
+          <Activity
+            className={`h-4 w-4 ${activeCount > 0 ? 'animate-pulse text-blue-600' : 'text-slate-500'}`}
+          />
+          <span>后台任务中心</span>
+        </span>
+        {activeCount > 0 ? (
+          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+            {activeCount}
+          </span>
+        ) : tasks.length > 0 ? (
+          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+            {tasks.length}
+          </span>
+        ) : null}
+      </button>
+
+      {/* 右侧滑出抽屉 */}
+      {open && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
+          <div className="flex-1" onClick={() => setOpen(false)} />
+          <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl">
+            {/* Header */}
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-blue-600" />
+                <h2 className="text-sm font-semibold text-slate-900">后台任务进度中心</h2>
+                {activeCount > 0 && (
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                    {activeCount} 个运行中
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => fetchCenterTasks(true)}
+                  title="刷新任务列表"
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  title="关闭"
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Filter tabs */}
+            <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-100 bg-slate-50/70 px-3 py-2">
+              {FILTER_TABS.map(tab => {
+                const active = filter === tab.key
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setFilter(tab.key)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Task list */}
+            <div className="flex-1 overflow-y-auto p-3">
+              {filteredTasks.length === 0 ? (
+                <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-xs text-slate-400">
+                  <Activity className="h-8 w-8 text-slate-300" />
+                  <p>当前分类下暂无后台任务</p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredTasks.map(task => {
+                    const kindMeta = KIND_META[task.kind] || KIND_META.system
+                    const statusMeta = STATUS_META[task.status] || STATUS_META.running
+                    const KindIcon = kindMeta.icon
+                    const pct = Math.max(0, Math.min(100, Math.round(task.progress || 0)))
+                    const isFinished =
+                      task.status === 'done' ||
+                      task.status === 'failed' ||
+                      task.status === 'cancelled'
+                    const canPauseResume =
+                      isAdmin &&
+                      (task.kind === 'video' || task.kind === 'wiki') &&
+                      (task.status === 'running' || task.status === 'paused')
+                    const canCancel =
+                      isAdmin &&
+                      task.kind === 'wiki' &&
+                      (task.status === 'running' || task.status === 'paused')
+
+                    return (
+                      <div
+                        key={task.id}
+                        className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs transition-colors hover:border-slate-300"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${kindMeta.badgeClass}`}
+                              >
+                                <KindIcon className="h-2.5 w-2.5" />
+                                {kindMeta.label}
+                              </span>
+                              {task.course && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                  {task.course}
+                                </span>
+                              )}
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}
+                              >
+                                {task.status === 'running' && (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                )}
+                                {task.status === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
+                                {task.status === 'failed' && <XCircle className="h-2.5 w-2.5" />}
+                                {statusMeta.label}
+                              </span>
+                            </div>
+                            <p
+                              className="truncate text-xs font-semibold text-slate-800"
+                              title={task.title}
+                            >
+                              {task.title || task.id}
+                            </p>
+                          </div>
+
+                          <span className="shrink-0 font-mono text-xs font-semibold text-slate-700">
+                            {pct}%
+                          </span>
+                        </div>
+
+                        {/* Progress bar */}
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${statusMeta.barColor} ${
+                              task.status === 'running' ? 'animate-pulse' : ''
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+
+                        {/* Message & Actions */}
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <p
+                            className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
+                            title={task.message || task.stage || ''}
+                          >
+                            {task.message || task.stage || (task.status === 'done' ? '处理完成' : '')}
+                          </p>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {canPauseResume && (
+                              <button
+                                type="button"
+                                onClick={() => handlePauseResume(task)}
+                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
+                                  task.status === 'paused'
+                                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                    : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                }`}
+                              >
+                                {task.status === 'paused' ? (
+                                  <>
+                                    <Play className="h-2.5 w-2.5" />
+                                    继续
+                                  </>
+                                ) : (
+                                  <>
+                                    <Pause className="h-2.5 w-2.5" />
+                                    暂停
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            {canCancel && (
+                              <button
+                                type="button"
+                                onClick={() => handleCancelWiki(task)}
+                                className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                              >
+                                <Ban className="h-2.5 w-2.5" />
+                                取消
+                              </button>
+                            )}
+
+                            {task.download_url && task.status === 'done' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAuthenticatedDownload(
+                                    task.download_url!,
+                                    `${task.id || 'archive'}.zip`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700"
+                              >
+                                <Download className="h-2.5 w-2.5" />
+                                下载
+                              </button>
+                            )}
+
+                            {isFinished && (
+                              <button
+                                type="button"
+                                onClick={() => handleDismiss(task.id)}
+                                title="清除此条记录"
+                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
