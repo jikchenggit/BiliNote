@@ -104,7 +104,7 @@ function TypingDots() {
 
 function AiAvatar() {
   return (
-    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-500 text-white">
+    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-white">
       <Bot className="h-4 w-4" />
     </div>
   )
