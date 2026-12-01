@@ -163,16 +163,21 @@ class ModelService:
                 )
             model = saved_models[0]["model_name"]
 
-        ok = OpenAICompatibleProvider.test_connection(
+        ok, reason = OpenAICompatibleProvider.probe_connection(
             api_key=provider.get('api_key'),
             base_url=provider.get('base_url'),
             model=model,
         )
         if ok:
             return True
+        # 把真实原因（401/404/超时…）连同地址与模型名一起带回去。
+        # 之前这里只抛笼统的「API / API 地址不正确」，用户完全无从判断是
+        # Key 错了、模型名错了，还是 API 地址填错了。
+        base_url = (provider.get('base_url') or '').strip()
+        detail = f"{base_url} · {model}" if base_url else str(model)
         raise ProviderError(
             code=ProviderErrorEnum.WRONG_PARAMETER.code,
-            message=ProviderErrorEnum.WRONG_PARAMETER.message,
+            message=f"连通性测试失败（{detail}）：{reason}",
         )
 
 

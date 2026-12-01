@@ -144,22 +144,19 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
       toast.error('请填写 API Key 和 Base URL')
       return
     }
+    if (!id) {
+      toast.error('请先保存供应商信息')
+      return
+    }
+    setTesting(true)
     try {
-      if (!id){
-        toast.error('请先保存供应商信息')
-        return
-      }
-      setTesting(true)
-     await testConnection({
-             id
-          })
-
-        toast.success('测试连通性成功 🎉')
-
-    } catch (error) {
-
-      toast.error(`连接失败: ${data.data.msg || '未知错误'}`)
-      // toast.error('测试连通性异常')
+      // silent：由这里统一提示，避免拦截器再弹一条重复的 toast
+      await testConnection({ id }, { silent: true })
+      toast.success('测试连通性成功 🎉')
+    } catch (error: any) {
+      // 之前这里写的是 `data.data.msg`，`data` 根本不存在（catch 参数叫 error），
+      // 于是真实失败原因被 ReferenceError 吞掉，用户只看到拦截器那条笼统提示。
+      toast.error(error?.msg || '连接失败，请检查 API 地址与模型名')
     } finally {
       setTesting(false)
     }

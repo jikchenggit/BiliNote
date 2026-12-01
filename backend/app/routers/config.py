@@ -2,7 +2,7 @@ import os
 import platform
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 from typing import Optional
 from app.utils.response import ResponseWrapper as R
@@ -571,8 +571,12 @@ async def get_ai_roles():
 async def update_ai_roles(req: AIRolesRequest):
     """保存多模型角色分工配置"""
     try:
-        payload = {k: v.model_dump() for k, v in req.model_dump().items() if v is not None}
+        # `req.model_dump()` 返回的已经是嵌套 dict（vlm/compile/chat 各是一个 dict），
+        # 再对 v 调一次 model_dump() 会报 "'dict' object has no attribute 'model_dump'"。
+        # exclude_none=True 等价于原来的「过滤掉未提供的角色」。
+        payload = req.model_dump(exclude_none=True)
         data = ai_roles_manager.update_roles(payload)
         return R.success(data=data, msg="模型角色分工已保存并立即生效")
     except Exception as e:
+        logger.exception("保存模型角色分工失败")
         return R.error(f"保存模型角色分工失败: {e}")

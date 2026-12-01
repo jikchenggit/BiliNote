@@ -31,7 +31,16 @@ def build_openai_client(
     if not api_key or not str(api_key).strip():
         raise ValueError(f"{key_label} 未配置，请先在「设置」里填写后再使用")
 
-    kwargs = {"api_key": str(api_key).strip(), "base_url": base_url}
+    # base_url 允许为空（走 SDK 默认），但一旦填了就必须是 http(s) 地址。
+    # 少了这个校验，用户把「网页域名」当 API 地址填进来时只会得到一个
+    # 莫名其妙的连接错误。
+    normalized_base = (base_url or "").strip()
+    if normalized_base and not normalized_base.lower().startswith(("http://", "https://")):
+        raise ValueError(
+            f"API 地址格式不正确：「{normalized_base}」应以 http:// 或 https:// 开头"
+        )
+
+    kwargs = {"api_key": str(api_key).strip(), "base_url": normalized_base or None}
     if timeout is not None:
         kwargs["timeout"] = timeout
 

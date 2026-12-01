@@ -176,14 +176,20 @@ export default function StorageSettings() {
   const handleSave = async () => {
     setSaving(true)
     try {
-      const [storageRes]: any = await Promise.all([
-        request.post('/storage_paths', form),
-        request.post('/ai_roles', roles),
-      ])
-      if (storageRes) setStatus(storageRes)
-      toast.success('存储路径与模型角色分工已保存')
-    } catch {
-      toast.error('保存失败，请检查目录权限')
+      // 拦截器已经把响应换成 `data` 本体，但 axios 的类型仍是 AxiosResponse，
+      // 这里显式断言成 any，避免真实构建时 setStatus(...) 的类型不匹配。
+      const storagePromise = request.post('/storage_paths', form) as Promise<any>
+      const rolesPromise = request.post('/ai_roles', roles) as Promise<any>
+      // 两个保存互相独立：用 allSettled，避免「角色分工失败」被误报成「目录权限问题」
+      const [storageRes, rolesRes] = await Promise.allSettled([storagePromise, rolesPromise])
+      if (storageRes.status === 'fulfilled') setStatus(storageRes.value)
+      const failed = [storageRes, rolesRes].filter(r => r.status === 'rejected').length
+      if (failed === 0) {
+        toast.success('存储路径与模型角色分工已保存')
+      } else {
+        // 具体失败原因已由请求拦截器逐条提示，这里只补一句汇总
+        toast.error(`${failed} 项保存失败，请查看上方具体提示`)
+      }
     } finally {
       setSaving(false)
     }
