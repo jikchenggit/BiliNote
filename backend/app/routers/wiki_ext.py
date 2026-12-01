@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import quote
 
 from dotenv import load_dotenv
@@ -157,6 +157,20 @@ def _wiki_paths(course: str = "kcsm"):
 _wiki_paths()
 
 
+def _field(obj: Any, name: str, default: Any = None) -> Any:
+    """
+    同时兼容 ORM 对象与 dict 的字段读取。
+
+    供应商来自 `get_enabled_providers()`（SQLAlchemy 对象），
+    但模型来自 `get_all_models()`（已转成 dict）。之前把两者当同一种类型用，
+    在「没有显式指定模型名」的分支里会抛
+    `'dict' object has no attribute 'provider_id'`。
+    """
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
 def resolve_llm(
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
@@ -171,12 +185,12 @@ def resolve_llm(
     provider = None
     if eff_provider_id:
         p = get_provider_by_id(eff_provider_id)
-        if p and getattr(p, "api_key", None):
+        if p and str(_field(p, "api_key") or "").strip():
             provider = p
 
     if provider is None:
         for p in get_enabled_providers():
-            if getattr(p, "api_key", None) and str(p.api_key).strip():
+            if str(_field(p, "api_key") or "").strip():
                 provider = p
                 break
 
@@ -186,21 +200,29 @@ def resolve_llm(
             detail="尚未配置可用的模型供应商，请先在前端「设置 → 模型供应商」中添加并启用供应商及 API Key",
         )
 
+    provider_id_value = _field(provider, "id")
     resolved_model = (eff_model_name or "").strip()
     if not resolved_model:
         all_models = get_all_models()
-        matched = [m for m in all_models if m.provider_id == provider.id]
+        matched = [m for m in all_models if _field(m, "provider_id") == provider_id_value]
         if matched:
-            resolved_model = matched[0].model_name
+            resolved_model = str(_field(matched[0], "model_name") or "").strip()
         elif all_models:
-            resolved_model = all_models[0].model_name
-        else:
+            resolved_model = str(_field(all_models[0], "model_name") or "").strip()
+
+        if not resolved_model:
             raise HTTPException(
                 status_code=400,
-                detail=f"供应商「{provider.name}」下未配置模型，请在「设置 → 模型供应商」中勾选或添加模型",
+                detail=(
+                    f"供应商「{_field(provider, 'name', '')}」下未配置模型，"
+                    "请在「设置 → 模型供应商」中勾选或添加模型"
+                ),
             )
 
-    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url)
+    client = OpenAI(
+        api_key=_field(provider, "api_key"),
+        base_url=_field(provider, "base_url"),
+    )
     return client, resolved_model
 
 

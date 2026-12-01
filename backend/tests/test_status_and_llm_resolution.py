@@ -1,0 +1,163 @@
+"""
+两个线上崩溃的回归测试。
+
+1. `resolve_llm` 同时面对 ORM 供应商与 dict 模型：
+   `get_enabled_providers()` 返回 SQLAlchemy 对象，而 `get_all_models()` 返回 dict。
+   之前统一按对象取 `.provider_id`，抛
+   `'dict' object has no attribute 'provider_id'`。
+
+2. `/task_status/{task_id}` 读到半截状态文件：
+   状态写入不是原子的 + 失败时把纯文本写进 json 文件，轮询接口直接
+   `JSONDecodeError: Expecting value: line 1 column 1`。
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+
+from app.routers import wiki_ext
+
+
+# ── 1. resolve_llm 兼容 dict / ORM ─────────────────────────────────────────
+
+class _FakeProvider:
+    """模拟 SQLAlchemy 的 Provider 行。"""
+
+    id = "prov-1"
+    name = "DeepSeek"
+    api_key = "sk-test"
+    base_url = "https://api.example.com/v1"
+
+
+@pytest.fixture()
+def stub_llm(monkeypatch):
+    monkeypatch.setattr(wiki_ext, "_roles_mgr", type("R", (), {"get_roles": staticmethod(lambda: {})})())
+    monkeypatch.setattr(wiki_ext, "get_provider_by_id", lambda _id: _FakeProvider())
+    monkeypatch.setattr(wiki_ext, "get_enabled_providers", lambda: [_FakeProvider()])
+    yield
+
+
+def test_resolve_llm_reads_model_from_dict(stub_llm, monkeypatch):
+    """模型是 dict 时也能取到 provider_id / model_name。"""
+    monkeypatch.setattr(
+        wiki_ext,
+        "get_all_models",
+        lambda: [
+            {"id": 1, "provider_id": "other", "model_name": "other-model"},
+            {"id": 2, "provider_id": "prov-1", "model_name": "deepseek-flash"},
+        ],
+    )
+
+    client, model = wiki_ext.resolve_llm(role="compile")
+    assert model == "deepseek-flash"
+    assert str(client.base_url).startswith("https://api.example.com/v1")
+
+
+def test_resolve_llm_falls_back_to_first_model(stub_llm, monkeypatch):
+    monkeypatch.setattr(
+        wiki_ext,
+        "get_all_models",
+        lambda: [{"id": 1, "provider_id": "nobody", "model_name": "fallback-model"}],
+    )
+    _client, model = wiki_ext.resolve_llm(role="chat")
+    assert model == "fallback-model"
+
+
+def test_resolve_llm_prefers_explicit_model(stub_llm, monkeypatch):
+    monkeypatch.setattr(wiki_ext, "get_all_models", lambda: [])
+    _client, model = wiki_ext.resolve_llm(model_name="explicit-model", role="chat")
+    assert model == "explicit-model"
+
+
+def test_resolve_llm_raises_when_no_models(stub_llm, monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(wiki_ext, "get_all_models", lambda: [])
+    with pytest.raises(HTTPException) as exc:
+        wiki_ext.resolve_llm(role="compile")
+    assert "未配置模型" in str(exc.value.detail)
+
+
+# ── 2. 状态文件：原子写 + 容错读 ────────────────────────────────────────────
+
+@pytest.fixture()
+def note_status(tmp_path, monkeypatch):
+    from app.routers import note as note_router
+
+    monkeypatch.setattr(note_router, "NOTE_OUTPUT_DIR", tmp_path)
+    return note_router, tmp_path
+
+
+def test_status_endpoint_survives_corrupt_file(note_status):
+    note_router, tmp_path = note_status
+    task_id = "t-corrupt"
+    (tmp_path / f"{task_id}.status.json").write_text("", encoding="utf-8")
+
+    client = _test_client(note_router)
+    res = client.get(f"/api/task_status/{task_id}")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["code"] == 0
+    assert body["data"]["status"] == "PENDING"
+
+
+def test_status_endpoint_survives_legacy_text_garbage(note_status):
+    """历史版本失败时会把 'Error writing status: ...' 写进 json 文件。"""
+    note_router, tmp_path = note_status
+    task_id = "t-garbage"
+    (tmp_path / f"{task_id}.status.json").write_text(
+        "Error writing status: boom", encoding="utf-8"
+    )
+    client = _test_client(note_router)
+    res = client.get(f"/api/task_status/{task_id}")
+    assert res.status_code == 200
+    assert res.json()["data"]["status"] == "PENDING"
+
+
+def test_atomic_write_leaves_no_tmp_and_valid_json(note_status):
+    note_router, tmp_path = note_status
+    target = str(tmp_path / "t-1.status.json")
+
+    note_router._atomic_write_json(target, {"status": "PENDING", "message": "ok"})
+
+    assert json.loads(open(target, encoding="utf-8").read())["status"] == "PENDING"
+    leftovers = [p for p in os.listdir(tmp_path) if p.endswith(".tmp")]
+    assert leftovers == []
+
+
+def test_concurrent_writes_do_not_corrupt(note_status):
+    """多个线程同时写同一任务状态，最终文件始终是合法 JSON。"""
+    import threading
+
+    note_router, tmp_path = note_status
+    target = str(tmp_path / "t-race.status.json")
+    errors: list[Exception] = []
+
+    def writer(i: int) -> None:
+        try:
+            for _ in range(20):
+                note_router._atomic_write_json(target, {"status": "RUNNING", "n": i})
+        except Exception as exc:  # pragma: no cover - 失败才收集
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    payload = json.loads(open(target, encoding="utf-8").read())
+    assert payload["status"] == "RUNNING"
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+def _test_client(note_router):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(note_router.router, prefix="/api")
+    return TestClient(app)

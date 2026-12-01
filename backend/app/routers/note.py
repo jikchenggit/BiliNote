@@ -17,6 +17,7 @@ from app.exceptions.note import NoteError
 from app.services.note import NoteGenerator, logger
 from app.services.task_control import task_control
 from app.services.task_serial_executor import task_serial_executor
+from app.utils.atomic_json import read_json_safe, write_json_atomic
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import extract_video_id, normalize_video_url
 from app.validators.video_url_validator import is_supported_video_url
@@ -319,6 +320,22 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _atomic_write_json(path: str, payload: dict) -> None:
+    """
+    原子写 JSON（委托 `app.utils.atomic_json`）。
+
+    之前临时文件名固定为 `xxx.status.tmp`，多个线程同时写同一任务会互相抢文件；
+    更不能原地 `open('w')` 直接写——那一刻文件是空的，
+    正在轮询的 `/task_status` 会读到空文件并抛 JSONDecodeError。
+    """
+    write_json_atomic(path, payload)
+
+
+def _safe_read_json(path: str):
+    """读 JSON；文件损坏 / 正在写 / 不完整时返回 None，而不是抛异常。"""
+    return read_json_safe(path)
+
+
 @router.get("/task_status/{task_id}")
 def get_task_status(task_id: str):
     status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
@@ -326,8 +343,15 @@ def get_task_status(task_id: str):
 
     # 优先读状态文件
     if os.path.exists(status_path):
-        with open(status_path, "r", encoding="utf-8") as f:
-            status_content = json.load(f)
+        status_content = _safe_read_json(status_path)
+        if not isinstance(status_content, dict):
+            # 文件存在但内容不可用（写一半 / 历史遗留的损坏内容）：
+            # 当作「尚未就绪」返回，绝不让轮询接口 500。
+            return R.success({
+                "status": TaskStatus.PENDING.value,
+                "message": "状态文件暂不可读，请稍后重试",
+                "task_id": task_id,
+            })
 
         status = status_content.get("status")
         message = status_content.get("message", "")
@@ -335,21 +359,20 @@ def get_task_status(task_id: str):
         if status == TaskStatus.SUCCESS.value:
             # 成功状态的话，继续读取最终笔记内容
             if os.path.exists(result_path):
-                with open(result_path, "r", encoding="utf-8") as rf:
-                    result_content = json.load(rf)
-                return R.success({
-                    "status": status,
-                    "result": result_content,
-                    "message": message,
-                    "task_id": task_id
-                })
-            else:
-                # 理论上不会出现，保险处理
-                return R.success({
-                    "status": TaskStatus.PENDING.value,
-                    "message": "任务完成，但结果文件未找到",
-                    "task_id": task_id
-                })
+                result_content = _safe_read_json(result_path)
+                if result_content is not None:
+                    return R.success({
+                        "status": status,
+                        "result": result_content,
+                        "message": message,
+                        "task_id": task_id
+                    })
+            # 理论上不会出现，保险处理
+            return R.success({
+                "status": TaskStatus.PENDING.value,
+                "message": "任务完成，但结果文件未找到",
+                "task_id": task_id
+            })
 
         if status == TaskStatus.FAILED.value:
             return R.error(message or "任务失败", code=500)
@@ -363,13 +386,13 @@ def get_task_status(task_id: str):
 
     # 没有状态文件，但有结果
     if os.path.exists(result_path):
-        with open(result_path, "r", encoding="utf-8") as f:
-            result_content = json.load(f)
-        return R.success({
-            "status": TaskStatus.SUCCESS.value,
-            "result": result_content,
-            "task_id": task_id
-        })
+        result_content = _safe_read_json(result_path)
+        if result_content is not None:
+            return R.success({
+                "status": TaskStatus.SUCCESS.value,
+                "result": result_content,
+                "task_id": task_id
+            })
 
     # 什么都没有，默认PENDING
     return R.success({
@@ -387,22 +410,19 @@ def _is_terminal_status(task_id: str) -> bool:
     status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
     if not os.path.exists(status_path):
         return False
-    try:
-        with open(status_path, "r", encoding="utf-8") as f:
-            st = json.load(f).get("status")
-        return st in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value)
-    except Exception:
+    content = _safe_read_json(status_path)
+    if not isinstance(content, dict):
         return False
+    return content.get("status") in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value)
 
 
 def _write_task_status(task_id: str, status: TaskStatus, message: str = "") -> None:
-    os.makedirs(NOTE_OUTPUT_DIR, exist_ok=True)
     status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
     payload = {"status": status.value}
     if message:
         payload["message"] = message
-    with open(status_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    # 原子写：避免轮询接口读到写了一半的空文件
+    _atomic_write_json(status_path, payload)
 
 
 @router.post("/pause_task/{task_id}")
