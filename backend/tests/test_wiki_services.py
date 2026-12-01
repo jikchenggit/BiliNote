@@ -32,7 +32,9 @@ from app.services.wiki.prompts import (
     ANSWER_WITH_CONTEXT_PROMPT,
     GENERATE_ENTITY_PAGE_PROMPT,
     GROUNDED_CLAUSES,
+    LINKS_BLOCK,
     LINT_VERIFY_DUPLICATES_PROMPT,
+    PLAIN_ANSWER_BLOCK,
     render,
 )
 from app.services.wiki.slug import (
@@ -341,19 +343,27 @@ def test_answer_prompt_and_grounded_clauses_render():
     clauses = render(GROUNDED_CLAUSES, {"mentions_label": "来源提及"})
     assert "来源提及" in clauses
     assert "{{" not in clauses
+    links = render(LINKS_BLOCK, {"wiki_folder": "wiki"})
     out = render(
         ANSWER_WITH_CONTEXT_PROMPT,
         {
             "retrieval_note": "（本次通过 Lex+PPR 检索选中了 2 个词条。）",
             "page_bodies": "## wiki/entities/foo\n\n正文",
             "grounded_clauses": clauses,
-            "wiki_folder": "wiki",
+            "links_block": links,
         },
     )
     assert "Lex+PPR" in out
     assert "## wiki/entities/foo" in out
     assert "[[wiki/entities/词条名|显示名]]" in out
     assert "{{" not in out
+
+
+def test_plain_answer_block_forbids_citations():
+    plain = render(PLAIN_ANSWER_BLOCK, {"wiki_folder": "wiki"})
+    assert "不要" in plain
+    assert "依据词条清单" in plain
+    assert "{{" not in plain
 
 
 def test_lint_prompt_renders_candidates_without_placeholders():
@@ -624,3 +634,32 @@ def test_assemble_context_keeps_citations_when_bodies_present():
     assert cited == ["concepts/a"]
     assert "wiki/concepts/a" in system
     assert "正文内容" in system
+
+
+def test_assemble_context_without_citations_uses_plain_block():
+    from app.services.wiki.query import assemble_context
+
+    pages = [_lex("concepts/a", "A")]
+    system, cited, pure = assemble_context(
+        pages, {"concepts/a": "正文"}, "Lex+PPR", False, include_citations=False
+    )
+    assert pure is False
+    assert cited == ["concepts/a"]
+    # 明确禁止双链与清单，且不再出现「双链格式」段
+    assert "依据词条清单" in system
+    assert "双链格式" not in system
+
+
+def test_strip_citations_removes_links_and_trailing_list():
+    from app.services.wiki.query import _strip_citations
+
+    text = (
+        "命令见 [[wiki/entities/a|A 工具]]。\n\n"
+        "**依据词条清单**\n"
+        "- [[wiki/entities/a|A]]\n"
+        "- [[wiki/concepts/b]]\n"
+    )
+    cleaned = _strip_citations(text)
+    assert "A 工具" in cleaned
+    assert "[[" not in cleaned
+    assert "依据词条清单" not in cleaned

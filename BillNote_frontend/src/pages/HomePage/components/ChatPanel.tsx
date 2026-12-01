@@ -1,14 +1,13 @@
-import { useState, useCallback, useMemo } from 'react'
-import { Bubble, Sender } from '@ant-design/x'
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
+import { Sender } from '@ant-design/x'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Trash2, ChevronDown, ChevronUp, BookOpen, UserRound, Bot, Maximize2, Minimize2 } from 'lucide-react'
+import { Trash2, UserRound, Bot, Maximize2, Minimize2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useChatStore } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
-import type { ChatSource } from '@/services/chat'
+import { useTypewriter } from '@/hooks/useTypewriter'
 
 type ChatMode = 'half' | 'full'
 
@@ -19,30 +18,49 @@ interface ChatPanelProps {
   onModeChange: (mode: ChatMode) => void
 }
 
-function SourceBadges({ sources }: { sources: ChatSource[] }) {
-  const [expanded, setExpanded] = useState(false)
+/**
+ * 兜底去掉引用痕迹。
+ *
+ * 后端已经用 include_citations=false 要求模型不要输出 `[[...]]`，
+ * 但历史消息或模型偶尔的「不听话」还会留下，这里再清一遍，
+ * 保证「AI 对话」里看不到词条双链与依据清单。
+ */
+function stripCitations(text: string): string {
+  if (!text) return ''
+  let out = String(text)
+  out = out.replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, '$1')
+  out = out.replace(/\[\[[^\]]+\]\]/g, '')
+  out = out.replace(/^[ \t]*(?:#{1,6}[ \t]*|\*\*)?依据词条清单[\s\S]*$/m, '')
+  return out.trim()
+}
 
-  if (!sources || sources.length === 0) return null
-
+/** 三点跳动：表示「正在检索/思考」 */
+function TypingDots() {
   return (
-    <div className="mt-1.5">
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-600"
-      >
-        <BookOpen className="h-3 w-3" />
-        <span>引用 Wiki 词条 ({sources.length})</span>
-        {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-      </button>
-      {expanded && (
-        <div className="mt-1 flex flex-wrap gap-1">
-          {sources.map((s, i) => (
-            <Badge key={i} variant="outline" className="text-xs font-normal">
-              {s.section_title || 'Wiki'}
-            </Badge>
-          ))}
-        </div>
-      )}
+    <span className="inline-flex items-center gap-1 align-middle">
+      {[0, 1, 2].map(i => (
+        <span
+          key={i}
+          className="h-1.5 w-1.5 animate-bounce rounded-full bg-neutral-400"
+          style={{ animationDelay: `${i * 0.15}s`, animationDuration: '0.9s' }}
+        />
+      ))}
+    </span>
+  )
+}
+
+function AiAvatar() {
+  return (
+    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-500 text-white">
+      <Bot className="h-4 w-4" />
+    </div>
+  )
+}
+
+function UserAvatar() {
+  return (
+    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500 text-white">
+      <UserRound className="h-4 w-4" />
     </div>
   )
 }
@@ -50,6 +68,10 @@ function SourceBadges({ sources }: { sources: ChatSource[] }) {
 export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeChange }: ChatPanelProps) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+
+  // 滚动容器 + 「是否跟随底部」：用户主动上滚后不再打断阅读
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
 
   const messages = useChatStore(state => state.chatHistory[taskId]) ?? []
   const addMessage = useChatStore(state => state.addMessage)
@@ -82,6 +104,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       addMessage(taskId, { role: 'user', content: question })
       setInput('')
       setLoading(true)
+      // 主动提问时强制回到底部，确保能看到「正在检索」与接下来的回答
+      stickToBottomRef.current = true
 
       try {
         const res = await fetch('/api/ext/wiki/query', {
@@ -93,6 +117,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             model_name: modelName,
             note_context: noteContext,
             course: courseName,
+            // 「AI 对话」不需要引用块：后端据此改用纯作答提示词并清理 [[双链]]
+            include_citations: false,
           }),
         })
         const data = await res.json()
@@ -100,14 +126,9 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           toast.error(data.detail || 'Wiki 问答请求失败')
           return
         }
-        const citedSources: ChatSource[] = (data.cited || []).map((slug: string) => ({
-          source_type: 'markdown',
-          section_title: `[[${slug}]]`,
-        }))
         addMessage(taskId, {
           role: 'assistant',
-          content: data.answer || '未返回有效内容',
-          sources: citedSources,
+          content: stripCitations(data.answer || '未返回有效内容'),
         })
       } catch {
         toast.error('问答请求失败')
@@ -115,63 +136,60 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         setLoading(false)
       }
     },
-    [loading, taskId, currentTask, noteContext, addMessage],
+    [loading, taskId, currentTask, noteContext, addMessage, courseName],
   )
 
-  const bubbleItems = useMemo(() => {
-    const items = messages.map((msg, i) => ({
-      key: `msg-${i}`,
-      role: msg.role === 'user' ? ('user' as const) : ('ai' as const),
-      content: msg.content,
-      footer:
-        msg.role === 'assistant' && msg.sources && msg.sources.length > 0 ? (
-          <SourceBadges sources={msg.sources} />
-        ) : undefined,
-    }))
-
-    if (loading) {
-      items.push({
-        key: 'loading',
-        role: 'ai' as const,
-        content: '思考中...',
-        loading: true,
-      } as any)
+  // ── 逐字显示最新一条 AI 回答 ─────────────────────────────────────────────
+  const lastAssistantIndex = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'assistant') return i
     }
+    return -1
+  }, [messages])
 
-    return items
-  }, [messages, loading])
+  const lastAssistantText =
+    lastAssistantIndex >= 0 ? stripCitations(messages[lastAssistantIndex].content || '') : ''
 
-  const roles = useMemo(
-    () => ({
-      user: {
-        placement: 'end' as const,
-        avatar: (
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-500 text-white">
-            <UserRound className="h-4 w-4" />
-          </div>
-        ),
-        variant: 'filled' as const,
-        styles: { content: { background: '#3b82f6', color: '#fff' } },
-      },
-      ai: {
-        placement: 'start' as const,
-        avatar: (
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-neutral-500 text-white">
-            <Bot className="h-4 w-4" />
-          </div>
-        ),
-        variant: 'outlined' as const,
-        contentRender: (content: any) => (
-          <div className="markdown-body prose prose-sm max-w-none prose-p:my-1 prose-li:my-0.5 prose-headings:my-2">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {typeof content === 'string' ? content : String(content)}
-            </ReactMarkdown>
-          </div>
-        ),
-      },
-    }),
-    [],
-  )
+  // 只对「本轮新到的回答」播放逐字效果：
+  // 切走再切回来、或打开历史会话时不重播，避免每次进页面都重打一遍。
+  const [typingIndex, setTypingIndex] = useState(-1)
+  const prevCountRef = useRef(messages.length)
+  useEffect(() => {
+    const prev = prevCountRef.current
+    prevCountRef.current = messages.length
+    if (messages.length <= prev) return
+    const last = messages.length - 1
+    if (messages[last]?.role === 'assistant') {
+      setTypingIndex(last)
+    } else if (last - 1 >= 0 && messages[last - 1]?.role === 'assistant') {
+      setTypingIndex(last - 1)
+    }
+  }, [messages])
+
+  const typed = useTypewriter(lastAssistantText, {
+    enabled: lastAssistantIndex >= 0 && lastAssistantIndex === typingIndex,
+    resetKey: lastAssistantIndex,
+  })
+
+  // ── 自动滚动：只跟随底部，用户主动上滚后不再打断阅读 ─────────────────────
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !stickToBottomRef.current) return
+    // 逐字增长时用即时滚动（每帧跟随），不会出现「一下跳到底」的突兀感
+    el.scrollTop = el.scrollHeight
+  }, [messages.length, loading, typed.length])
+
+  const isEmpty = messages.length === 0 && !loading
 
   return (
     <div className="flex h-full flex-col border-l">
@@ -206,8 +224,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       </div>
 
       {/* 消息列表 */}
-      <div className="flex-1 overflow-hidden">
-        {messages.length === 0 && !loading ? (
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3">
+        {isEmpty ? (
           <div className="flex h-full items-center justify-center text-center text-sm text-neutral-400">
             <div>
               <p>基于课程 LLM Wiki 与当前笔记提问</p>
@@ -215,11 +233,58 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             </div>
           </div>
         ) : (
-          <Bubble.List
-            items={bubbleItems}
-            role={roles}
-            style={{ height: '100%' }}
-          />
+          <div className="space-y-4">
+            {messages.map((msg, i) => {
+              const isUser = msg.role === 'user'
+              const isLastAi = i === lastAssistantIndex
+              const body = isUser
+                ? msg.content
+                : isLastAi
+                  ? typed.text
+                  : stripCitations(msg.content)
+
+              return (
+                <div
+                  key={`msg-${i}`}
+                  className={`flex gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}
+                >
+                  {!isUser && <AiAvatar />}
+                  <div
+                    className={
+                      isUser
+                        ? 'max-w-[78%] rounded-2xl rounded-tr-sm bg-blue-500 px-3 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words'
+                        : 'max-w-[86%] rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 shadow-2xs'
+                    }
+                  >
+                    {isUser ? (
+                      body
+                    ) : (
+                      <div className="markdown-body prose prose-sm max-w-none prose-p:my-1 prose-li:my-0.5 prose-headings:my-2">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+                        {/* 逐字显示时在末尾跟一个光标，明确「还在输出」 */}
+                        {isLastAi && !typed.done && (
+                          <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {isUser && <UserAvatar />}
+                </div>
+              )
+            })}
+
+            {loading && (
+              <div className="flex gap-2 justify-start">
+                <AiAvatar />
+                <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 shadow-2xs">
+                  <span className="inline-flex items-center gap-2">
+                    <TypingDots />
+                    <span>正在检索知识库…</span>
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </div>
 

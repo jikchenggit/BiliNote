@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useAuthStore } from '@/store/authStore'
 import { useCourseStore } from '@/store/courseStore'
+import { useTypewriter } from '@/hooks/useTypewriter'
 import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
@@ -330,6 +331,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [searchText, setSearchText] = useState('')
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  // 单独标记「正在问答」：busy 也会被 Lint/重建索引占用，提示语不能混用
+  const [asking, setAsking] = useState(false)
+  // 每次问答 +1，用于强制重播逐字动画 / 重置滚动位置（同一个问题问两次也能重播）
+  const [qaSeq, setQaSeq] = useState(0)
   const [loadingPage, setLoadingPage] = useState(false)
 
   const pageRefs = useMemo<WikiPageRef[]>(() => overview.page_refs || [], [overview.page_refs])
@@ -945,6 +950,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     const q = query.trim()
     if (!q || busy) return
     setBusy(true)
+    setAsking(true)
     setQuery('')
     try {
       const res = await fetch('/api/ext/wiki/query', {
@@ -960,6 +966,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       })
       const d = await res.json()
       if (!res.ok) {
+        setQaSeq(v => v + 1)
         pushView({
           kind: 'qa',
           question: q,
@@ -968,6 +975,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         })
         return
       }
+      setQaSeq(v => v + 1)
       pushView({
         kind: 'qa',
         question: q,
@@ -977,8 +985,18 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         pureLlm: !!d.pure_llm,
         note: d.note,
       })
+    } catch (e) {
+      // 之前没有 catch：网络中断 / 响应不是 JSON 时页面毫无反馈，看起来像「点了没反应」
+      setQaSeq(v => v + 1)
+      pushView({
+        kind: 'qa',
+        question: q,
+        answer: `提问失败：${e instanceof Error ? e.message : String(e)}`,
+        cited: [],
+      })
     } finally {
       setBusy(false)
+      setAsking(false)
     }
   }
 
@@ -1006,6 +1024,22 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
   }
 
+  // ── Wiki 页问答：逐字显示 + 每次出结果都从顶部开始读 ─────────────────────
+  const qaQuestion = activeView.kind === 'qa' ? activeView.question : ''
+  const qaAnswer = activeView.kind === 'qa' ? activeView.answer : ''
+  const qaTyped = useTypewriter(qaAnswer, {
+    enabled: activeView.kind === 'qa',
+    resetKey: qaSeq,
+  })
+  const contentScrollRef = useRef<HTMLDivElement>(null)
+
+  // 新问题的答案出现时回到顶部；否则会停在上一段长答案的尾部，看起来像「没反应」
+  useEffect(() => {
+    if (!qaQuestion) return
+    const el = contentScrollRef.current
+    if (el) el.scrollTop = 0
+  }, [qaSeq, qaQuestion])
+
   const rawDisplayMd = useMemo(() => {
     if (activeView.kind === 'index') return overview.index || '## 课程自演进知识图谱总目录 (index.md)\n\n暂无词条，请上传课件或并入章节笔记。'
     if (activeView.kind === 'log') return overview.log || '## 知识库演进审计账本 (log.md)\n\n暂无演进记录。'
@@ -1020,10 +1054,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       const citedLine = activeView.cited.length
         ? `> 命中词条：${activeView.cited.map(s => `[[${s}]]`).join(' · ')}\n\n`
         : ''
-      return `# 问答：${activeView.question}\n\n${armLine}${citedLine}${activeView.answer}`
+      return `# 问答：${activeView.question}\n\n${armLine}${citedLine}${qaTyped.text}`
     }
     return ''
-  }, [activeView, overview, pageContent])
+  }, [activeView, overview, pageContent, qaTyped.text])
 
   const renderedMd = useMemo(() => transformWikilinks(rawDisplayMd), [rawDisplayMd])
   const outgoingLinks = useMemo(() => extractWikilinks(rawDisplayMd), [rawDisplayMd])
@@ -1932,7 +1966,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-4 py-4">
+          <div ref={contentScrollRef} className="flex-1 overflow-y-auto px-4 py-4">
             <div className={isFull ? 'mx-auto max-w-3xl' : 'w-full'}>
               {loadingPage ? (
                 <div className="py-12 text-center text-sm text-slate-400">正在加载词条...</div>
@@ -1979,13 +2013,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
         {/* 底部 Wiki 提问栏 */}
         <div className="border-t border-slate-200 bg-slate-50/80 px-3 py-2">
+          {asking && (
+            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-violet-600">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>正在检索知识库并生成回答…（已命中词条会先做图谱扩展）</span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && askWiki()}
               placeholder="向课程 LLM Wiki 提问..."
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-violet-400"
+              disabled={asking}
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-violet-400 disabled:bg-slate-100 disabled:text-slate-400"
             />
             <button
               type="button"
@@ -1993,8 +2034,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               disabled={busy || !query.trim()}
               className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-40"
             >
-              <Send className="h-3 w-3" />
-              <span>{busy ? '思考中' : '提问'}</span>
+              {asking ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+              <span>{asking ? '思考中' : '提问'}</span>
             </button>
           </div>
         </div>

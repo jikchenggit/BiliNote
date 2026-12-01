@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>
@@ -153,22 +154,25 @@ export const FrameCropOverlay: React.FC<Props> = ({
           <input
             value={question}
             onChange={e => setQuestion(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && sendAsk()}
-            placeholder="针对框选区域提问..."
-            className="flex-1 rounded bg-slate-950 px-2 py-1 text-sm text-white"
+            onKeyDown={e => e.key === 'Enter' && !loading && sendAsk()}
+            placeholder={loading ? 'AI 正在识图与推理解答…' : '针对框选区域提问...'}
+            disabled={loading}
+            className="flex-1 rounded bg-slate-950 px-2 py-1 text-sm text-white disabled:opacity-60"
           />
           <button
             type="button"
             onClick={sendAsk}
-            disabled={loading}
-            className="rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+            disabled={loading || !question.trim()}
+            className="flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {loading ? '识图中...' : '提问'}
+            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{loading ? '识图中…' : '提问'}</span>
           </button>
           <button
             type="button"
             onClick={() => setCroppedB64('')}
-            className="rounded bg-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-600"
+            disabled={loading}
+            className="rounded bg-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-600 disabled:opacity-50"
           >
             清除
           </button>

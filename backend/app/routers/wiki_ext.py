@@ -398,6 +398,8 @@ class WikiQueryReq(BaseModel):
     model_name: Optional[str] = None
     note_context: str = ""
     course: str = "kcsm"
+    # False 时答案不带 [[双链]] 与「依据词条清单」（右侧「AI 对话」用）
+    include_citations: bool = True
 
 
 class WikiLintReq(BaseModel):
@@ -941,6 +943,7 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
         req.question,
         gateway,
         note_context=req.note_context,
+        include_citations=req.include_citations,
     )
     if not result.pure_llm:
         bg.add_task(

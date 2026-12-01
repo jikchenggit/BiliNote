@@ -42,6 +42,8 @@ from .llm import LlmGateway
 from .prompts import (
     ANSWER_WITH_CONTEXT_PROMPT,
     GROUNDED_CLAUSES,
+    LINKS_BLOCK,
+    PLAIN_ANSWER_BLOCK,
     QUERY_KEYWORDS_PROMPT,
     SECTION_LABELS,
     SELECT_SEEDS_PROMPT,
@@ -224,13 +226,17 @@ def assemble_context(
     arm_label: str,
     pure_llm: bool,
     note_context: str = "",
-) -> tuple[str, list[str]]:
+    include_citations: bool = True,
+) -> tuple[str, list[str], bool]:
     """
     装配问答上下文。
 
     返回 (system_prompt, 引用的词条路径列表, 是否纯通用知识模式)。
     `pure_llm` 为真时**不注入任何词条正文**——插件的立场是：
     没有词条依据时，不要把通用知识伪装成词条内容。
+
+    `include_citations=False` 时要求模型不要输出 `[[...]]` 双链与依据清单，
+    用于右侧「AI 对话」这类不想看到引用块的场景。
     """
     if pure_llm:
         page_bodies: list[str] = []
@@ -259,6 +265,10 @@ def assemble_context(
     grounded_clauses = "" if pure_llm else render(
         GROUNDED_CLAUSES, {"mentions_label": SECTION_LABELS["mentions_in_source"]}
     )
+    links_block = render(
+        LINKS_BLOCK if include_citations else PLAIN_ANSWER_BLOCK,
+        {"wiki_folder": WIKI_FOLDER},
+    )
 
     system = render(
         ANSWER_WITH_CONTEXT_PROMPT,
@@ -266,12 +276,32 @@ def assemble_context(
             "retrieval_note": retrieval_note,
             "page_bodies": "\n\n---\n\n".join(page_bodies) if page_bodies else "（无）",
             "grounded_clauses": grounded_clauses,
-            "wiki_folder": WIKI_FOLDER,
+            "links_block": links_block,
         },
     )
     if note_context.strip():
         system += f"\n\n**当前视频笔记（仅作背景参考，不作为词条依据）：**\n{note_context.strip()[:6000]}"
     return system, cited, pure_llm
+
+
+def _strip_citations(text: str) -> str:
+    """
+    去掉答案里的引用痕迹（`include_citations=False` 时使用）。
+
+    模型即使被要求「不要引用」也偶尔会写，所以这里再兜一层：
+    `[[path|显示名]]` 保留显示名，`[[path]]` 直接删除，末尾的
+    「依据词条清单」小节整段去掉。
+    """
+    import re
+
+    cleaned = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", text or "")
+    cleaned = re.sub(r"\[\[[^\]]+\]\]", "", cleaned)
+    cleaned = re.sub(
+        r"(?ms)^[ \t]*(?:#{1,6}[ \t]*|\*\*)?依据词条清单.*$",
+        "",
+        cleaned,
+    )
+    return cleaned.strip()
 
 
 def query_wiki(
@@ -281,12 +311,15 @@ def query_wiki(
     *,
     note_context: str = "",
     top_n: int = RETRIEVAL_BUDGET,
+    include_citations: bool = True,
     progress=None,
 ) -> QueryResult:
     """
     执行一次 Wiki 问答。
 
-    `progress(stage, message)` 用于向前端反馈当前阶段。
+    `progress(stage, message)` 用于向前端反馈当前阶段；
+    `include_citations=False` 时不要求模型输出双链/依据清单，
+    并在返回前把残留的 `[[...]]` 清理掉。
     """
     result = QueryResult()
 
@@ -397,7 +430,8 @@ def query_wiki(
                 selected.append(page)
 
     system_prompt, cited, effective_pure_llm = assemble_context(
-        selected, bodies, arm, pure_llm, note_context=note_context
+        selected, bodies, arm, pure_llm, note_context=note_context,
+        include_citations=include_citations,
     )
 
     if progress:
@@ -408,6 +442,8 @@ def query_wiki(
         temperature=0.2,
         max_tokens=8000,
     )
+    if not include_citations:
+        answer = _strip_citations(answer)
 
     result.answer = answer
     result.cited = cited
