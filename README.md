@@ -3,19 +3,18 @@
     <p align="center">
   <img src="./doc/icon.svg" alt="BiliNote Banner" width="50" height="50"  />
 </p>
-<h1 align="center" > BiliNote v2.4.4</h1>
+<h1 align="center" > BiliNote v2.5.0</h1>
 </div>
 
-<p align="center"><i>AI 视频笔记生成工具 让 AI 为你的视频做笔记</i></p>
+<p align="center"><i>AI 视频笔记与课程自演进知识库学习平台 · 让 AI 为你的课程与视频构建知识图谱</i></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" />
   <img src="https://img.shields.io/badge/frontend-react%2019-blue" />
-  <img src="https://img.shields.io/badge/backend-fastapi-green" />
-  <img src="https://img.shields.io/badge/GPT-openai%20%7C%20deepseek%20%7C%20qwen-ff69b4" />
-  <img src="https://img.shields.io/badge/docker-ghcr.io-blue" />
+  <img src="https://img.shields.io/badge/backend-fastapi%20%2B%20uv-green" />
+  <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20DeepSeek%20%7C%20Qwen%20%7C%20MiniMax-ff69b4" />
+  <img src="https://img.shields.io/badge/docker-jikcheng%2Fbilinote-blue" />
   <img src="https://img.shields.io/badge/status-active-success" />
-  <img src="https://img.shields.io/github/stars/jefferyhcool/BiliNote?style=social" />
 </p>
 
 <p align="center">
@@ -38,7 +37,9 @@
 
 ## ✨ 项目简介
 
-BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、YouTube、抖音等视频链接，自动提取内容并生成结构清晰、重点明确的 Markdown 格式笔记。支持插入截图、原片跳转、AI 问答等功能。
+BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，自动提取字幕/音频转写并生成结构化 Markdown 笔记、交互式思维导图与课程级 Obsidian 风格自演进 LLM Wiki。
+
+> 📖 **完整安装与生产部署手册（含 Docker / GPU / uv / Linux systemd / FAQ）**：请直接查看仓库内 **[BiliNote部署笔记.md](./BiliNote部署笔记.md)**。
 
 > 💡 **想直接用、不想本地部署？** —— [BiliNote Pro 在线版 www.bilinote.app](https://www.bilinote.app/) 已上线，云端托管、开箱即用，省去依赖安装 / 代理配置 / 模型下载的全部麻烦。
 
@@ -69,21 +70,37 @@ BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、Y
 
 ## 🔧 功能特性
 
+### 🚀 v2.5.0 课程学习与 LLM Wiki 增强
+- **课程组 → 章节层级工作台**：
+  - 支持多课程分组管理、新建章节明确指定「归属课程组」、管理员一键删除课程；
+  - 课程与章节均支持 **文件名自然数字排序 / 添加时间排序 / 拖拽与上下微调手动排序**，顶部快捷切换与侧边栏同步联动。
+- **1080p 视频播放器 + 暂停框选 VLM + 全屏悬浮导图**：
+  - 支持视频暂停后框选画面调用 VLM 视觉模型提问；
+  - 点击 **「全屏+导图」** 或双击视频画面进入容器级全屏，右上角自动悬浮当前章节思维导图并随播放进度实时高亮跟随（支持缩放、半透/实体切换、收起）。
+- **课程级自演进 Obsidian 风格 LLM Wiki**：
+  - 按课程隔离存储，支持可点击 `[[双链]]` 词条、`index.md` 总目录、`log.md` 演进时间线卡片、Lint 巡检与一键导出 Obsidian `.zip`；
+  - **课件自动摄入 & 视频笔记自动入库**：支持批量上传 PDF/PPTX 自动编译（带实时进度条、暂停/继续/取消摄入，完成后 6 秒自动隐藏），视频笔记生成完毕自动入库所属课程 Wiki；
+  - **Wiki 实时跟随**：播放视频时自动根据字幕匹配并打开对应知识点词条；
+  - **基于 LLM Wiki 的课程 AI 对话**：无需下载海外 ONNX 向量模型，开箱即用。
+- **美化版交互式思维导图 & 自适应宽度配套 PDF**：
+  - 思维导图支持 `精简 / 中等 / 详细` 三档粒度、自动跟随高亮与右下角快捷缩放；
+  - 每章节独立绑定配套 PDF/PPTX，默认 `#view=FitH&navpanes=0` 自适应窗口宽度，分屏拖动流畅不卡顿。
+- **批量视频队列管理（多任务进度条 + 暂停/恢复）**：
+  - 拖拽多视频自动排队上传并展示多任务独立实时进度条；支持单任务暂停/继续、一键暂停/恢复全部任务以及暂停后续上传。
+- **管理者与学员分离鉴权 + 评论 AI 诊断**：
+  - 统一邮箱登录与学员自助注册，管理员后台支持批量邮箱辅助注册与权限管理（首次部署默认管理员：`admin@bilinote.local` / `admin123`，登录后请及时修改）；
+  - 学员端聚焦纯净学习视图，支持章节评论反馈；管理员可一键调用 AI 汇总诊断课程与系统改进点。
+- **弹窗式系统设置 + 多模型角色分工 + MiniMax Token Plan**：
+  - 系统设置以居中弹窗呈现（不打断底层视频与任务队列）并提供明确返回键；
+  - 新增内置 **MiniMax Token Plan**（默认国内兼容端点 `https://api.minimaxi.com/v1`，国际版可改 `https://api.minimax.io/v1`）；
+  - 「存储与模型分工」支持可视化配置数据目录并为 **VLM / Wiki 编译 / Wiki 对话** 分别指定专用模型。
+
+### 基础核心能力
 - 支持多平台：Bilibili、YouTube、本地视频、抖音、快手
-- 支持返回笔记格式选择
-- 支持笔记风格选择
-- 支持多模态视频理解
-- 支持多版本记录保留
-- 支持自行配置 GPT 大模型（OpenAI、DeepSeek、Qwen 等）
+- 支持返回笔记格式与风格选择、多模态视频理解、多版本记录保留
+- 支持自行配置大模型（OpenAI、DeepSeek、Qwen、Claude、Gemini、Groq、Ollama、MiniMax Token Plan）
 - 本地模型音频转写（支持 Fast-Whisper、MLX-Whisper、Groq、BCut）
-- GPT 大模型总结视频内容
-- 自动生成结构化 Markdown 笔记
-- 可选插入截图（自动截取）
-- 可选内容跳转链接（关联原视频）
-- 任务记录与历史回看
-- 基于 RAG 的笔记内容 AI 问答（支持 Function Calling）
-- 笔记顶部视频封面 Banner 展示
-- 工作区和生成历史面板支持折叠/展开
+- 自动生成结构化 Markdown 笔记、可选截图与原片时间戳跳转
 
 ### v2.3.0 新增
 
@@ -170,21 +187,24 @@ BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、Y
 
 ### 方式一：Docker 部署（推荐）
 
-确保已安装 Docker，直接拉取预构建镜像运行：
+确保已安装 Docker，直接拉取 Docker Hub 预构建镜像运行：
 
 ```bash
-docker pull ghcr.io/jefferyhcool/bilinote:latest
+docker pull jikcheng/bilinote:latest
 
 docker run -d -p 80:80 \
   -v bilinote-data:/app/backend/data \
   -v bilinote-config:/app/backend/config \
   -v bilinote-static:/app/backend/static \
   -v bilinote-models:/app/backend/models \
+  --restart unless-stopped \
   --name bilinote \
-  ghcr.io/jefferyhcool/bilinote:latest
+  jikcheng/bilinote:latest
 ```
 
-上面四个卷分别持久化：`data`（SQLite 数据库 + 生成的笔记）、`config`（LLM 供应商配置 / Cookie / 转写设置）、`static`（笔记引用的视频截图）、`models`（Whisper 模型缓存，可选，避免每次重新下载）。这样 `docker pull` 升级新镜像、删旧容器重建后，配置和历史都不会丢。
+> 首次部署默认管理员账号：`admin@bilinote.local` / `admin123`（登录后请在「设置 → 学员与权限管理」修改密码）。
+
+上面四个卷分别持久化：`data`（SQLite 数据库、笔记、用户与评论、课程 Wiki）、`config`（LLM 供应商配置 / 存储路径 / 模型角色分工 / Cookie / 转写设置）、`static`（笔记引用的视频截图）、`models`（Whisper 模型缓存，可选，避免每次重新下载）。这样 `docker pull` 升级新镜像、删旧容器重建后，配置和历史都不会丢。
 
 > ⚠️ **不要**用 `-v 卷名:/app/backend` 挂整个后端目录——命名卷会用首次启动时的镜像内容固化，之后 `docker pull` 升级也会被旧代码盖住，导致「升级不生效」。只挂上面这些数据子目录即可。
 
@@ -266,9 +286,9 @@ docker logs -f bilinote-backend
 #### 1. 克隆仓库
 
 ```bash
-git clone https://github.com/JefferyHcool/BiliNote.git
+git clone https://github.com/jikchenggit/BiliNote.git
 cd BiliNote
-mv .env.example .env
+cp .env.example .env
 ```
 
 #### 2. 启动后端（FastAPI，使用 [uv](https://docs.astral.sh/uv/) 管理环境）

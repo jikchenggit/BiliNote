@@ -120,7 +120,9 @@ app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("BACKEND_PORT", 8483))
-    host = os.getenv("BACKEND_HOST", "0.0.0.0")
+    # 兼容 systemd EnvironmentFile / 旧版 .env 中带行内 "# 注释" 的写法
+    raw_port = str(os.getenv("BACKEND_PORT", "8483")).split("#", 1)[0].strip()
+    port = int(raw_port or "8483")
+    host = str(os.getenv("BACKEND_HOST", "0.0.0.0")).split("#", 1)[0].strip() or "0.0.0.0"
     logger.info(f"Starting server on {host}:{port}")
     uvicorn.run(app, host=host, port=port, reload=False)

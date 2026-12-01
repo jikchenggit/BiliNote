@@ -7,16 +7,19 @@ tags:
   - 部署/Docker
   - 工具/AI视频笔记
   - 项目/BiliNote
-version: v2.4.4
+version: v2.5.0
 repo: https://github.com/jikchenggit/BiliNote
-date: 2026-11-30
+date: 2026-12-01
 status: ready
 ---
 
 # BiliNote 部署笔记
 
 > [!abstract] 项目简介
-> **BiliNote**（当前版本 `v2.4.4`）是一款开源 AI 视频笔记生成工具，支持 Bilibili、YouTube、抖音、快手及本地视频，自动提取字幕/音频转写并调用大模型（OpenAI / DeepSeek / Qwen 等）生成结构化 Markdown 笔记，支持自动截图、原片时间戳跳转与基于 RAG 的 AI 问答。
+> **BiliNote**（当前增强版 `v2.5.0`）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，集成：
+> - **课程 → 章节工作台**：全高 1080p 视频播放、暂停框选视觉问答 (VLM)、全屏右上角悬浮跟随思维导图、每章节独立自适应宽度 PDF 讲义。
+> - **自演进 Obsidian 风格 LLM Wiki**：按课程隔离知识库，支持课件自动摄入（带暂停/继续/取消与进度条）、视频笔记自动入库、随视频进度自动打开对应 `[[双链]]` 词条、Lint 巡检与一键导出 Obsidian `.zip`。
+> - **多模型角色分工 & 角色鉴权**：内置 OpenAI / DeepSeek / Qwen / Claude / Gemini / Groq / Ollama / **MiniMax Token Plan**，支持按 VLM / Wiki 编译 / Wiki 对话分别指定模型；提供**管理者与学员分离邮箱鉴权**、批量辅助注册、学员评论与 AI 诊断分析。
 > - 源码仓库：[jikchenggit/BiliNote（master 分支）](https://github.com/jikchenggit/BiliNote/tree/refs/heads/master)（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）
 > - 在线文档：[docs.bilinote.app](https://docs.bilinote.app/)
 
@@ -41,13 +44,13 @@ flowchart LR
         S_SUP["Supervisor"] --> S_NGX["Nginx (:80)"]
         S_SUP --> S_BE["FastAPI Backend (:8483)"]
         S_NGX -->|静态资源| S_FE["Frontend dist"]
-        S_NGX -->|/api & /static| S_BE
+        S_NGX -->|"/api /static /uploads"| S_BE
     end
 
     subgraph Compose["Docker Compose 多容器部署"]
         direction TB
         C_NGX["bilinote-nginx (:APP_PORT -> 80)"] -->|"/"| C_FE["bilinote-frontend (:80)"]
-        C_NGX -->|"/api & /static"| C_BE["bilinote-backend (:8483)"]
+        C_NGX -->|"/api /static /uploads"| C_BE["bilinote-backend (:8483)"]
     end
 ```
 
@@ -304,12 +307,12 @@ uv run --no-sync python -c "import torch; print(torch.__version__, torch.cuda.is
 
 ### 7. 配置 systemd 守护进程（Linux）
 
-用 systemd 让后端开机自启、崩溃自动重启，并统一用 `journalctl` 看日志。以下假设：项目在 `/opt/BiliNote`，运行用户为 `bilinote`（可换成你自己的用户），已按上文执行过 `uv sync`。
+用 systemd 让后端开机自启、崩溃自动重启，并统一用 `journalctl` 看日志。以下假设：项目在 `/home/bilinote/BiliNote`，运行用户为 `bilinote`（可换成你自己的用户），已按上文执行过 `uv sync`。
 
 **① 固定 Python 并安装依赖（让 venv 路径可预期）**
 
 ```bash
-cd /opt/BiliNote/backend
+cd /home/bilinote/BiliNote/backend
 uv sync --python 3.11 --extra gpu      # 没有 GPU 去掉 --extra gpu
 ls .venv/bin/python                    # 确认存在
 ```
@@ -326,14 +329,14 @@ Wants=network-online.target
 Type=simple
 User=bilinote
 Group=bilinote
-WorkingDirectory=/opt/BiliNote/backend
+WorkingDirectory=/home/bilinote/BiliNote/backend
 # .env 在项目根目录；前面加 - 表示文件不存在也不报错
-EnvironmentFile=-/opt/BiliNote/.env
+EnvironmentFile=-/home/bilinote/BiliNote/.env
 Environment=PYTHONUNBUFFERED=1
 # 直接用 venv 里的 python，运行时不依赖 uv，也不会触发重新同步
-ExecStart=/opt/BiliNote/backend/.venv/bin/python main.py
+ExecStart=/home/bilinote/BiliNote/backend/.venv/bin/python main.py
 # 使用 GPU 时，让 ctranslate2 找到 torch 自带的 CUDA 库（路径中的 python3.11 要和 venv 一致；无 GPU 可删掉这行）
-Environment=LD_LIBRARY_PATH=/opt/BiliNote/backend/.venv/lib/python3.11/site-packages/nvidia/cublas/lib:/opt/BiliNote/backend/.venv/lib/python3.11/site-packages/nvidia/cudnn/lib
+Environment=LD_LIBRARY_PATH=/home/bilinote/BiliNote/backend/.venv/lib/python3.11/site-packages/nvidia/cublas/lib:/home/bilinote/BiliNote/backend/.venv/lib/python3.11/site-packages/nvidia/cudnn/lib
 Restart=on-failure
 RestartSec=5
 # 模型下载 / 大视频转写耗时长，放宽停止超时
@@ -347,7 +350,7 @@ WantedBy=multi-user.target
 > [!tip] 前置准备
 > ```bash
 > sudo useradd -r -m -s /usr/sbin/nologin bilinote          # 创建专用用户（已有用户可跳过）
-> sudo chown -R bilinote:bilinote /opt/BiliNote              # 后端要写数据库、截图、模型缓存
+> sudo chown -R bilinote:bilinote /home/bilinote/BiliNote              # 后端要写数据库、截图、模型缓存
 > sudo apt install -y ffmpeg                                 # 后端依赖 ffmpeg
 > ```
 > 若 `.env` 里 `FFMPEG_BIN_PATH` 留空，需保证 `ffmpeg` 在 systemd 的 PATH 中（`/usr/bin/ffmpeg` 即可）。
@@ -367,13 +370,13 @@ curl http://127.0.0.1:8483/api/sys_health       # 健康检查
 **④ 前端：构建静态文件 + nginx 托管（生产推荐，无需为前端再建服务）**
 
 ```bash
-cd /opt/BiliNote/BillNote_frontend
+cd /home/bilinote/BiliNote/BillNote_frontend
 pnpm install --frozen-lockfile
 DOCKER_BUILD=1 pnpm build                        # 产物在 dist/，与 Docker 镜像构建方式一致
 sudo mkdir -p /var/www/bilinote && sudo cp -r dist/* /var/www/bilinote/
 
-# 复用仓库自带的单机版 nginx 配置（/api、/static 已代理到 127.0.0.1:8483）
-sudo cp /opt/BiliNote/nginx/standalone.conf /etc/nginx/conf.d/bilinote.conf
+# 复用仓库自带的单机版 nginx 配置（/api、/static、/uploads 已代理到 127.0.0.1:8483）
+sudo cp /home/bilinote/BiliNote/nginx/standalone.conf /etc/nginx/conf.d/bilinote.conf
 sudo sed -i 's#/usr/share/nginx/html#/var/www/bilinote#' /etc/nginx/conf.d/bilinote.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
@@ -383,9 +386,10 @@ sudo nginx -t && sudo systemctl reload nginx
 > [!faq]- 服务起不来 / 反复重启怎么排查
 > - `journalctl -u bilinote-backend -n 100 --no-pager` 看报错。
 > - `status=203/EXEC`：`ExecStart` 路径不存在，确认 `.venv/bin/python` 已创建且运行用户有读取/执行权限。
-> - `Permission denied` 写数据库或模型目录：执行 `chown -R bilinote:bilinote /opt/BiliNote`。
+> - `Permission denied` 写数据库或模型目录：执行 `chown -R bilinote:bilinote /home/bilinote/BiliNote`。
 > - GPU 报 `libcudnn` / `libcublas` 找不到：核对 `LD_LIBRARY_PATH` 里的 `python3.11` 与 `ls .venv/lib/` 是否一致。
 > - 改了 `.env` 后需 `sudo systemctl restart bilinote-backend` 才会生效。
+> - `ValueError: invalid literal for int() with base 10: '8483 # 后端端口'`：旧版 `.env` 把 `# 注释` 写在变量值同一行，systemd 的 `EnvironmentFile=` 不会剥离行内注释。请把注释挪到单独一行（或 `git pull` 后使用新版 `.env.example`；新版后端启动时也会自动忽略行内注释），然后 `sudo systemctl restart bilinote-backend`。
 
 ## 五、环境变量与核心配置速查
 
@@ -416,12 +420,14 @@ sudo nginx -t && sudo systemctl reload nginx
 部署跑通后，按以下顺序在 Web 界面完成初始化：
 
 - [ ] 打开 Web 页面（单镜像 `http://localhost`，Compose/源码 `http://localhost:3015`）
-- [ ] 进入 **设置 → 模型供应商**：添加至少一个 LLM（OpenAI / DeepSeek / Qwen 等）并填入 API Key，测试连通性
-- [ ] 进入 **设置 → 音频转写配置**：确认转写引擎（无 GPU 推荐 `fast-whisper (tiny)` 或在线 `bcut` / `groq`；有 NVIDIA GPU 可切 `medium` / `large-v3`）
-- [ ] （可选）进入 **设置 → 下载配置**：
-  - 如需下载 YouTube 或访问海外模型接口，配置**全局代理**（一处配置同时作用于 AI 模型、Groq、YouTube 和 HuggingFace 下载）
-  - 如需稳定抓取 B 站高画质/字幕，配置或通过浏览器插件一键同步 Cookie
-- [ ] 提交一个短测试视频，确认转写与笔记生成全流程畅通
+- [ ] **管理员登录并改密**：使用首次部署默认管理员账号登录（`admin@bilinote.local` / `admin123`），登录成功后立即在 **「设置 → 学员与权限管理」** 修改管理员密码
+- [ ] **配置 AI 模型供应商**：进入 **「设置 → AI 模型设置」**（居中弹窗，不打断底层视频与队列），启用至少一个供应商（支持 OpenAI / DeepSeek / Qwen / Claude / Gemini / Groq / Ollama / **MiniMax Token Plan**）并填入 API Key，点击测试连通性并保存模型
+  - > MiniMax Token Plan 默认接入国内兼容端点 `https://api.minimaxi.com/v1`；国际版账号可改为 `https://api.minimax.io/v1`
+- [ ] **配置存储目录与多模型分工**：进入 **「设置 → 存储与模型分工」**，核对视频/笔记/Wiki/截图存储路径，并按需为 **VLM 视频框选问答**、**Wiki 课件编译**、**Wiki 课程对话** 分别指定最合适的模型
+- [ ] **确认转写引擎**：进入 **「设置 → 音频转写配置」**（无 GPU 推荐 `fast-whisper (tiny)` 或在线 `bcut` / `groq`；有 NVIDIA GPU 可切 `medium` / `large-v3`）
+- [ ] **（可选）开通学员账号**：在 **「设置 → 学员与权限管理」** 批量导入学员邮箱（或让学员在登录页自行注册普通学员账号；学员端仅可见学习视图，无后台管理与删课权限）
+- [ ] **（可选）配置代理与 Cookie**：进入 **「设置 → 下载配置」** 配置全局代理（访问 YouTube / 海外模型接口）或同步 B 站 Cookie
+- [ ] 拖入 1~2 个本地视频到目标「归属课程组」，确认转写、笔记生成、自动入库 Wiki 与思维导图跟随全流程畅通
 
 ---
 
@@ -429,12 +435,12 @@ sudo nginx -t && sudo systemctl reload nginx
 
 | 数据内容 | 单镜像（命名卷） | Docker Compose（宿主机绑挂） |
 | :--- | :--- | :--- |
-| SQLite 数据库（供应商 Key、历史记录） | `bilinote-data` → `/app/backend/data/bili_note.db` | `./backend/bili_note.db` |
-| 转写器运行时配置 / Cookie | `bilinote-config` → `/app/backend/config` | `./backend/config/transcriber.json` |
+| SQLite 数据库（供应商 Key、历史、用户账号与评论） | `bilinote-data` → `/app/backend/data/bili_note.db` | `./backend/bili_note.db` |
+| 运行时配置（转写器 / 存储路径 / 模型角色分工 / Cookie） | `bilinote-config` → `/app/backend/config` | `./backend/config/*.json` |
 | 笔记视频截图 | `bilinote-static` → `/app/backend/static` | `./backend/static/screenshots/` |
 | Whisper 模型缓存 | `bilinote-models` → `/app/backend/models` | `./backend/models/` |
 | 上传的本地视频 | 容器内 `/app/backend/uploads` | `./backend/uploads/` |
-| 自演进 Wiki 知识库（`raw/`、`wiki/`） | `bilinote-data` → `/app/backend/data/wiki_store` | `./data/wiki_store/` → `/app/data/wiki_store` |
+| 自演进 Wiki 知识库（按课程隔离 `raw/`、`wiki/`） | `bilinote-data` → `/app/backend/data/wiki_store` | `./data/wiki_store/` → `/app/data/wiki_store` |
 
 **彻底重置（Compose 模式）：**
 
@@ -484,6 +490,9 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 > 依次检查：
 > 1. 宿主机执行 `nvidia-smi` 确认驱动正常且 CUDA 版本 ≥ 12.4；
 > 2. 执行 `docker-compose -f docker-compose.gpu.yml exec backend nvidia-smi` 确认容器内已穿透显卡（若报错请确认已安装 NVIDIA Container Toolkit 并重启 Docker）；
-> 3. 执行 `docker-compose -f docker-compose.gpu.yml logs backend` 检查是否有 CUDA / cuDNN 相关报错；
+> 3. 执行 `docker-compose -f docker-compose.gpu.yml logs backend` 检查是否有 CUDA / cuDNN 相关报错（后端已内置 `ctranslate2.get_cuda_device_count() > 0` 兜底检测，即使未装可选 `torch` 也可识别显卡）；
 > 4. 确认前端「音频转写配置」中选择的是 **Faster Whisper（本地）**。
+
+> [!faq]- 6. 升级或拉取新代码后，新增接口（如 MiniMax 供应商 / 暂停任务）未生效
+> 后端默认以非热重载模式（`reload=False`）运行，更新后端代码后务必重启后端服务（systemd 执行 `sudo systemctl restart bilinote-backend`，Compose 执行 `docker-compose restart backend`）；首次重启会自动向已有 SQLite 增量补齐新增的内置模型供应商（如 `MiniMax Token Plan`），不会覆盖已有 Key。
 
