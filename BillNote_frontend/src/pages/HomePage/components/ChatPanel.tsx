@@ -24,7 +24,7 @@ import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession } f
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
 import { useTypewriter } from '@/hooks/useTypewriter'
-import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
+import { ChatMarkdown } from '@/components/markdown/ChatMarkdown'
 
 type ChatMode = 'half' | 'full'
 
@@ -698,7 +698,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                         body
                       ) : (
                         <div className="text-[13px]">
-                          <WikiMarkdown content={body} />
+                          <ChatMarkdown content={body} />
                           {stillTyping && (
                             <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
                           )}

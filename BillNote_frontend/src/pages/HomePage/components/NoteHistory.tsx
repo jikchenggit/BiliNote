@@ -283,10 +283,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
               }}
               onDragEnd={() => setDraggingCourseId(null)}
               className={cn(
-                'overflow-hidden rounded-xl border bg-white transition-all',
+                'overflow-hidden rounded-xl border bg-card transition-all',
                 isActiveCourse
-                  ? 'border-blue-300 shadow-xs ring-1 ring-blue-100'
-                  : 'border-slate-200 hover:border-slate-300',
+                  ? 'border-primary/30 shadow-sm ring-1 ring-primary/15'
+                  : 'border-border hover:border-border',
                 draggingCourseId === course.id && 'opacity-50',
               )}
             >
@@ -308,8 +308,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                 className={cn(
                   'flex w-full cursor-pointer items-center gap-2 px-2.5 py-2.5 text-left transition-colors select-none',
                   isActiveCourse
-                    ? 'bg-blue-50/75 text-blue-900'
-                    : 'bg-slate-50/80 text-slate-800 hover:bg-slate-100/80',
+                    ? 'bg-primary-light text-primary'
+                    : 'bg-muted/80 text-foreground hover:bg-accent',
                 )}
               >
                 {isAdmin && sortedCourses.length > 1 && (
@@ -380,13 +380,21 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  <span className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400">
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation()
+                      setCollapsedCourses(prev => ({ ...prev, [course.id]: !prev[course.id] }))
+                    }}
+                    title={isCollapsed ? '展开课程' : '折叠课程'}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
                     {isCollapsed ? (
                       <ChevronRight className="h-4 w-4" />
                     ) : (
                       <ChevronDown className="h-4 w-4" />
                     )}
-                  </span>
+                  </button>
                 </div>
               </div>
 
@@ -428,8 +436,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           className={cn(
                             'cursor-pointer rounded-md p-2 transition-colors',
                             selected
-                              ? 'bg-blue-50 ring-1 ring-blue-300'
-                              : 'hover:bg-slate-50',
+                              ? 'bg-primary-light ring-1 ring-primary/25'
+                              : 'hover:bg-accent',
                             draggingChapter?.taskId === task.id && 'opacity-50',
                           )}
                         >
@@ -452,7 +460,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                   className={cn(
                                     'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-white',
                                     task.status === 'SUCCESS'
-                                      ? 'bg-blue-600'
+                                      ? 'bg-primary'
                                       : task.status === 'FAILED'
                                         ? 'bg-red-500'
                                         : task.status === 'PAUSED'
