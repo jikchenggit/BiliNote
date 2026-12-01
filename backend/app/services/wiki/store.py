@@ -713,7 +713,11 @@ def stamp_source_page_head(
         f"- {labels['ingested']}: {date}\n"
     )
     head = f"{frontmatter}\n\n" if frontmatter else ""
-    return f"{head}{stamped}{('\n' + body) if body else ''}"
+    # 注意：f-string 的表达式部分在 Python 3.10/3.11 里**不允许出现反斜杠**
+    # （PEP 701 到 3.12 才放开）。这里先把带 `\n` 的尾巴算好再插值，
+    # 否则部署机（3.10/3.11）会直接 SyntaxError。
+    body_suffix = f"\n{body}" if body else ""
+    return f"{head}{stamped}{body_suffix}"
 
 
 def build_contradiction_content(

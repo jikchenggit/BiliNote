@@ -1,0 +1,42 @@
+name: Backend Check
+
+# 后端最小改动验证：
+#   1. 用**项目声明的最低 Python 版本**（pyproject: >=3.10,<3.13）做全量语法编译，
+#      专治「本地 3.12/3.13 能跑、部署机 3.10/3.11 直接 SyntaxError」的问题
+#      （典型例子：PEP 701 允许 f-string 表达式里出现反斜杠，3.12 才放开）。
+#   2. 跑后端测试（uv run --frozen，依赖锁定在 uv.lock）。
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-check.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-check.yml'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      # 语法编译用最低支持版本，确保部署在 3.10/3.11 也能启动
+      - name: Compile with the minimum supported Python (3.10)
+        run: |
+          uv python install 3.10
+          uv run --python 3.10 --no-project python -m compileall -q app tests main.py
+
+      - name: Run backend tests
+        run: uv run --frozen pytest -q

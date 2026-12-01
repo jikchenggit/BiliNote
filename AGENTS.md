@@ -21,6 +21,15 @@
 - **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
 
 ## 后端开发防坑
+- **Python 3.10 语法兼容**：`pyproject.toml` 声明 `>=3.10,<3.13`，但 PEP 701（f-string 表达式里允许反斜杠、允许同种引号嵌套）**要到 3.12 才放开**。本地若是 3.11+/3.12+ 能跑，部署机 3.10/3.11 会直接 `SyntaxError: f-string expression part cannot include a backslash`。写 f-string 时先把含 `\n` / 同种引号的表达式算成变量再插值：
+  ```python
+  # ✗ 3.10/3.11 语法错误
+  return f"{head}{stamped}{('\n' + body) if body else ''}"
+  # ✓
+  suffix = f"\n{body}" if body else ""
+  return f"{head}{stamped}{suffix}"
+  ```
+  `.github/workflows/backend-check.yml` 会用 3.10 跑 `compileall` 兜底，提交前本地可用 `uv run --python 3.10 --no-project python -m compileall -q app tests main.py` 自查。
 - **包管理使用 `uv`**：依赖统一维护在 `backend/pyproject.toml` 与 `backend/uv.lock`（保持 `"setuptools<81"` 以兼容 `ctranslate2` 的 `pkg_resources`），不要恢复 `requirements.txt`。
 - **轻量状态接口禁止实例化 `NoteGenerator()`**：暂停/恢复/状态写入等轻量接口必须直接读写 `{task_id}.status.json`，避免触发 `WhisperTranscriber` 重型模型加载。
 - **中文文件名响应头**：`FileResponse` / `StreamingResponse` 的 `Content-Disposition` 必须使用 RFC 5987 编码 `filename*=UTF-8''{quote(name)}`，避免 `latin-1` `UnicodeEncodeError`。
