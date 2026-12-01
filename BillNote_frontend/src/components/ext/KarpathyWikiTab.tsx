@@ -53,20 +53,59 @@ type ActiveView =
   | { kind: 'log' }
   | { kind: 'page'; slug: string }
   | { kind: 'raw'; filename: string }
-  | { kind: 'qa'; question: string; answer: string; cited: string[] }
+  | {
+      kind: 'qa'
+      question: string
+      answer: string
+      cited: string[]
+      /** 检索通道标签：Lex+PPR / LLM+PPR / LLM+KB / Lex++PPR */
+      arm?: string
+      /** 命中为空时为 true —— 回答来自通用知识而非词条 */
+      pureLlm?: boolean
+      note?: string
+    }
+
+/** 读取当前登录态的鉴权头（写入类接口需要管理员身份） */
+function getAuthHeaders(): Record<string, string> {
+  return useAuthStore.getState().getAuthHeaders()
+}
+
+/** 后端 obsidian-llm-wiki 兼容的词条引用（路径形如 entities/Foo） */
+interface WikiPageRef {
+  path: string
+  slug: string
+  folder: string
+  title: string
+  aliases: string[]
+  tags: string[]
+  summary: string
+  reviewed: boolean
+  sources: string[]
+}
+
+/** 侧边栏目录分组标题（与后端 wiki/{folder} 目录一致） */
+const FOLDER_LABELS: Record<string, string> = {
+  entities: '实体 entities',
+  concepts: '概念 concepts',
+  sources: '来源 sources',
+  contradictions: '矛盾 contradictions',
+  pages: '历史词条 pages',
+}
 
 interface WikiOverview {
   index: string
   log: string
   pages: string[]
   raw_files: string[]
+  page_refs?: WikiPageRef[]
+  counts?: Record<string, number>
 }
 
 interface IngestJob {
   id: string
   course: string
   filename: string
-  stage: 'queued' | 'parsing' | 'compiling' | 'organizing' | 'done' | 'failed'
+  stage: 'queued' | 'parsing' | 'compiling' | 'organizing' | 'done' | 'failed' | 'paused' | 'cancelled'
   progress: number
   message: string
   touched_pages: string[]
@@ -84,10 +123,71 @@ interface ParsedLogEntry {
   raw: string
 }
 
-/** 将 log.md 的原始文本解析为结构化时间线卡片（倒序：最新在最前） */
+/**
+ * 解析 log.md 的审计条目。
+ *
+ * 新格式（与 obsidian-llm-wiki 的 log-writer 对齐）是 H2 小节：
+ *   ## [2026-01-01 12:00] INGEST:lesson.md | lesson.md
+ *   摘要正文
+ *   - **新增页面**: [[entities/foo]], [[concepts/bar]]
+ *
+ * 旧格式是单行 `- [ts] [TAG] rest`，这里一并兼容，
+ * 避免升级后历史日志变成空白。
+ */
 function parseAuditLog(logMd: string): ParsedLogEntry[] {
   const entries: ParsedLogEntry[] = []
-  for (const rawLine of (logMd || '').split(/\r?\n/)) {
+  const lines = (logMd || '').split(/\r?\n/)
+
+  // ── 新格式：H2 小节 ──
+  const h2Re = /^##\s*\[([^\]]+)\]\s*(.*)$/
+  let current: ParsedLogEntry | null = null
+  let buffer: string[] = []
+
+  const flush = () => {
+    if (!current) return
+    const body = buffer.join('\n').trim()
+    const slugRe = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g
+    const slugs: string[] = []
+    let m: RegExpExecArray | null
+    while ((m = slugRe.exec(body)) !== null) {
+      slugs.push(m[1].trim())
+    }
+    const summaryLine = body.split('\n').find(l => l.trim() && !l.trim().startsWith('-')) || ''
+    current.summary = summaryLine.replace(/^>\s*/, '').trim() || current.summary
+    current.slugs = slugs
+    entries.push(current)
+    current = null
+    buffer = []
+  }
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    const h2 = line.match(h2Re)
+    if (h2) {
+      flush()
+      const head = h2[2].trim()
+      const pipeIdx = head.indexOf('|')
+      const opPart = pipeIdx >= 0 ? head.slice(0, pipeIdx).trim() : head
+      const titlePart = pipeIdx >= 0 ? head.slice(pipeIdx + 1).trim() : ''
+      const colonIdx = opPart.indexOf(':')
+      current = {
+        timestamp: h2[1].trim(),
+        opType: colonIdx >= 0 ? opPart.slice(0, colonIdx).trim() : opPart,
+        source: colonIdx >= 0 ? opPart.slice(colonIdx + 1).trim() : titlePart,
+        summary: titlePart,
+        slugs: [],
+        raw: line,
+      }
+      continue
+    }
+    if (current) buffer.push(rawLine)
+  }
+  flush()
+
+  // ── 旧格式：单行 `- [ts] [TAG] rest` ──
+  // 升级后同一份 log.md 里会同时存在旧单行与新 H2 条目，因此两个解析器
+  // 都要跑（H2 正文里的 `- **新增页面**:` 不匹配 `- [`，不会重复计入）。
+  for (const rawLine of lines) {
     const line = rawLine.trim()
     if (!line.startsWith('- [')) continue
     const m = line.match(/^-\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*(.+)$/)
@@ -95,7 +195,6 @@ function parseAuditLog(logMd: string): ParsedLogEntry[] {
     const timestamp = m[1].trim()
     const tag = m[2].trim()
     const rest = m[3].trim()
-
     const colonIdx = tag.indexOf(':')
     const opType = colonIdx >= 0 ? tag.slice(0, colonIdx) : tag
     const source = colonIdx >= 0 ? tag.slice(colonIdx + 1) : ''
@@ -112,7 +211,30 @@ function parseAuditLog(logMd: string): ParsedLogEntry[] {
     }
     entries.push({ timestamp, opType, source, summary, slugs, raw: line })
   }
-  return entries.reverse()
+
+  // 时间戳形如 `YYYY-MM-DD HH:MM[:SS]`，字典序即时间序；倒序 = 最新在前。
+  entries.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0))
+  return entries
+}
+
+/**
+ * 解析 index.md 的词条行，提取「路径 → 摘要」映射。
+ *
+ * 索引行格式与 obsidian-llm-wiki 一致：
+ *   - [[entities/Foo|Foo]] `aliases: A, B` `source: slug` - 摘要
+ */
+function parseIndexSummaries(indexMd: string): Record<string, string> {
+  const map: Record<string, string> = {}
+  const lineRe = /^- \[\[([^\]|]+)(?:\|[^\]]+)?\]\]\s*(?:`aliases:\s*([^`]+)`)?\s*(?:`source:\s*([^`]+)`)?(?:\s*-\s*(.+))?$/
+  for (const rawLine of (indexMd || '').split(/\r?\n/)) {
+    const m = lineRe.exec(rawLine.trim())
+    if (!m) continue
+    const path = m[1].trim()
+    const slug = path.split('/').pop() || path
+    const summary = (m[4] || '').trim()
+    if (summary) map[slug] = summary
+  }
+  return map
 }
 
 /** 将正文中的 [[slug]] 或 [[slug|显示文本]] 转换为可点击的 Markdown 链接 */
@@ -187,7 +309,26 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [busy, setBusy] = useState(false)
   const [loadingPage, setLoadingPage] = useState(false)
 
-  const pageSet = useMemo(() => new Set(overview.pages), [overview.pages])
+  const pageRefs = useMemo<WikiPageRef[]>(() => overview.page_refs || [], [overview.page_refs])
+
+  /** log.md 可能有 512KB，解析一次缓存住，避免每次渲染重复三次 */
+  const logEntries = useMemo(() => parseAuditLog(overview.log), [overview.log])
+
+  /**
+   * 已知词条集合：包含完整路径（entities/Foo）、裸 slug 与全部别名。
+   * 双链目标可能是三者之一（LLM 生成的是裸名，索引里是完整路径）。
+   */
+  const pageSet = useMemo(() => {
+    const set = new Set<string>(overview.pages || [])
+    for (const ref of pageRefs) {
+      set.add(ref.path)
+      set.add(ref.slug)
+      for (const alias of ref.aliases || []) {
+        if (alias.trim()) set.add(alias.trim())
+      }
+    }
+    return set
+  }, [overview.pages, pageRefs])
 
   // 为每个 Wiki 词条构建关键词索引（词条 slug 拆分词 + index.md 中文二/三字词段 + 英文缩写）
   const pageKeywords = useMemo(() => {
@@ -196,12 +337,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       '进行', '通过', '以及', '可以', '需要', '支持', '包括', '主要', '核心',
       '相关', '操作', '方法', '步骤', '流程', '内容', '文档', '课件', '笔记',
     ])
-    const summaryMap: Record<string, string> = {}
-    for (const line of (overview.index || '').split(/\r?\n/)) {
-      const m = line.trim().match(/^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$/)
-      if (m) summaryMap[m[1].trim()] = m[2].trim()
-    }
-    return overview.pages.map(slug => {
+    const summaryMap = parseIndexSummaries(overview.index || '')
+    return (overview.pages || []).map(slug => {
       const slugLower = slug.toLowerCase()
       const slugTokens = slugLower
         .split(/[-_\s]+/)
@@ -318,11 +455,46 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     return () => window.removeEventListener('bilinote-video-time', handleVideoTime)
   }, [autoFollow, pageKeywords, transcript, lessonTitle])
 
-  const filteredPages = useMemo(() => {
+  /**
+   * 侧边栏按目录分组展示词条（entities / concepts / sources / contradictions / pages）。
+   * 旧知识库只有 pages/ 目录时自动降级为单组。
+   */
+  const filteredGroups = useMemo(() => {
     const q = searchText.trim().toLowerCase()
-    if (!q) return overview.pages
-    return overview.pages.filter(p => p.toLowerCase().includes(q))
-  }, [overview.pages, searchText])
+    const source: WikiPageRef[] = pageRefs.length
+      ? pageRefs
+      : (overview.pages || []).map(slug => ({
+          path: slug,
+          slug,
+          folder: 'pages',
+          title: slug,
+          aliases: [],
+          tags: [],
+          summary: '',
+          reviewed: false,
+          sources: [],
+        }))
+    const groups = new Map<string, WikiPageRef[]>()
+    for (const ref of source) {
+      if (q) {
+        const hay = `${ref.path} ${ref.title} ${(ref.aliases || []).join(' ')} ${ref.summary || ''}`.toLowerCase()
+        if (!hay.includes(q)) continue
+      }
+      const list = groups.get(ref.folder) || []
+      list.push(ref)
+      groups.set(ref.folder, list)
+    }
+    return Array.from(groups.entries()).map(([folder, items]) => ({
+      folder,
+      label: FOLDER_LABELS[folder] || folder,
+      items,
+    }))
+  }, [pageRefs, overview.pages, searchText])
+
+  const filteredPageCount = useMemo(
+    () => filteredGroups.reduce((sum, g) => sum + g.items.length, 0),
+    [filteredGroups],
+  )
 
   const fetchOverview = async (): Promise<WikiOverview | null> => {
     try {
@@ -408,6 +580,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     try {
       await fetch(`/api/ext/wiki/jobs/${encodeURIComponent(job.id)}/${action}`, {
         method: 'POST',
+        headers: getAuthHeaders(),
       })
       await fetchJobs()
     } catch {
@@ -419,6 +592,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     try {
       await fetch(`/api/ext/wiki/jobs/${encodeURIComponent(job.id)}/cancel`, {
         method: 'POST',
+        headers: getAuthHeaders(),
       })
       await fetchJobs()
     } catch {
@@ -434,14 +608,25 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     setActiveView(next)
   }
 
+  /**
+   * 打开一个词条。
+   *
+   * `path` 可以是完整路径（entities/Foo）、裸 slug 或别名——
+   * 后端统一解析，解析不到时给出「尚未建页」的提示。
+   */
   const loadSlug = async (slug: string, recordHistory = true) => {
     setLoadingPage(true)
     if (!isFull) setSidebarOpen(false)
     try {
-      const res = await fetch(`/api/ext/wiki/page/${encodeURIComponent(slug)}?${courseQs}`)
+      const res = await fetch(
+        `/api/ext/wiki/page?path=${encodeURIComponent(slug)}&${courseQs}`,
+      )
       const d = await res.json()
       if (res.ok) {
-        setPageContent(`# ${d.slug}\n\n${d.content}`)
+        const body = String(d.content || '')
+        setPageContent(
+          body.trim().startsWith('#') ? body : `# ${d.title || d.slug}\n\n${body}`,
+        )
       } else {
         setPageContent(
           `# ${slug}\n\n> 词条 \`[[${slug}]]\` 尚未生成正文页面。点击上方 **Lint 自检** 可自动补全悬空词条。`,
@@ -498,7 +683,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const handleRegenerateIndex = async () => {
     setBusy(true)
     try {
-      const res = await fetch(`/api/ext/wiki/regenerate-index?${courseQs}`, { method: 'POST' })
+      const res = await fetch(`/api/ext/wiki/regenerate-index?${courseQs}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
       if (res.ok) {
         await openView('index')
       }
@@ -517,7 +705,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (noteContext) fd.append('video_context', noteContext)
     setBusy(true)
     try {
-      const res = await fetch('/api/ext/wiki/ingest', { method: 'POST', body: fd })
+      const res = await fetch('/api/ext/wiki/ingest', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: fd,
+      })
       const d = await res.json()
       if (!res.ok) {
         alert(`上传失败：${d.detail || res.statusText}`)
@@ -536,6 +728,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
     const res = await fetch(`/api/ext/wiki/raw/${encodeURIComponent(filename)}?${courseQs}`, {
       method: 'DELETE',
+      headers: getAuthHeaders(),
     })
     if (res.ok) {
       if (activeView.kind === 'raw' && activeView.filename === filename) {
@@ -557,7 +750,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     try {
       const res = await fetch('/api/ext/wiki/ingest-note', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
           title: lessonTitle || '当前视频笔记',
           content: noteContext,
@@ -609,6 +802,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         question: q,
         answer: d.answer || '未返回内容',
         cited: d.cited || [],
+        arm: d.arm,
+        pureLlm: !!d.pure_llm,
+        note: d.note,
       })
     } finally {
       setBusy(false)
@@ -620,7 +816,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     try {
       const res = await fetch('/api/ext/wiki/lint', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
           provider_id: providerId,
           model_name: modelName,
@@ -644,10 +840,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (activeView.kind === 'log') return overview.log || '## 知识库演进审计账本 (log.md)\n\n暂无演进记录。'
     if (activeView.kind === 'page' || activeView.kind === 'raw') return pageContent
     if (activeView.kind === 'qa') {
+      // 检索通道标签 + 未命中词条时的核验提示（与 obsidian-llm-wiki 的 verify-vault 横幅一致）
+      const armLine = activeView.arm
+        ? `> 检索通道：\`${activeView.arm}\`${activeView.pureLlm ? ' · **未命中知识库词条，以下为通用知识回答，请自行核验**' : ''}\n\n`
+        : ''
       const citedLine = activeView.cited.length
         ? `> 命中词条：${activeView.cited.map(s => `[[${s}]]`).join(' · ')}\n\n`
         : ''
-      return `# 问答：${activeView.question}\n\n${citedLine}${activeView.answer}`
+      return `# 问答：${activeView.question}\n\n${armLine}${citedLine}${activeView.answer}`
     }
     return ''
   }, [activeView, overview, pageContent])
@@ -658,7 +858,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const breadcrumbText = useMemo(() => {
     if (activeView.kind === 'index') return 'wiki / index.md'
     if (activeView.kind === 'log') return 'wiki / log.md'
-    if (activeView.kind === 'page') return `pages / ${activeView.slug}.md`
+    if (activeView.kind === 'page') {
+      const target = activeView.slug
+      return target.includes('/') ? `wiki / ${target}.md` : `wiki / pages / ${target}.md`
+    }
     if (activeView.kind === 'raw') return `raw / ${activeView.filename}`
     return `问答 / ${activeView.question.slice(0, 18)}`
   }, [activeView])
@@ -834,35 +1037,53 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               >
                 {pagesExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-                <span>pages</span>
+                <span>wiki</span>
                 <span className="ml-auto rounded-full bg-slate-200 px-1.5 text-[10px] text-slate-600">
-                  {filteredPages.length}
+                  {filteredPageCount}
                 </span>
               </button>
               {pagesExpanded && (
-                <div className="mt-0.5 space-y-0.5 pl-3">
-                  {filteredPages.length === 0 ? (
+                <div className="mt-0.5 space-y-1 pl-1">
+                  {filteredPageCount === 0 ? (
                     <div className="px-2 py-1 text-slate-400">暂无词条</div>
                   ) : (
-                    filteredPages.map(slug => {
-                      const active = activeView.kind === 'page' && activeView.slug === slug
-                      return (
-                        <button
-                          key={slug}
-                          type="button"
-                          onClick={() => loadSlug(slug)}
-                          title={slug}
-                          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
-                            active
-                              ? 'bg-violet-100 font-medium text-violet-800'
-                              : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
-                          }`}
-                        >
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{slug}</span>
-                        </button>
-                      )
-                    })
+                    filteredGroups.map(group => (
+                      <div key={group.folder}>
+                        <div className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          <span>{group.label}</span>
+                          <span className="rounded-full bg-slate-200 px-1 text-[9px] text-slate-500">
+                            {group.items.length}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 space-y-0.5 pl-2">
+                          {group.items.map(ref => {
+                            const active = activeView.kind === 'page' && activeView.slug === ref.path
+                            const label = ref.title && ref.title !== ref.slug ? ref.title : ref.slug
+                            return (
+                              <button
+                                key={ref.path}
+                                type="button"
+                                onClick={() => loadSlug(ref.path)}
+                                title={`${ref.path}${ref.aliases?.length ? ` · 别名: ${ref.aliases.join(' / ')}` : ''}`}
+                                className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
+                                  active
+                                    ? 'bg-violet-100 font-medium text-violet-800'
+                                    : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                                }`}
+                              >
+                                <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="truncate">{label}</span>
+                                {ref.reviewed && (
+                                  <span className="ml-auto shrink-0 rounded bg-emerald-100 px-1 text-[9px] text-emerald-700">
+                                    已审阅
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))
                   )}
                 </div>
               )}
@@ -1326,15 +1547,15 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   <span>知识库演进时间线</span>
                 </h2>
                 <span className="text-xs text-slate-400">
-                  共 {parseAuditLog(overview.log).length} 条记录
+                  共 {logEntries.length} 条记录
                 </span>
               </div>
 
-              {parseAuditLog(overview.log).length === 0 ? (
+              {logEntries.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-400">暂无演进记录</div>
               ) : (
                 <div className="relative space-y-3 before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-slate-200">
-                  {parseAuditLog(overview.log).map((entry, idx) => {
+                  {logEntries.map((entry, idx) => {
                     const badgeStyle =
                       entry.opType === 'INGEST'
                         ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: '课件摄入' }

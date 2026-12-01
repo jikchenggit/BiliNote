@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
 import { get_task_status } from '@/services/note.ts'
 import toast from 'react-hot-toast'
 
@@ -86,7 +87,10 @@ export const useTaskPolling = (interval = 3000) => {
                     'KCSM'
                   fetch('/api/ext/wiki/ingest-note', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                      'Content-Type': 'application/json',
+                      ...useAuthStore.getState().getAuthHeaders(),
+                    },
                     body: JSON.stringify({
                       title: audio_meta?.title || '视频笔记',
                       content: mdText,

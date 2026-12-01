@@ -6,6 +6,20 @@
 - **思维导图粒度**：思维导图仅面向单章节笔记，不新增全局 Wiki 思维导图。
 - **角色鉴权边界**：管理者与学员分离鉴权；新建/上传/删除课程、Wiki 写入/暂停/取消、后台设置、评论 AI 诊断等能力仅限 `role === 'admin'`。
 
+## LLM Wiki 知识库（对齐 GD4AI/obsidian-llm-wiki）
+- **代码位置**：`backend/app/services/wiki/`（`frontmatter` / `slug` / `terms` / `graph` / `store` / `prompts` / `llm` / `ingest` / `query` / `lint`），路由层 `backend/app/routers/wiki_ext.py` 只做参数解析与鉴权，业务逻辑一律下沉到 service。
+- **零嵌入**：不使用 embedding/向量库；`[[双链]]` 本身就是知识图谱，检索走 BM25F（`terms.py`）+ Monte Carlo PPR（`graph.py`）。
+- **目录结构**：原始课件只读存放在 `raw/`；生成内容分目录存放于 `wiki/{entities,concepts,sources,contradictions,pages}`，另有 `wiki/{index.md,log.md,schema/config.md}`。
+- **index.md 行格式**（必须与插件正则严格一致，否则解析失败）：
+  `- [[entities/slug|标题]] \`aliases: A, B\` \`source: slug\` - 摘要`
+  行内**不得**插入其它反引号标记（如 `reviewed`），否则 `parse_index_pages` 匹配不到。
+- **frontmatter 规范**：键序固定为 `type, created, updated, sources, tags, aliases, reviewed, contradictions, source_file, content_hash`；列表项里的 `[[双链]]` 必须加双引号（否则 Obsidian 属性面板会把 `[[x]]` 解析成嵌套数组）。frontmatter 一律由代码裁定，模型输出只作参考。
+- **`reviewed: true` 只追加不覆盖**：审阅过的词条正文一字不改，新信息由代码追加到文末小节，不让模型复述全文。
+- **逐字引用程序化注入**：`## 来源提及` 章节由 `store.inject_mentions_section` 写入，模型无法伪造引用格式。
+- **问答五级种子级联**：词法 → LLM 关键词 → 本地子串扫描 → LLM 选种 → PPR 扩展；全不命中时返回 `LLM+KB` 并明确标注「非词条依据」。
+- **Lint 因果序**：补别名 → 合并重复 → 修死链 → 连孤儿 → 补空页 → 重打标签（顺序不可调换）。
+- **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
+
 ## 后端开发防坑
 - **包管理使用 `uv`**：依赖统一维护在 `backend/pyproject.toml` 与 `backend/uv.lock`（保持 `"setuptools<81"` 以兼容 `ctranslate2` 的 `pkg_resources`），不要恢复 `requirements.txt`。
 - **轻量状态接口禁止实例化 `NoteGenerator()`**：暂停/恢复/状态写入等轻量接口必须直接读写 `{task_id}.status.json`，避免触发 `WhisperTranscriber` 重型模型加载。

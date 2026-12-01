@@ -69,7 +69,11 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
     setUploading(true)
     try {
-      const res = await fetch('/api/ext/wiki/ingest', { method: 'POST', body: fd })
+      const res = await fetch('/api/ext/wiki/ingest', {
+        method: 'POST',
+        headers: useAuthStore.getState().getAuthHeaders(),
+        body: fd,
+      })
       const d = await res.json()
       if (!res.ok) {
         alert(`上传失败：${d.detail || res.statusText}`)

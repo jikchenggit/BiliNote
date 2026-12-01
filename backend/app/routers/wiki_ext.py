@@ -1,23 +1,39 @@
 """
-BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级自演进 LLM Wiki 引擎
-- 统一复用 BiliNote 前端「设置 → 模型供应商」与「多模型角色分工」（VLM / Wiki 编译 / Wiki 对话）
-- 支持按课程隔离 Wiki 知识库（默认课程 kcsm 复用根目录，保持已有词条平滑兼容）
-- 支持一键导出 Obsidian 知识包 (.zip)
+BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级自演进 LLM Wiki 引擎。
+
+实现对齐 GD4AI/obsidian-llm-wiki 插件的架构（详见 `app/services/wiki/`）：
+- 零嵌入：`[[双链]]` 本身就是知识图谱，检索靠 BM25F + Monte Carlo PPR；
+- 原始课件不可变，词条页由 LLM 编译生成并带 frontmatter 与逐字引用；
+- `index.md` 是可解析的结构化目录，`log.md` 是审计账本；
+- 问答走「五级种子级联」，没有词条依据时明确标注为通用知识回答；
+- Lint 提供程序化扫描与因果序的一键修复。
+
+统一复用 BiliNote 前端「设置 → 模型供应商」与「多模型角色分工」
+（VLM / Wiki 编译 / Wiki 对话），按课程隔离知识库。
 """
 import io
-import os
 import re
-import json
 import zipfile
 import mimetypes
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks, Query
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from openai import OpenAI
@@ -28,6 +44,14 @@ from app.db.provider_dao import get_enabled_providers, get_provider_by_id
 from app.db.model_dao import get_all_models
 from app.services.storage_config_manager import StorageConfigManager
 from app.services.ai_roles_manager import AIRolesConfigManager
+from app.services.wiki import graph as wiki_graph
+from app.services.wiki import ingest as wiki_ingest
+from app.services.wiki import lint as wiki_lint
+from app.services.wiki import prompts as wiki_prompts
+from app.services.wiki import query as wiki_query
+from app.services.wiki import store as wiki_store
+from app.services.wiki.llm import LlmGateway
+from app.services.wiki.store import get_wiki_store, load_schema, list_all_pages
 
 load_dotenv()
 
@@ -47,6 +71,22 @@ _wiki_pause_cond = threading.Condition()
 
 class _WikiJobCancelled(Exception):
     pass
+
+
+def require_admin_dep(authorization: Optional[str] = Header(default=None)) -> dict:
+    """
+    管理员校验。
+
+    AGENTS.md 约定：课程 Wiki 的**写入类**能力（上传/摄入、暂停/取消、
+    重建索引、Lint 修复、删除原始课件）仅限 `role == 'admin'`；
+    学员只读与提问。
+
+    这里对 `auth_comments` 做**延迟导入**：`auth_comments` 需要复用本模块的
+    `resolve_llm`，模块级互相 import 会形成循环。
+    """
+    from app.routers.auth_comments import get_current_user, require_admin
+
+    return require_admin(get_current_user(authorization))
 
 
 def _wait_if_wiki_paused(job_id: Optional[str], resume_stage: str, resume_progress: int, resume_message: str) -> None:
@@ -104,26 +144,13 @@ def safe_slug(name: str) -> str:
     return re.sub(r"[^\w\u4e00-\u9fa5-]", "_", name.strip())[:60] or "concept"
 
 
-def _wiki_paths(course: str = "kcsm") -> tuple[Path, Path, Path, Path, Path]:
-    """按课程动态读取当前配置的 Wiki 目录；默认课程 kcsm/default 复用根目录，兼容已有词条。"""
-    base = Path(_storage_mgr.get_raw_config()["wiki_store_dir"])
-    norm_course = (course or "").strip()
-    if norm_course and norm_course.lower() not in {"default", "kcsm"}:
-        store = base / "courses" / safe_slug(norm_course)
-    else:
-        store = base
-    raw_dir = store / "raw"
-    pages_dir = store / "wiki" / "pages"
-    index_file = store / "wiki" / "index.md"
-    log_file = store / "wiki" / "log.md"
-    for d in (raw_dir, pages_dir):
-        d.mkdir(parents=True, exist_ok=True)
-    if not index_file.exists():
-        title = norm_course or "KCSM"
-        index_file.write_text(f"## {title} 课程自演进知识图谱总目录 (index.md)\n\n", encoding="utf-8")
-    if not log_file.exists():
-        log_file.write_text("## 知识库演进审计账本 (log.md)\n\n", encoding="utf-8")
-    return store, raw_dir, pages_dir, index_file, log_file
+def _store_base() -> Path:
+    return Path(_storage_mgr.get_raw_config()["wiki_store_dir"])
+
+
+def _wiki_paths(course: str = "kcsm"):
+    """按课程解析 Wiki 目录（默认课程 kcsm/default 复用根目录，兼容已有词条）。"""
+    return get_wiki_store(_store_base(), course)
 
 
 # 启动时初始化默认目录
@@ -177,6 +204,11 @@ def resolve_llm(
     return client, resolved_model
 
 
+def _gateway(provider_id: Optional[str], model_name: Optional[str], role: str) -> tuple[LlmGateway, str]:
+    client, model = resolve_llm(provider_id, model_name, role=role)
+    return LlmGateway(client, model), model
+
+
 def parse_courseware(path: Path) -> str:
     """解析不可变原始课件 (.pptx / .pdf / .md / .txt) 纯文本"""
     ext = path.suffix.lower()
@@ -185,8 +217,8 @@ def parse_courseware(path: Path) -> str:
         out = []
         for i, s in enumerate(prs.slides, 1):
             txt = [sh.text_frame.text.strip() for sh in s.shapes if sh.has_text_frame]
-            for sh in (sh for sh in s.shapes if sh.has_table):
-                txt.extend(" | ".join(c.text.strip() for c in r.cells) for r in sh.table.rows)
+            for sh in (s for s in s.shapes if s.has_table):
+                txt.extend(" | ".join(c.text.strip() for c in s.cells) for r in sh.table.rows)
             if any(txt):
                 out.append(f"[Slide {i}]\n" + "\n".join(filter(None, txt)))
         return "\n\n".join(out)
@@ -198,39 +230,7 @@ def parse_courseware(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", errors="replace")
 
 
-def commit_wiki_changes(data: dict, op_tag: str, course: str = "kcsm") -> list[str]:
-    """原子更新 wiki/pages/*.md、刷新 index.md 目录并追加 log.md 审计记录"""
-    if not data.get("should_update", True) or not data.get("pages"):
-        return []
-    touched = []
-    with wiki_lock:
-        _, _, pages_dir, index_file, log_file = _wiki_paths(course)
-        catalog = {
-            m.group(1): m.group(2)
-            for line in index_file.read_text(encoding="utf-8").splitlines()
-            if (m := re.match(r"^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$", line.strip()))
-        }
-        for p in data["pages"]:
-            slug = safe_slug(p.get("slug") or "concept")
-            body = (p.get("content") or "").strip()
-            if body:
-                (pages_dir / f"{slug}.md").write_text(body + "\n", encoding="utf-8")
-                catalog[slug] = (p.get("summary") or "课程核心词条").replace("\n", " ").strip()
-                touched.append(slug)
-
-        index_file.write_text(
-            "## 课程自演进知识图谱总目录 (index.md)\n\n"
-            + "\n".join(f"- [[{k}]] | {catalog[k]}" for k in sorted(catalog))
-            + "\n",
-            encoding="utf-8",
-        )
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with open(log_file, "a", encoding="utf-8") as lf:
-            lf.write(
-                f"- [{ts}] [{op_tag}] {data.get('log_summary', '更新词条')} ({', '.join(touched)})\n"
-            )
-    return touched
-
+# ── 摄入后台任务 ────────────────────────────────────────────────────────────
 
 def bg_ingest_doc(
     filename: str,
@@ -240,48 +240,81 @@ def bg_ingest_doc(
     video_context: str = "",
     course: str = "kcsm",
     job_id: Optional[str] = None,
+    source_tags: tuple[str, ...] = ("courseware",),
 ) -> None:
-    """Ingest 算子：将原始课件（及关联的视频笔记）预编译为结构化双链 Wiki 词条并整理索引"""
+    """摄入算子：把原始课件（及关联视频笔记）编译成结构化双链 Wiki 词条。"""
+    started = time.time()
     try:
+        paths = _wiki_paths(course)
+        store = paths.store
         _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...")
         if job_id:
             _update_job(job_id, stage="compiling", progress=40, message=f"正在调用大模型编译《{filename}》...")
-        client, model = resolve_llm(provider_id, model_name, role="compile")
-        _, _, _, index_file, _ = _wiki_paths(course)
-        idx = index_file.read_text(encoding="utf-8")
-        video_block = (
-            f"\n\n配套视频笔记/转写上下文（请与课件内容交叉印证、合并提炼）：\n{video_context[:12000]}"
-            if video_context.strip()
-            else ""
-        )
-        prompt = (
-            f"现有 Wiki 目录：\n{idx}\n\n新上传课件《{filename}》：\n{text[:22000]}{video_block}\n\n"
-            "请提炼 3~8 个核心技术概念/命令/机制词条，用 [[词条名]] 建立交叉双链。"
-            '输出 JSON：{"should_update": true, "log_summary": "编译摘要", '
-            '"pages": [{"slug": "词条标识", "summary": "30字内定义", "content": "## 原理与约束\\n...\\n## 实操与关联\\n参见 [[其他词条]]"}]}'
-        )
-        r = client.chat.completions.create(
-            model=model,
-            temperature=0.2,
-            response_format={"type": "json_object"},
-            messages=[{"role": "user", "content": prompt}],
-        )
-        _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在写入双链词条并整理 index.md...")
-        if job_id:
-            _update_job(job_id, stage="organizing", progress=80, message="正在写入双链词条并整理 index.md...")
-        touched = commit_wiki_changes(
-            json.loads(r.choices[0].message.content),
-            f"INGEST:{filename}",
-            course=course,
-        )
-        # 自动整理更新总目录
-        regenerate_index(course=course)
+
+        gateway, model = _gateway(provider_id, model_name, role="compile")
+
+        content = text
+        if video_context.strip():
+            content = f"{text}\n\n配套视频笔记/转写上下文（交叉印证用）：\n{video_context[:12000]}"
+
+        def _progress(stage: str, progress: int, message: str) -> None:
+            if not job_id:
+                return
+            stage_map = {
+                "analyzing": "analyzing",
+                "writing": "compiling",
+                "source": "organizing",
+            }
+            _update_job(
+                job_id,
+                stage=stage_map.get(stage, "compiling"),
+                progress=progress,
+                message=message,
+            )
+            _wait_if_wiki_paused(job_id, stage_map.get(stage, "compiling"), progress, message)
+
+        def _should_continue() -> bool:
+            return job_id is None or job_id not in _cancelled_wiki_jobs
+
+        schema_text = load_schema(store, course)
+        # 视频笔记没有对应的 raw 文件，来源页的「原始文件」不应指向不存在的路径；
+        # 只有真正上传的课件才回填 `raw/<文件名>`。
+        raw_rel_path = f"raw/{filename}" if "courseware" in source_tags else ""
+        with wiki_lock:
+            result = wiki_ingest.ingest_source(
+                store,
+                filename,
+                content,
+                gateway,
+                schema_text=schema_text,
+                raw_rel_path=raw_rel_path,
+                source_tags=source_tags,
+                progress=_progress,
+                should_continue=_should_continue,
+            )
+            _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...")
+            if job_id:
+                _update_job(job_id, stage="organizing", progress=80, message="正在整理 index.md 与 log.md...")
+            wiki_ingest.finalize_ingest(
+                store,
+                course,
+                op=f"INGEST:{filename}",
+                title=filename,
+                result=result,
+                metrics={"duration_sec": time.time() - started, "model": model},
+            )
+
+        touched = [*result.created, *result.updated]
         if job_id:
             _update_job(
                 job_id,
                 stage="done",
                 progress=100,
-                message=f"摄入完成，已生成/更新 {len(touched)} 篇词条并整理总目录",
+                message=(
+                    f"摄入完成，新增 {len(result.created)} 篇、更新 {len(result.updated)} 篇词条"
+                    if not result.skipped
+                    else result.reason
+                ),
                 touched_pages=touched,
             )
     except _WikiJobCancelled:
@@ -308,27 +341,43 @@ def bg_evolve_from_qa(
     model_name: Optional[str] = None,
     course: str = "kcsm",
 ) -> None:
-    """Evolve 自演进算子：异步提炼学员高价值追问与排错案例，反哺写入 Wiki 词条"""
-    client, model = resolve_llm(provider_id, model_name, role="chat")
-    _, _, pages_dir, index_file, _ = _wiki_paths(course)
-    idx = index_file.read_text(encoding="utf-8")
-    hit_pages = "\n".join(
-        f"=== [[{p.stem}]] ===\n{p.read_text(encoding='utf-8')}"
-        for p in pages_dir.glob("*.md")
-        if p.stem.lower() in (question + answer).lower()
-    )[:8000]
-    prompt = (
-        f"现有目录：\n{idx}\n{hit_pages}\n\n来源：{source}\n提问：{question}\n解答：{answer}\n\n"
-        '若该问答揭示了具体参数陷阱或排错方法，请保留原词条正文并增补『## 实战追问演进』章节（或新建词条）；无沉淀价值则返回 {"should_update": false}。'
-        '输出 JSON：{"should_update": true, "log_summary": "演进摘要", "pages": [{"slug": "...", "summary": "...", "content": "完整Markdown"}]}'
-    )
-    r = client.chat.completions.create(
-        model=model,
-        temperature=0.2,
-        response_format={"type": "json_object"},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    commit_wiki_changes(json.loads(r.choices[0].message.content), f"EVOLVE:{source}", course=course)
+    """
+    Evolve 自演进算子：把高价值追问反哺成 Wiki 词条（问答沉淀）。
+
+    先过一道**沉淀闸门**（一次轻量判断）：绝大多数问答并不包含可复用的
+    新知识，直接跑完整摄入会为每个提问付出多次大模型调用。
+    """
+    try:
+        paths = _wiki_paths(course)
+        gateway, _model = _gateway(provider_id, model_name, role="chat")
+        schema_text = load_schema(paths.store, course)
+
+        reusable, suggested_title = wiki_ingest.should_evolve_from_qa(
+            question, answer, gateway, wiki_prompts.build_system_prompt(schema_text)
+        )
+        if not reusable:
+            return
+
+        label = f"问答-{suggested_title}" if suggested_title else source
+        with wiki_lock:
+            result = wiki_ingest.ingest_conversation(
+                paths.store,
+                label,
+                question,
+                answer,
+                gateway,
+                schema_text=schema_text,
+            )
+            wiki_ingest.finalize_ingest(
+                paths.store,
+                course,
+                op=f"EVOLVE:{source}",
+                title=label,
+                result=result,
+            )
+    except Exception:
+        # 自演进是「尽力而为」的后台动作，失败不应影响主流程
+        return
 
 
 class FrameAskReq(BaseModel):
@@ -372,9 +421,10 @@ async def upload_courseware(
     model_name: Optional[str] = Form(default=None),
     video_context: str = Form(default=""),
     course: str = Form(default="kcsm"),
+    _admin: dict = Depends(require_admin_dep),
 ):
     resolve_llm(provider_id, model_name, role="compile")
-    _, raw_dir, _, _, _ = _wiki_paths(course)
+    paths = _wiki_paths(course)
     names = []
     job_ids = []
     for f in files:
@@ -383,7 +433,7 @@ async def upload_courseware(
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
         job_id = _create_job(course, name)
         _update_job(job_id, stage="parsing", progress=20, message=f"正在保存并解析课件《{name}》...")
-        dest = raw_dir / name
+        dest = paths.raw_dir / name
         dest.write_bytes(await f.read())
         parsed_text = parse_courseware(dest)
         bg.add_task(
@@ -402,7 +452,11 @@ async def upload_courseware(
 
 
 @router.post("/wiki/ingest-note")
-def ingest_current_note(req: WikiNoteIngestReq, bg: BackgroundTasks):
+def ingest_current_note(
+    req: WikiNoteIngestReq,
+    bg: BackgroundTasks,
+    _admin: dict = Depends(require_admin_dep),
+):
     """将当前视频生成的笔记内容直接编译并入指定课程 Wiki"""
     resolve_llm(req.provider_id, req.model_name, role="compile")
     label = f"视频笔记-{req.title}"
@@ -416,6 +470,7 @@ def ingest_current_note(req: WikiNoteIngestReq, bg: BackgroundTasks):
         "",
         req.course,
         job_id,
+        ("video-note",),
     )
     return {"ingesting": req.title, "course": req.course, "job_id": job_id}
 
@@ -429,7 +484,7 @@ def list_ingest_jobs(course: str = Query(default="kcsm")):
 
 
 @router.post("/wiki/jobs/{job_id}/pause")
-def pause_ingest_job(job_id: str):
+def pause_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     """暂停指定的 Wiki 摄入任务"""
     found = None
     with _jobs_lock:
@@ -449,7 +504,7 @@ def pause_ingest_job(job_id: str):
 
 
 @router.post("/wiki/jobs/{job_id}/resume")
-def resume_ingest_job(job_id: str):
+def resume_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     """恢复已暂停的 Wiki 摄入任务"""
     found = None
     with _jobs_lock:
@@ -468,7 +523,7 @@ def resume_ingest_job(job_id: str):
 
 
 @router.post("/wiki/jobs/{job_id}/cancel")
-def cancel_ingest_job(job_id: str):
+def cancel_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     """取消指定的 Wiki 摄入任务（终止写入并标记为已取消）"""
     found = None
     with _jobs_lock:
@@ -489,31 +544,40 @@ def cancel_ingest_job(job_id: str):
 
 
 @router.delete("/wiki/raw/{filename}")
-def delete_raw_file(filename: str, course: str = Query(default="kcsm")):
+def delete_raw_file(
+    filename: str,
+    course: str = Query(default="kcsm"),
+    _admin: dict = Depends(require_admin_dep),
+):
     """删除 raw/ 中的原始课件并自动刷新总目录，方便重新上传触发重新摄入"""
-    _, raw_dir, _, _, log_file = _wiki_paths(course)
+    paths = _wiki_paths(course)
     safe_name = Path(filename).name
-    p = (raw_dir / safe_name).resolve()
-    if not p.exists() or p.parent != raw_dir.resolve():
+    p = (paths.raw_dir / safe_name).resolve()
+    if not p.exists() or p.parent != paths.raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
     p.unlink()
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(log_file, "a", encoding="utf-8") as lf:
-        lf.write(f"- [{ts}] [DELETE-RAW] 删除原始课件《{safe_name}》\n")
-    regenerate_index(course=course)
+    with wiki_lock:
+        wiki_store.append_log_entry(
+            paths.store,
+            op="DELETE-RAW",
+            title=safe_name,
+            summary=f"删除原始课件《{safe_name}》",
+        )
+        wiki_store.regenerate_index_file(paths.store, course)
     return {"deleted": safe_name}
 
 
 @router.post("/vlm/ask-frame")
 def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
     client, model = resolve_llm(req.provider_id, req.model_name, role="vlm")
-    _, _, pages_dir, _, _ = _wiki_paths(req.course)
+    paths = _wiki_paths(req.course)
     ts = f"{int(req.timestamp_sec // 60):02d}:{int(req.timestamp_sec % 60):02d}"
+    haystack = (req.question + " " + req.subtitle_context).lower()
     wiki_ctx = "\n".join(
-        p.read_text(encoding="utf-8")[:1000]
-        for p in pages_dir.glob("*.md")
-        if p.stem.lower() in (req.question + req.subtitle_context).lower()
-    )
+        rec.body[:1000]
+        for rec in list_all_pages(paths.store)
+        if any(token and token.lower() in haystack for token in [rec.slug, rec.title, *rec.aliases])
+    )[:8000]
     r = client.chat.completions.create(
         model=model,
         temperature=0.2,
@@ -549,58 +613,67 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
 
 @router.get("/wiki/overview")
 def get_overview(course: str = Query(default="kcsm")):
-    store, raw_dir, pages_dir, index_file, log_file = _wiki_paths(course)
+    """课程 Wiki 总览：索引、审计日志、词条清单与原始课件清单。"""
+    paths = _wiki_paths(course)
+    records = list_all_pages(paths.store)
+    page_refs = [
+        {
+            "path": rec.rel_path,
+            "slug": rec.slug,
+            "folder": rec.folder,
+            "title": rec.title,
+            "aliases": rec.aliases,
+            "tags": rec.tags,
+            "summary": rec.summary,
+            "reviewed": rec.reviewed,
+            "sources": rec.sources,
+        }
+        for rec in records
+    ]
+    raws = sorted(p.name for p in paths.raw_dir.iterdir() if p.is_file())
     return {
         "course": course,
-        "store_path": str(store.resolve()),
-        "index": index_file.read_text(encoding="utf-8"),
-        "log": log_file.read_text(encoding="utf-8"),
-        "pages": sorted(p.stem for p in pages_dir.glob("*.md")),
-        "raw_files": sorted(p.name for p in raw_dir.iterdir() if p.is_file()),
+        "store_path": str(paths.store.resolve()),
+        "index": paths.index_file.read_text(encoding="utf-8"),
+        "log": paths.log_file.read_text(encoding="utf-8"),
+        # 兼容旧前端：裸 slug 列表（用于自动跟随匹配）
+        "pages": sorted({rec.slug for rec in records}),
+        # 新结构：带目录的完整词条引用（用于分组侧边栏与跳转）
+        "page_refs": page_refs,
+        "counts": {
+            "total": len(records),
+            "entities": sum(1 for r in records if r.folder == "entities"),
+            "concepts": sum(1 for r in records if r.folder == "concepts"),
+            "sources": sum(1 for r in records if r.folder == "sources"),
+            "contradictions": sum(1 for r in records if r.folder == "contradictions"),
+            "legacy": sum(1 for r in records if r.folder == "pages"),
+            "raw_files": len(raws),
+        },
+        "raw_files": raws,
     }
 
 
 @router.post("/wiki/regenerate-index")
-def regenerate_index(course: str = Query(default="kcsm")):
-    """参考 obsidian-llm-wiki：扫描 pages/ 与 raw/ 重新生成结构化 index.md 总目录"""
+def regenerate_index(
+    course: str = Query(default="kcsm"),
+    _admin: dict = Depends(require_admin_dep),
+):
+    """扫描全部词条与原始课件，重新生成结构化 index.md 总目录。"""
     with wiki_lock:
-        _, raw_dir, pages_dir, index_file, log_file = _wiki_paths(course)
-        old_catalog = {
-            m.group(1): m.group(2)
-            for line in index_file.read_text(encoding="utf-8").splitlines()
-            if (m := re.match(r"^-\s*\[\[(.+?)\]\]\s*\|\s*(.+)$", line.strip()))
-        }
-        pages = sorted(pages_dir.glob("*.md"))
-        raws = sorted(p.name for p in raw_dir.iterdir() if p.is_file())
-
-        page_lines = []
-        for p in pages:
-            slug = p.stem
-            summary = old_catalog.get(slug)
-            if not summary:
-                for ln in p.read_text(encoding="utf-8").splitlines():
-                    s = ln.strip().lstrip("-* ").strip()
-                    if s and not s.startswith("#") and not s.startswith(">"):
-                        summary = s[:60]
-                        break
-                summary = summary or "课程核心词条"
-            page_lines.append(f"- [[{slug}]] | {summary}")
-
-        raw_lines = [f"- `{name}`" for name in raws] or ["- （暂无上传课件）"]
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        new_index = (
-            f"## {course} 课程自演进知识图谱总目录 (index.md)\n\n"
-            f"> 共收录词条 **{len(pages)}** 篇 · 原始课件 **{len(raws)}** 份 · 更新于 `{ts}`\n\n"
-            "### 📚 词条目录 (pages)\n\n"
-            + ("\n".join(page_lines) if page_lines else "- （暂无词条）")
-            + "\n\n### 📎 原始课件来源 (raw)\n\n"
-            + "\n".join(raw_lines)
-            + "\n"
+        paths = _wiki_paths(course)
+        new_index, counts = wiki_store.regenerate_index_file(paths.store, course)
+        wiki_store.append_log_entry(
+            paths.store,
+            op="REGENERATE-INDEX",
+            title="重建总目录",
+            summary=f"重建总目录（{counts['total_pages']} 篇词条，{counts['raw_files']} 份课件）",
         )
-        index_file.write_text(new_index, encoding="utf-8")
-        with open(log_file, "a", encoding="utf-8") as lf:
-            lf.write(f"- [{ts}] [REGENERATE-INDEX] 重建总目录（{len(pages)} 篇词条，{len(raws)} 份课件）\n")
-    return {"index": new_index, "pages_count": len(pages), "raw_count": len(raws)}
+    return {
+        "index": new_index,
+        "pages_count": counts["total_pages"],
+        "raw_count": counts["raw_files"],
+        "counts": counts,
+    }
 
 
 @router.get("/wiki/export-zip")
@@ -608,19 +681,26 @@ def export_wiki_zip(
     course: str = Query(default="kcsm"),
     include_raw: bool = Query(default=True),
 ):
-    """一键打包当前课程的 Obsidian 知识包（index.md + log.md + pages/*.md + 可选 raw/*）"""
-    _, raw_dir, pages_dir, index_file, log_file = _wiki_paths(course)
+    """一键打包当前课程的 Obsidian 知识包（wiki/ 全量目录 + 可选 raw/）"""
+    paths = _wiki_paths(course)
     buf = io.BytesIO()
     folder = safe_slug(course or "KCSM")
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        if index_file.exists():
-            zf.write(index_file, f"{folder}/index.md")
-        if log_file.exists():
-            zf.write(log_file, f"{folder}/log.md")
-        for p in sorted(pages_dir.glob("*.md")):
-            zf.write(p, f"{folder}/pages/{p.name}")
+        for name in ("index.md", "log.md", "lint-report.md"):
+            path = paths.wiki_dir / name
+            if path.exists():
+                zf.write(path, f"{folder}/wiki/{name}")
+        schema_file = paths.schema_file
+        if schema_file.exists():
+            zf.write(schema_file, f"{folder}/wiki/schema/{schema_file.name}")
+        for sub in ("entities", "concepts", "sources", "contradictions", "pages"):
+            sub_dir = paths.wiki_dir / sub
+            if not sub_dir.exists():
+                continue
+            for md_file in sorted(sub_dir.glob("*.md")):
+                zf.write(md_file, f"{folder}/wiki/{sub}/{md_file.name}")
         if include_raw:
-            for r in sorted(raw_dir.iterdir()):
+            for r in sorted(paths.raw_dir.iterdir()):
                 if r.is_file():
                     zf.write(r, f"{folder}/raw/{r.name}")
     buf.seek(0)
@@ -632,22 +712,64 @@ def export_wiki_zip(
     )
 
 
-@router.get("/wiki/page/{slug}")
-def get_page(slug: str, course: str = Query(default="kcsm")):
-    _, _, pages_dir, _, _ = _wiki_paths(course)
-    p = pages_dir / f"{safe_slug(slug)}.md"
-    if not p.exists():
+@router.get("/wiki/page")
+def get_page_by_query(path: str = Query(..., min_length=1), course: str = Query(default="kcsm")):
+    """
+    按查询参数读取词条正文（推荐用法）。
+
+    词条路径含目录（`entities/Foo`），放在查询参数里可以避免
+    URL 路径转义（`%2F`）在不同代理/浏览器上的解码差异。
+    """
+    paths = _wiki_paths(course)
+    file_path, rel_path = wiki_store.resolve_page_file(paths.store, path)
+    if file_path is None or rel_path is None:
         raise HTTPException(404, "词条尚未建页")
-    return {"slug": p.stem, "content": p.read_text(encoding="utf-8")}
+    rec = wiki_store.load_page_record(file_path, rel_path.split("/")[0])
+    return {
+        "slug": rec.slug,
+        "path": rec.rel_path,
+        "title": rec.title,
+        "content": rec.body,
+        "raw": rec.raw_content,
+        "aliases": rec.aliases,
+        "tags": rec.tags,
+        "sources": rec.sources,
+        "reviewed": rec.reviewed,
+    }
+
+
+@router.get("/wiki/page/{slug:path}")
+def get_page(slug: str, course: str = Query(default="kcsm")):
+    """
+    读取词条正文。
+
+    `slug` 既可以是裸文件名（`Foo`），也可以是带目录的完整路径（`entities/Foo`）。
+    """
+    paths = _wiki_paths(course)
+    file_path, rel_path = wiki_store.resolve_page_file(paths.store, slug)
+    if file_path is None or rel_path is None:
+        raise HTTPException(404, "词条尚未建页")
+    rec = wiki_store.load_page_record(file_path, rel_path.split("/")[0])
+    return {
+        "slug": rec.slug,
+        "path": rec.rel_path,
+        "title": rec.title,
+        "content": rec.body,
+        "raw": rec.raw_content,
+        "aliases": rec.aliases,
+        "tags": rec.tags,
+        "sources": rec.sources,
+        "reviewed": rec.reviewed,
+    }
 
 
 @router.get("/wiki/raw/{filename}")
 def get_raw_file(filename: str, course: str = Query(default="kcsm")):
     """在线预览或下载 raw/ 中的原始课件（PDF 默认 inline 内嵌预览）"""
-    _, raw_dir, _, _, _ = _wiki_paths(course)
+    paths = _wiki_paths(course)
     safe_name = Path(filename).name
-    p = (raw_dir / safe_name).resolve()
-    if not p.exists() or p.parent != raw_dir.resolve():
+    p = (paths.raw_dir / safe_name).resolve()
+    if not p.exists() or p.parent != paths.raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
     media_type, _ = mimetypes.guess_type(str(p))
     if p.suffix.lower() == ".pdf":
@@ -662,82 +784,121 @@ def get_raw_file(filename: str, course: str = Query(default="kcsm")):
 @router.get("/wiki/raw-text/{filename}")
 def get_raw_text(filename: str, course: str = Query(default="kcsm")):
     """提取 raw/ 中非 PDF 课件（.pptx/.md/.txt）的文本供阅读区预览"""
-    _, raw_dir, _, _, _ = _wiki_paths(course)
+    paths = _wiki_paths(course)
     safe_name = Path(filename).name
-    p = (raw_dir / safe_name).resolve()
-    if not p.exists() or p.parent != raw_dir.resolve():
+    p = (paths.raw_dir / safe_name).resolve()
+    if not p.exists() or p.parent != paths.raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
     return {"filename": safe_name, "content": parse_courseware(p)}
 
 
 @router.post("/wiki/query")
 def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
-    """Index-First 导航问答：先读 index.md 筛选目标页，综合解答后异步反哺"""
-    client, model = resolve_llm(req.provider_id, req.model_name, role="chat")
-    _, _, pages_dir, index_file, _ = _wiki_paths(req.course)
-    idx = index_file.read_text(encoding="utf-8")
-    pick = client.chat.completions.create(
-        model=model,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[
-            {
-                "role": "user",
-                "content": f'从目录选出回答该问题最相关的最多5个词条名，输出 {{"slugs":[]}}：\n{idx}\n问题：{req.question}',
-            }
-        ],
-    )
-    slugs = json.loads(pick.choices[0].message.content).get("slugs") or []
-    docs = "\n".join(
-        f"=== [[{s}]] ===\n{(pages_dir / f'{safe_slug(s)}.md').read_text(encoding='utf-8')}"
-        for s in slugs
-        if (pages_dir / f"{safe_slug(s)}.md").exists()
-    )
-    note_block = f"\n\n当前视频笔记内容：\n{req.note_context[:8000]}" if req.note_context else ""
-    ans = client.chat.completions.create(
-        model=model,
-        temperature=0.2,
-        messages=[
-            {
-                "role": "user",
-                "content": f"基于以下课程 Wiki 词条与当前视频笔记解答，引用 Wiki 概念处标注 [[词条名]]：\n{docs or idx}{note_block}\n\n问题：{req.question}",
-            }
-        ],
-    ).choices[0].message.content
-    bg.add_task(
-        bg_evolve_from_qa,
-        "Wiki全局提问",
+    """
+    五级种子级联检索 + 有据作答。
+
+    返回字段保持向后兼容（answer / cited / model），并新增检索通道标签。
+    """
+    gateway, model = _gateway(req.provider_id, req.model_name, role="chat")
+    paths = _wiki_paths(req.course)
+    result = wiki_query.query_wiki(
+        paths.store,
         req.question,
-        ans,
-        req.provider_id,
-        req.model_name,
-        req.course,
+        gateway,
+        note_context=req.note_context,
     )
-    return {"answer": ans, "cited": slugs, "model": model}
+    if not result.pure_llm:
+        bg.add_task(
+            bg_evolve_from_qa,
+            "Wiki全局提问",
+            req.question,
+            result.answer,
+            req.provider_id,
+            req.model_name,
+            req.course,
+        )
+    return {
+        "answer": result.answer,
+        "cited": result.cited,
+        "model": model,
+        "arm": result.arm,
+        "pure_llm": result.pure_llm,
+        "llm_augmented": result.llm_augmented,
+        "pages": result.pages,
+        "note": result.note,
+    }
 
 
 @router.post("/wiki/lint")
-def lint_wiki(req: Optional[WikiLintReq] = None):
-    """Lint 算子：全局扫描消除词条矛盾并补齐悬空双链页面"""
+def lint_wiki(
+    req: Optional[WikiLintReq] = None,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """Lint 算子：全局巡检并按因果顺序一键修复。"""
     pid = req.provider_id if req else None
     mname = req.model_name if req else None
     course = req.course if req else "kcsm"
-    client, model = resolve_llm(pid, mname, role="compile")
-    _, _, pages_dir, index_file, _ = _wiki_paths(course)
-    idx = index_file.read_text(encoding="utf-8")
-    body = "\n".join(
-        f"=== [[{p.stem}]] ===\n{p.read_text(encoding='utf-8')[:1500]}"
-        for p in sorted(pages_dir.glob("*.md"))[:20]
-    )
-    r = client.chat.completions.create(
-        model=model,
-        temperature=0.1,
-        response_format={"type": "json_object"},
-        messages=[
-            {
-                "role": "user",
-                "content": f'巡检以下 Wiki，修复前后矛盾并补全悬空 [[词条]]，输出 JSON {{"should_update":true,"log_summary":"...","pages":[{{"slug":"...","summary":"...","content":"..."}}]}}：\n{idx}\n{body}',
-            }
-        ],
-    )
-    return {"updated": commit_wiki_changes(json.loads(r.choices[0].message.content), "LINT", course=course)}
+    gateway, _model = _gateway(pid, mname, role="compile")
+    paths = _wiki_paths(course)
+    schema_text = load_schema(paths.store, course)
+
+    with wiki_lock:
+        report = wiki_lint.run_lint(paths.store, gateway, schema_text=schema_text)
+        updated = wiki_lint.run_smart_fix_all(
+            paths.store, report, gateway, schema_text=schema_text
+        )
+        if updated:
+            wiki_store.regenerate_index_file(paths.store, course)
+        wiki_lint.write_lint_report(paths.store, report)
+        wiki_store.append_log_entry(
+            paths.store,
+            op="LINT",
+            title="一致性巡检",
+            updated=updated,
+            summary=(
+                f"巡检 {report.total_pages} 篇词条，修复 {len(updated)} 篇；"
+                f"死链 {len(report.by_kind('dead_link'))} · 孤儿 {len(report.by_kind('orphan'))} · "
+                f"空页 {len(report.by_kind('empty_page'))} · 缺别名 {len(report.by_kind('missing_alias'))}"
+            ),
+        )
+    return {
+        "updated": updated,
+        "report": report.report_text,
+        "duplicates": report.duplicates,
+        "counts": {
+            "total_pages": report.total_pages,
+            "dead_links": len(report.by_kind("dead_link")),
+            "orphans": len(report.by_kind("orphan")),
+            "empty_pages": len(report.by_kind("empty_page")),
+            "missing_aliases": len(report.by_kind("missing_alias")),
+            "tag_violations": len(report.by_kind("tag_violation")),
+            "ungrounded_quotes": len(report.by_kind("ungrounded_quote")),
+            "contradictions": len(report.by_kind("contradiction")),
+        },
+    }
+
+
+@router.get("/wiki/lint/report")
+def get_lint_report(course: str = Query(default="kcsm")):
+    """读取最近一次巡检报告。"""
+    paths = _wiki_paths(course)
+    report_file = paths.wiki_dir / "lint-report.md"
+    if not report_file.exists():
+        return {"report": "", "exists": False}
+    return {"report": report_file.read_text(encoding="utf-8"), "exists": True}
+
+
+@router.get("/wiki/graph")
+def get_graph(course: str = Query(default="kcsm")):
+    """知识图谱统计（节点数、边数、成熟度判定）。"""
+    paths = _wiki_paths(course)
+    records = list_all_pages(paths.store)
+    pages = [wiki_store.record_to_lex_page(rec) for rec in records]
+    bodies = {rec.rel_path: rec.body for rec in records}
+    g = wiki_graph.build_graph(pages, bodies=bodies)
+    return {
+        "nodes": len(g.nodes),
+        "edges": g.edge_count(),
+        "mature": wiki_graph.is_graph_mature(g),
+        "degree": {path: g.degree(path) for path in g.nodes},
+    }
