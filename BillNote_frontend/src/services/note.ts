@@ -41,14 +41,9 @@ export const generateNote = async (data: {
   }
 }
 
-export const delete_task = async ({ video_id, platform }) => {
+export const delete_task = async (data: { task_id?: string; video_id?: string; platform?: string }) => {
   try {
-    const data = {
-      video_id,
-      platform,
-    }
     const res = await request.post('/delete_task', data)
-
 
       toast.success('任务已成功删除')
       return res

@@ -212,13 +212,12 @@ export const useTaskStore = create<TaskStore>()(
           currentTaskId: state.currentTaskId === id ? null : state.currentTaskId,
         }))
 
-        // 调用后端删除接口（如果找到了任务）
-        if (task) {
-          await delete_task({
-            video_id: task.audioMeta.video_id,
-            platform: task.platform,
-          })
-        }
+        // 调用后端删除接口（按 task_id 精确清理数据库记录与磁盘文件）
+        await delete_task({
+          task_id: id,
+          video_id: task?.audioMeta?.video_id,
+          platform: task?.formData?.platform || 'local',
+        })
       },
 
       clearTasks: () => set({ tasks: [], currentTaskId: null }),

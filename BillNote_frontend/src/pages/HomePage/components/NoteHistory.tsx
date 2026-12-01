@@ -1,4 +1,4 @@
-import { FC, useMemo, useState } from 'react'
+import { FC, useMemo, useState, useEffect } from 'react'
 import { useTaskStore } from '@/store/taskStore'
 import {
   useCourseStore,
@@ -20,7 +20,6 @@ import {
   FolderPlus,
   GripVertical,
   Pencil,
-  RefreshCw,
   Trash,
   Trash2,
   Video,
@@ -59,6 +58,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
     activeCourseId,
     taskCourseMap,
     chapterPdfMap,
+    bindChapterPdf,
     courseSortMode,
     chapterSortMode,
     manualChapterOrder,
@@ -84,6 +84,28 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   )
   const [renamingTaskId, setRenamingTaskId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  // 学习进度：taskId -> { completed, progress_ratio }
+  const [studyProgress, setStudyProgress] = useState<Record<string, { completed: number; progress_ratio: number }>>({})
+
+  // 拉取当前用户的学习进度
+  const loadStudyProgress = async () => {
+    try {
+      const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+      const res = await fetch(`${base}/api/study-progress`, {
+        headers: useAuthStore.getState().getAuthHeaders(),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      setStudyProgress(data?.progress || {})
+    } catch {
+      // 忽略
+    }
+  }
+
+  useEffect(() => {
+    loadStudyProgress()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // 重命名章节：改显示名 + 同步重命名磁盘文件
   const startRename = (task: any) => {
@@ -113,6 +135,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
 
   // 替换视频：上传新文件，只替换不重新生成
   const handleReplaceVideo = (task: any) => {
+    if (!isAdmin) return
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = 'video/*'
@@ -133,44 +156,39 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
     input.click()
   }
 
-  // 批量上传课件（PDF）并按文件名前缀自动配对到章节
-  const handleBatchBindPdf = () => {
+  // 替换 PDF：上传新课件并绑定到章节
+  const handleReplacePdf = (task: any) => {
+    if (!isAdmin) return
     const input = document.createElement('input')
     input.type = 'file'
-    input.multiple = true
     input.accept = '.pdf,.pptx,.md,.txt'
     input.onchange = async () => {
-      const files = Array.from(input.files || [])
-      if (files.length === 0) return
-
-      const taskIds = tasks.map(t => t.id)
-      const pdfNames = files.map(f => f.name)
-
-      // 先把课件逐个上传到 wiki raw（ingest 接口支持多文件）
+      const file = input.files?.[0]
+      if (!file) return
       try {
-        const formData = new FormData()
-        files.forEach(f => formData.append('files', f))
-        const headers = useAuthStore.getState().getAuthHeaders()
+        const fd = new FormData()
+        fd.append('files', file)
+        fd.append('course', 'kcsm')
         const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
         const res = await fetch(`${base}/api/ext/wiki/ingest?course=${encodeURIComponent('kcsm')}`, {
           method: 'POST',
-          headers,
-          body: formData,
+          headers: useAuthStore.getState().getAuthHeaders(),
+          body: fd,
         })
+        const d = await res.json()
         if (!res.ok) {
-          toast.error('课件上传失败')
+          toast.error(`上传失败：${d.detail || res.statusText}`)
           return
         }
-        toast.success(`已上传 ${files.length} 个课件，正在自动配对...`)
-
-        // 调用批量配对接口
-        const { batchBindPdfApi } = await import('@/services/chapter.ts')
-        const bindRes = await batchBindPdfApi(taskIds, pdfNames)
-        const matched = bindRes?.matched?.length || 0
-        toast.success(`自动配对完成：成功 ${matched} 个，未匹配 ${(bindRes?.unmatched_tasks || []).length} 个`)
-      } catch (e) {
-        console.error('批量配对失败', e)
-        toast.error('批量配对失败，请检查课件是否已上传')
+        const savedName = d.ingesting?.[0] || file.name
+        // 前端绑定（chapterPdfMap）
+        bindChapterPdf(task.id, savedName)
+        // 后端持久化绑定
+        const { bindChapterPdfApi } = await import('@/services/chapter.ts')
+        await bindChapterPdfApi(task.id, savedName)
+        toast.success('课件已替换并绑定')
+      } catch {
+        toast.error('替换课件失败')
       }
     }
     input.click()
@@ -280,17 +298,6 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={handleBatchBindPdf}
-            title="批量上传课件（PDF）并按文件名自动配对到章节"
-            className="flex shrink-0 items-center gap-1 rounded-md border border-primary/30 bg-primary-light px-2 py-1 text-xs font-medium text-primary hover:bg-primary-light/70"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>批量课件</span>
-          </button>
-        )}
         {isAdmin && (
           <button
             type="button"
@@ -443,6 +450,28 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                   <div className="mt-0.5 text-[11px] font-normal text-slate-500">
                     共 {chapters.length} 节章节
                   </div>
+                  {chapters.length > 0 && (() => {
+                    const doneCount = chapters.filter(
+                      t => studyProgress[t.id]?.completed === 1,
+                    ).length
+                    const pct = Math.round((doneCount / chapters.length) * 100)
+                    return (
+                      <div className="mt-1.5">
+                        <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
+                          <span>学习进度</span>
+                          <span className="font-medium text-primary">
+                            {doneCount} / {chapters.length}（{pct}%）
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-primary transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -605,9 +634,21 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                 </div>
                               )}
                               <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
-                                <span
+                                {/* 视频按钮：管理员可点击替换视频，学员只读 */}
+                                <button
+                                  type="button"
+                                  disabled={!isAdmin}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    handleReplaceVideo(task)
+                                  }}
+                                  title={
+                                    isAdmin
+                                      ? '点击替换视频（只替换文件，不重新生成）'
+                                      : `视频状态：${task.status === 'SUCCESS' ? '已就绪' : task.status === 'FAILED' ? '失败' : task.status === 'PAUSED' ? '已暂停' : '生成中'}`
+                                  }
                                   className={cn(
-                                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-white',
+                                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-white transition-opacity',
                                     task.status === 'SUCCESS'
                                       ? 'bg-primary'
                                       : task.status === 'FAILED'
@@ -615,6 +656,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                         : task.status === 'PAUSED'
                                           ? 'bg-amber-500'
                                           : 'bg-emerald-500',
+                                    isAdmin && 'cursor-pointer hover:opacity-80',
                                   )}
                                 >
                                   <Video className="h-2.5 w-2.5" />
@@ -625,16 +667,33 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                       : task.status === 'PAUSED'
                                         ? '已暂停'
                                         : '生成中'}
-                                </span>
-                                {boundPdf && (
-                                  <span
-                                    title={boundPdf}
-                                    className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 ring-1 ring-emerald-200"
-                                  >
-                                    <FileText className="h-2.5 w-2.5" />
-                                    <span>PDF</span>
-                                  </span>
-                                )}
+                                </button>
+                                {/* PDF 按钮：管理员可点击替换课件，学员只读 */}
+                                <button
+                                  type="button"
+                                  disabled={!isAdmin}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    handleReplacePdf(task)
+                                  }}
+                                  title={
+                                    isAdmin
+                                      ? `点击替换课件${boundPdf ? `（当前：${boundPdf}）` : ''}`
+                                      : boundPdf
+                                        ? `已绑定课件：${boundPdf}`
+                                        : '未绑定课件'
+                                  }
+                                  className={cn(
+                                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5',
+                                    boundPdf
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                      : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200',
+                                    isAdmin && 'cursor-pointer hover:opacity-80',
+                                  )}
+                                >
+                                  <FileText className="h-2.5 w-2.5" />
+                                  <span>{boundPdf ? 'PDF' : '未绑定'}</span>
+                                </button>
                               </div>
                             </div>
                           </div>
@@ -687,19 +746,6 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                   title="章节下移"
                                 >
                                   <ArrowDown className="h-3 w-3" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={e => {
-                                    e.stopPropagation()
-                                    handleReplaceVideo(task)
-                                  }}
-                                  className="h-5 w-5 p-0 text-slate-400 hover:text-blue-600"
-                                  title="替换视频（只替换文件，不重新生成）"
-                                >
-                                  <RefreshCw className="h-3 w-3" />
                                 </Button>
                                 <Button
                                   type="button"

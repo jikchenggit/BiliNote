@@ -107,6 +107,19 @@ def init_auth_and_comments_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS study_progress (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                task_id TEXT NOT NULL,
+                completed INTEGER NOT NULL DEFAULT 0,
+                progress_ratio REAL NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, task_id)
+            )
+            """
+        )
         # 若尚无管理员，自动初始化默认管理员账号
         row = conn.execute("SELECT id FROM auth_users WHERE role = 'admin' LIMIT 1").fetchone()
         if not row:
@@ -475,4 +488,68 @@ def analyze_comments_with_ai(req: AnalyzeCommentsReq, _admin: dict = Depends(req
         "comment_count": len(rows),
         "model": model,
     }
+
+
+# ==================== 学习进度 ====================
+
+
+class ReportProgressReq(BaseModel):
+    task_id: str
+    completed: bool = False
+    progress_ratio: float = 0.0
+
+
+@router.post("/study-progress/report")
+def report_study_progress(req: ReportProgressReq, user: dict = Depends(get_current_user)):
+    """上报某个章节的学习进度（播放到 90% 时前端调用 completed=True）。"""
+    init_auth_and_comments_db()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ratio = max(0.0, min(1.0, req.progress_ratio))
+    completed = 1 if (req.completed or ratio >= 0.9) else 0
+    with _conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO study_progress (user_id, task_id, completed, progress_ratio, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, task_id) DO UPDATE SET
+                completed = MAX(completed, excluded.completed),
+                progress_ratio = MAX(progress_ratio, excluded.progress_ratio),
+                updated_at = excluded.updated_at
+            """,
+            (user["id"], req.task_id, completed, ratio, now),
+        )
+        conn.commit()
+    return {"ok": True, "completed": bool(completed)}
+
+
+@router.get("/study-progress")
+def get_study_progress(
+    course: Optional[str] = Query(default=None),
+    user: dict = Depends(get_current_user),
+):
+    """查询当前学员的学习进度：返回每个 task_id 的完成状态 + 各课程汇总。"""
+    init_auth_and_comments_db()
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT task_id, completed, progress_ratio, updated_at FROM study_progress WHERE user_id = ?",
+            (user["id"],),
+        ).fetchall()
+    progress_map = {r["task_id"]: dict(r) for r in rows}
+    return {"progress": progress_map}
+
+
+@router.get("/study-progress/all")
+def get_all_study_progress(_admin: dict = Depends(require_admin)):
+    """管理员：查看全部学员的学习进度汇总。"""
+    init_auth_and_comments_db()
+    with _conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT sp.user_id, au.name, au.email, sp.task_id, sp.completed, sp.progress_ratio, sp.updated_at
+            FROM study_progress sp
+            LEFT JOIN auth_users au ON au.id = sp.user_id
+            ORDER BY sp.updated_at DESC
+            """
+        ).fetchall()
+    return {"records": [dict(r) for r in rows]}
 

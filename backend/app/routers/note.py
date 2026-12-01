@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks, UploadFile, File
 from pydantic import BaseModel, validator, field_validator, model_validator
 from dataclasses import asdict
 
-from app.db.video_task_dao import get_task_by_video
+from app.db.video_task_dao import get_task_by_video, delete_task_by_task_id, delete_task_by_video
 from app.enmus.exception import NoteErrorEnum
 from app.enmus.note_enums import DownloadQuality
 from app.exceptions.note import NoteError
@@ -31,9 +31,11 @@ from app.enmus.task_status_enums import TaskStatus
 router = APIRouter()
 
 
-class RecordRequest(BaseModel):
-    video_id: str
-    platform: str
+class DeleteTaskRequest(BaseModel):
+    """删除任务请求：优先用 task_id，兼容旧的 video_id + platform。"""
+    task_id: Optional[str] = None
+    video_id: Optional[str] = None
+    platform: Optional[str] = None
 
 
 class VideoRequest(BaseModel):
@@ -170,14 +172,82 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
         logger.warning(f"向量索引失败（不影响笔记）: {e}")
 
 
-@router.post('/delete_task')
-def delete_task(data: RecordRequest):
+def _safe_unlink(path: str) -> None:
+    """安全删除单个文件，失败不抛出。"""
     try:
-        # TODO: 待持久化完成
-        # NoteGenerator().delete_note(video_id=data.video_id, platform=data.platform)
-        return R.success(msg='删除成功')
+        p = Path(path)
+        if p.exists() and p.is_file():
+            p.unlink()
     except Exception as e:
-        return R.error(msg=e)
+        logger.warning(f"删除文件失败: {path} -> {e}")
+
+
+def _cleanup_task_files(task_id: str, video_id: str) -> None:
+    """删除一个任务的所有磁盘产物：note_results 缓存、向量索引、uploads 视频、截图。"""
+    # 0. 先从结果文件提取截图 URL（删除前读取）
+    screenshot_names: list[str] = []
+    result_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.json")
+    try:
+        if os.path.exists(result_path):
+            with open(result_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            # 提取 /static/screenshots/xxx.jpg 形式的截图
+            import re as _re
+            screenshot_names = _re.findall(r"/static/screenshots/([A-Za-z0-9_\-\.]+)", content)
+    except Exception:
+        pass
+
+    # 1. note_results 缓存
+    cache_names = [
+        f"{task_id}.json",
+        f"{task_id}_audio.json",
+        f"{task_id}_transcript.json",
+        f"{task_id}_markdown.md",
+        f"{task_id}.status.json",
+    ]
+    for name in cache_names:
+        _safe_unlink(os.path.join(NOTE_OUTPUT_DIR, name))
+
+    # 2. 向量索引（ChromaDB collection）
+    try:
+        from app.services.vector_store import VectorStoreManager
+        VectorStoreManager().delete_index(task_id)
+    except Exception as e:
+        logger.warning(f"删除向量索引失败: {e}")
+
+    # 3. uploads 里的视频及衍生文件（mp3 / 封面）
+    uploads_dir = os.getenv("UPLOADS_DIR", "uploads")
+    stem = video_id or ""
+    if stem:
+        stem_clean = os.path.splitext(os.path.basename(stem))[0]
+        for ext in (".mp4", ".webm", ".ogg", ".mov", ".mkv", ".mp3", "_cover.jpg"):
+            _safe_unlink(os.path.join(uploads_dir, f"{stem_clean}{ext}"))
+
+    # 4. 截图
+    screenshot_dir = os.getenv("OUT_DIR", "./static/screenshots")
+    for name in screenshot_names:
+        _safe_unlink(os.path.join(screenshot_dir, name))
+
+
+@router.post('/delete_task')
+def delete_task(data: DeleteTaskRequest):
+    try:
+        # 优先按 task_id 删除（能精确清理磁盘产物）
+        if data.task_id:
+            info = delete_task_by_task_id(data.task_id)
+            if info is None:
+                # 数据库没有，可能还没入库；仍尝试清理磁盘
+                info = {"video_id": data.video_id or "", "platform": data.platform or "", "pdf_filename": None}
+            _cleanup_task_files(data.task_id, info.get("video_id") or "")
+            return R.success(msg='删除成功', data={"task_id": data.task_id})
+        elif data.video_id and data.platform:
+            delete_task_by_video(data.video_id, data.platform)
+            return R.success(msg='删除成功')
+        else:
+            return R.error(msg='缺少 task_id 或 video_id+platform')
+    except Exception as e:
+        logger.error(f"删除任务失败: {e}")
+        return R.error(msg=str(e))
 
 
 @router.post("/upload")

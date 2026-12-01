@@ -950,6 +950,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     platform={currentTask.formData?.platform}
                     lessonTitle={currentTask.audioMeta?.title || '课程视频'}
                     courseName={currentCourseName}
+                    taskId={currentTask.id}
                     providerId={currentTask.formData?.provider_id}
                     modelName={currentTask.formData?.model_name}
                     transcript={currentTask.transcript}

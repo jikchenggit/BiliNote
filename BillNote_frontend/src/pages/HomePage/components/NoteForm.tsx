@@ -12,13 +12,14 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 
-import { Info, Loader2, Plus } from 'lucide-react'
+import { Info, Loader2, Plus, FileText } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx'
 import { generateNote } from '@/services/note.ts'
 import { uploadFile } from '@/services/upload.ts'
 import { useTaskStore } from '@/store/taskStore'
 import { useModelStore } from '@/store/modelStore'
 import { useCourseStore } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
 import {
   Tooltip,
   TooltipContent,
@@ -170,7 +171,7 @@ const NoteForm = () => {
   const [batchUploadPaused, setBatchUploadPaused] = useState(false)
   const batchUploadPausedRef = useRef(false)
   /* ---- 全局状态 ---- */
-  const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask } =
+  const { addPendingTask, currentTaskId, setCurrentTask, getCurrentTask, retryTask, tasks } =
     useTaskStore()
   const { loadEnabledModels, modelList, showFeatureHint, setShowFeatureHint } = useModelStore()
   const courses = useCourseStore(state => state.courses)
@@ -180,6 +181,13 @@ const NoteForm = () => {
   const assignTaskToCourse = useCourseStore(state => state.assignTaskToCourse)
   const [addingCourse, setAddingCourse] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
+  // 课件批量上传进度
+  const [pdfProgress, setPdfProgress] = useState<{
+    current: number
+    total: number
+    percent: number
+    phase: string
+  } | null>(null)
 
   const savedDefaults = loadSavedDefaults()
 
@@ -324,6 +332,155 @@ const NoteForm = () => {
       setIsUploading(false)
       setUploadProgressText('')
     }
+  }
+
+  // 批量上传课件（PDF）并按文件名前缀自动配对到章节，带上传+解析两段进度
+  const runPdfUpload = async (files: File[]) => {
+    if (files.length === 0) return
+
+    const taskIds = tasks.map(t => t.id)
+    const pdfNames = files.map(f => f.name)
+    const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+    const authHeaders = useAuthStore.getState().getAuthHeaders()
+
+    const uploadOne = (file: File, index: number): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest()
+        xhr.open('POST', `${base}/api/ext/wiki/ingest?course=${encodeURIComponent('kcsm')}`)
+        Object.entries(authHeaders).forEach(([k, v]) => xhr.setRequestHeader(k, v))
+
+        xhr.upload.onprogress = e => {
+          if (e.lengthComputable && e.total > 0) {
+            const filePct = e.loaded / e.total
+            const overall = ((index + filePct) / files.length) * 60
+            setPdfProgress({
+              current: index + 1,
+              total: files.length,
+              percent: Math.round(overall),
+              phase: `上传课件 ${index + 1}/${files.length}：${file.name}`,
+            })
+          }
+        }
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              const body = JSON.parse(xhr.responseText)
+              resolve(body?.job_ids?.[0] || '')
+            } catch {
+              resolve('')
+            }
+          } else {
+            reject(new Error(`上传失败 ${xhr.status}`))
+          }
+        }
+        xhr.onerror = () => reject(new Error('网络错误'))
+        xhr.onabort = () => reject(new Error('已取消'))
+
+        const formData = new FormData()
+        formData.append('files', file)
+        xhr.send(formData)
+      })
+
+    const pollJobs = async (jobIds: string[], stopSignal: { done: boolean }): Promise<void> => {
+      const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+      while (!stopSignal.done) {
+        try {
+          const res = await fetch(
+            `${base}/api/ext/wiki/jobs?course=${encodeURIComponent('kcsm')}`,
+            { headers: authHeaders },
+          )
+          if (!res.ok) break
+          const data = await res.json()
+          const jobs = (data?.jobs || []) as any[]
+          const mine = jobs.filter(j => jobIds.includes(j.id))
+
+          if (mine.length === 0) {
+            await sleep(800)
+            continue
+          }
+
+          const done = mine.filter(
+            j => j.stage === 'done' || j.stage === 'cancelled' || j.stage === 'failed' || j.error,
+          )
+          const avg = mine.reduce((acc, j) => acc + (j.progress || 0), 0) / mine.length
+          const overall = 60 + Math.round((avg / 100) * 30)
+
+          setPdfProgress({
+            current: files.length,
+            total: files.length,
+            percent: Math.min(overall, 90),
+            phase: mine[0].message || `解析中 ${mine.length} 个课件...`,
+          })
+
+          if (done.length === mine.length) stopSignal.done = true
+        } catch {
+          // 忽略轮询错误
+        }
+        await sleep(800)
+      }
+    }
+
+    try {
+      const jobIds: string[] = []
+      for (let i = 0; i < files.length; i++) {
+        setPdfProgress({
+          current: i + 1,
+          total: files.length,
+          percent: Math.round((i / files.length) * 60),
+          phase: `上传课件 ${i + 1}/${files.length}：${files[i].name}`,
+        })
+        const jobId = await uploadOne(files[i], i)
+        jobIds.push(jobId)
+      }
+
+      setPdfProgress({
+        current: files.length,
+        total: files.length,
+        percent: 62,
+        phase: '课件已上传，正在解析入库...',
+      })
+      const stopSignal = { done: false }
+      if (jobIds.some(id => id)) {
+        await pollJobs(jobIds.filter(Boolean), stopSignal)
+      }
+
+      setPdfProgress({
+        current: files.length,
+        total: files.length,
+        percent: 92,
+        phase: '正在按文件名自动配对...',
+      })
+
+      const { batchBindPdfApi } = await import('@/services/chapter.ts')
+      const bindRes = await batchBindPdfApi(taskIds, pdfNames)
+      const matched = bindRes?.matched?.length || 0
+
+      setPdfProgress({
+        current: files.length,
+        total: files.length,
+        percent: 100,
+        phase: '完成',
+      })
+      setTimeout(() => setPdfProgress(null), 1200)
+
+      toast.success(`自动配对完成：成功 ${matched} 个，未匹配 ${(bindRes?.unmatched_tasks || []).length} 个`)
+    } catch (e) {
+      console.error('批量配对失败', e)
+      setPdfProgress(null)
+      toast.error('批量配对失败，请检查课件是否已上传')
+    }
+  }
+
+  // 点击打开文件选择器
+  const handleBatchBindPdf = () => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.multiple = true
+    input.accept = '.pdf,.pptx,.md,.txt'
+    input.onchange = () => {
+      runPdfUpload(Array.from(input.files || []))
+    }
+    input.click()
   }
 
   const onSubmit = async (values: NoteFormValues) => {
@@ -617,6 +774,50 @@ const NoteForm = () => {
               </FormItem>
             )}
           />
+
+          {/* 课件上传（第二个上传对话框）：批量上传 PDF/PPTX 并按文件名自动配对 */}
+          <div className="space-y-2">
+            <SectionHeader title="课件上传" tip="批量上传 PDF/PPTX 课件，按文件名自动配对到章节" />
+            <div
+              className="hover:border-primary flex h-24 cursor-pointer items-center justify-center rounded-md border-2 border-dashed border-gray-300 transition-colors"
+              onDragOver={e => {
+                e.preventDefault()
+                e.stopPropagation()
+              }}
+              onDrop={e => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (e.dataTransfer.files?.length) {
+                  runPdfUpload(Array.from(e.dataTransfer.files))
+                }
+              }}
+              onClick={() => handleBatchBindPdf()}
+            >
+              {pdfProgress ? (
+                <div className="flex w-full flex-col items-center gap-2 px-4">
+                  <div className="flex w-full items-center justify-between text-[11px]">
+                    <span className="truncate text-primary">{pdfProgress.phase}</span>
+                    <span className="shrink-0 font-semibold text-primary">{pdfProgress.percent}%</span>
+                  </div>
+                  <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-gray-100">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-200"
+                      style={{ width: `${pdfProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-1 text-center">
+                  <FileText className="h-6 w-6 text-gray-400" />
+                  <p className="text-sm text-gray-500">
+                    拖拽多个课件到这里上传 <br />
+                    <span className="text-xs text-gray-400">支持 PDF / PPTX，按文件名自动配对章节</span>
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             {/* 模型选择 */}
             {

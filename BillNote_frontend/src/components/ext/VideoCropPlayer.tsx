@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import {
   Video,
   FolderOpen,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { FrameCropOverlay } from '@/components/ext/FrameCropOverlay'
 import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent.tsx'
+import { useAuthStore } from '@/store/authStore'
 import type { Transcript } from '@/store/taskStore'
 
 interface VideoCropPlayerProps {
@@ -18,6 +19,7 @@ interface VideoCropPlayerProps {
   platform?: string
   lessonTitle: string
   courseName?: string
+  taskId?: string
   providerId?: string
   modelName?: string
   transcript?: Transcript
@@ -43,6 +45,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   platform,
   lessonTitle,
   courseName = 'kcsm',
+  taskId,
   providerId,
   modelName,
   transcript,
@@ -52,11 +55,40 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const lastEmitRef = useRef<number>(0)
+  const progressReportedRef = useRef(false)
   const [localBlobUrl, setLocalBlobUrl] = useState('')
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [showMiniMap, setShowMiniMap] = useState(true)
   const [miniMapLarge, setMiniMapLarge] = useState(false)
   const [miniMapTranslucent, setMiniMapTranslucent] = useState(true)
+
+  // 播放进度达到 90% 时上报「已学完」（每个 task 只上报一次）
+  const reportStudyProgress = useCallback(
+    (ratio: number) => {
+      if (!taskId || progressReportedRef.current) return
+      if (ratio < 0.9) return
+      progressReportedRef.current = true
+      try {
+        const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+        fetch(`${base}/api/study-progress/report`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...useAuthStore.getState().getAuthHeaders(),
+          },
+          body: JSON.stringify({ task_id: taskId, completed: true, progress_ratio: ratio }),
+        }).catch(() => {})
+      } catch {
+        // 忽略上报失败
+      }
+    },
+    [taskId],
+  )
+
+  // 切换 task 时重置上报标记
+  useEffect(() => {
+    progressReportedRef.current = false
+  }, [taskId])
 
   const resolvedUrl = useMemo(() => resolvePlayableUrl(videoUrl, platform), [videoUrl, platform])
   const playableSrc = localBlobUrl || resolvedUrl
@@ -192,6 +224,10 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
               const v = videoRef.current
               if (!v) return
               ;(window as any).__bilinoteCurrentTime = v.currentTime
+              // 学习进度上报：播放到 90% 标记已学完
+              if (v.duration && v.duration > 0) {
+                reportStudyProgress(v.currentTime / v.duration)
+              }
               const now = Date.now()
               if (now - lastEmitRef.current < 500) return
               lastEmitRef.current = now

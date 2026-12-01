@@ -117,3 +117,26 @@ def delete_task_by_video(video_id: str, platform: str):
         logger.error(f"Failed to delete task by video: {e}")
     finally:
         db.close()
+
+
+# 按 task_id 删除记录（返回被删记录的 video_id，供删除磁盘文件用）
+def delete_task_by_task_id(task_id: str):
+    db = next(get_db())
+    try:
+        task = db.query(VideoTask).filter_by(task_id=task_id).first()
+        if not task:
+            return None
+        info = {
+            "video_id": task.video_id,
+            "platform": task.platform,
+            "pdf_filename": task.pdf_filename,
+        }
+        db.delete(task)
+        db.commit()
+        logger.info(f"Task deleted by task_id: {task_id}")
+        return info
+    except Exception as e:
+        logger.error(f"Failed to delete task by task_id: {e}")
+        return None
+    finally:
+        db.close()
