@@ -233,7 +233,7 @@ export function MarkdownHeader({
             variant={rightTab === 'pdf' ? 'default' : 'ghost'}
             size="sm"
             title="查看或绑定当前章节专属的配套 PDF/PPTX 课件"
-            className={`h-7 px-2 text-xs ${rightTab === 'pdf' ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''}`}
+            className={`h-7 px-2 text-xs ${rightTab === 'pdf' ? 'bg-primary text-white hover:bg-primary/90' : ''}`}
           >
             <FileText className="mr-1 h-3.5 w-3.5" />
             <span>配套 PDF</span>
@@ -253,7 +253,7 @@ export function MarkdownHeader({
             variant={rightTab === 'wiki' ? 'default' : 'ghost'}
             size="sm"
             title="Obsidian 风格课程自演进知识库（支持双链跳转、随视频自动跟随、课件摄入与 Zip 导出）"
-            className={`h-7 px-2 text-xs ${rightTab === 'wiki' ? 'bg-violet-600 text-white hover:bg-violet-700' : ''}`}
+            className={`h-7 px-2 text-xs ${rightTab === 'wiki' ? 'bg-primary text-white hover:bg-primary/90' : ''}`}
           >
             <BookOpen className="mr-1 h-3.5 w-3.5" />
             <span>演进 Wiki</span>
