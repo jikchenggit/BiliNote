@@ -914,6 +914,16 @@ def ingest_conversation(
     system_prompt = build_system_prompt(schema_text)
     text = f"问题：{question}\n\n解答：{answer}"
 
+    # 同一段问答重复沉淀是幂等的：按来源页内容哈希直接判重，
+    # 避免用户连点「存入知识库」产生多个一模一样的 sources/ 页面。
+    conversation_hash = compute_content_hash(text)
+    existing_source = _find_existing_source_page(store, conversation_hash)
+    if existing_source is not None:
+        result.skipped = True
+        result.reason = "该问答已沉淀过（内容一致）"
+        result.source_page = existing_source.rel_path
+        return result
+
     if progress:
         progress("analyzing", 35, "正在从问答中提炼知识点...")
     items, source_title, source_summary = _extract_items(

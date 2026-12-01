@@ -55,6 +55,7 @@ ADMIN_WRITE_PATHS = [
     ("/api/ext/wiki/lint", "POST"),
     ("/api/ext/wiki/raw/{filename}", "DELETE"),
     ("/api/ext/wiki/migrate-pages", "POST"),
+    ("/api/ext/wiki/ingest-answer", "POST"),
     ("/api/ext/wiki/schema", "PUT"),
     ("/api/ext/wiki/schema/reset", "POST"),
 ]

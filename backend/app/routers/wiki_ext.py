@@ -48,7 +48,6 @@ from app.services.wiki import graph as wiki_graph
 from app.services.wiki import ingest as wiki_ingest
 from app.services.wiki import lint as wiki_lint
 from app.services.wiki import migrate as wiki_migrate
-from app.services.wiki import prompts as wiki_prompts
 from app.services.wiki import query as wiki_query
 from app.services.wiki import store as wiki_store
 from app.services.wiki.llm import LlmGateway
@@ -334,53 +333,6 @@ def bg_ingest_doc(
         raise
 
 
-def bg_evolve_from_qa(
-    source: str,
-    question: str,
-    answer: str,
-    provider_id: Optional[str] = None,
-    model_name: Optional[str] = None,
-    course: str = "kcsm",
-) -> None:
-    """
-    Evolve 自演进算子：把高价值追问反哺成 Wiki 词条（问答沉淀）。
-
-    先过一道**沉淀闸门**（一次轻量判断）：绝大多数问答并不包含可复用的
-    新知识，直接跑完整摄入会为每个提问付出多次大模型调用。
-    """
-    try:
-        paths = _wiki_paths(course)
-        gateway, _model = _gateway(provider_id, model_name, role="chat")
-        schema_text = load_schema(paths.store, course)
-
-        reusable, suggested_title = wiki_ingest.should_evolve_from_qa(
-            question, answer, gateway, wiki_prompts.build_system_prompt(schema_text)
-        )
-        if not reusable:
-            return
-
-        label = f"问答-{suggested_title}" if suggested_title else source
-        with wiki_lock:
-            result = wiki_ingest.ingest_conversation(
-                paths.store,
-                label,
-                question,
-                answer,
-                gateway,
-                schema_text=schema_text,
-            )
-            wiki_ingest.finalize_ingest(
-                paths.store,
-                course,
-                op=f"EVOLVE:{source}",
-                title=label,
-                result=result,
-            )
-    except Exception:
-        # 自演进是「尽力而为」的后台动作，失败不应影响主流程
-        return
-
-
 class FrameAskReq(BaseModel):
     lesson_title: str = ""
     timestamp_sec: float = 0.0
@@ -400,6 +352,17 @@ class WikiQueryReq(BaseModel):
     course: str = "kcsm"
     # False 时答案不带 [[双链]] 与「依据词条清单」（右侧「AI 对话」用）
     include_citations: bool = True
+
+
+class WikiIngestAnswerReq(BaseModel):
+    """把一轮问答显式沉淀进知识库（替代原来的自动回写）。"""
+
+    question: str = Field(..., min_length=2)
+    answer: str = Field(..., min_length=2)
+    title: str = ""
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+    course: str = "kcsm"
 
 
 class WikiLintReq(BaseModel):
@@ -584,7 +547,7 @@ def delete_raw_file(
 
 
 @router.post("/vlm/ask-frame")
-def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
+def ask_cropped_frame(req: FrameAskReq):
     client, model = resolve_llm(req.provider_id, req.model_name, role="vlm")
     paths = _wiki_paths(req.course)
     ts = f"{int(req.timestamp_sec // 60):02d}:{int(req.timestamp_sec % 60):02d}"
@@ -615,16 +578,60 @@ def ask_cropped_frame(req: FrameAskReq, bg: BackgroundTasks):
         ],
     )
     ans = r.choices[0].message.content
-    bg.add_task(
-        bg_evolve_from_qa,
-        f"{req.lesson_title}@{ts}",
-        req.question,
-        ans,
-        req.provider_id,
-        req.model_name,
-        req.course,
-    )
+    # 框选问答同样不自动回写 Wiki；需要沉淀时由前端「存入知识库」显式触发。
     return {"answer": ans, "model": model}
+
+
+@router.post("/wiki/ingest-answer")
+def ingest_answer(
+    req: WikiIngestAnswerReq,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """
+    把一轮问答显式沉淀进 Wiki（管理员）。
+
+    问答默认**不再自动回写**，改由前端每条 AI 回答下方的「存入知识库」按钮触发。
+    同一段问答重复提交会命中来源页内容哈希去重，直接返回 `skipped=true`。
+    """
+    gateway, model = _gateway(req.provider_id, req.model_name, role="compile")
+    paths = _wiki_paths(req.course)
+    schema_text = load_schema(paths.store, req.course)
+
+    label = (req.title or "").strip()
+    if label:
+        label = f"问答-{label}"
+    else:
+        label = "问答沉淀"
+
+    with wiki_lock:
+        result = wiki_ingest.ingest_conversation(
+            paths.store,
+            label,
+            req.question,
+            req.answer,
+            gateway,
+            schema_text=schema_text,
+        )
+        if not result.skipped:
+            wiki_ingest.finalize_ingest(
+                paths.store,
+                req.course,
+                op="INGEST-ANSWER",
+                title=label,
+                result=result,
+                metrics={"model": model},
+            )
+
+    saved = bool(result.created or result.updated or result.source_page) and not result.skipped
+    return {
+        "saved": saved,
+        "skipped": result.skipped,
+        "reason": result.reason,
+        "created": result.created,
+        "updated": result.updated,
+        "source_page": result.source_page,
+        "model": model,
+    }
 
 
 @router.get("/wiki/overview")
@@ -930,11 +937,14 @@ def get_raw_text(filename: str, course: str = Query(default="kcsm")):
 
 
 @router.post("/wiki/query")
-def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
+def query_wiki(req: WikiQueryReq):
     """
     五级种子级联检索 + 有据作答。
 
     返回字段保持向后兼容（answer / cited / model），并新增检索通道标签。
+
+    注意：问答**不再自动回写** Wiki（避免每次提问都触发一轮「抽取 + 去重 + 建页」）。
+    需要沉淀时由前端「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
     """
     gateway, model = _gateway(req.provider_id, req.model_name, role="chat")
     paths = _wiki_paths(req.course)
@@ -945,16 +955,6 @@ def query_wiki(req: WikiQueryReq, bg: BackgroundTasks):
         note_context=req.note_context,
         include_citations=req.include_citations,
     )
-    if not result.pure_llm:
-        bg.add_task(
-            bg_evolve_from_qa,
-            "Wiki全局提问",
-            req.question,
-            result.answer,
-            req.provider_id,
-            req.model_name,
-            req.course,
-        )
     return {
         "answer": result.answer,
         "cited": result.cited,

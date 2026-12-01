@@ -7,6 +7,7 @@ import { Trash2, UserRound, Bot, Maximize2, Minimize2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useChatStore } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
+import { useAuthStore } from '@/store/authStore'
 import { useTypewriter } from '@/hooks/useTypewriter'
 
 type ChatMode = 'half' | 'full'
@@ -68,6 +69,9 @@ function UserAvatar() {
 export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeChange }: ChatPanelProps) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  // 正在沉淀的消息下标（-1 表示空闲）
+  const [savingIndex, setSavingIndex] = useState(-1)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   // 滚动容器 + 「是否跟随底部」：用户主动上滚后不再打断阅读
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -76,6 +80,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   const messages = useChatStore(state => state.chatHistory[taskId]) ?? []
   const addMessage = useChatStore(state => state.addMessage)
   const clearChat = useChatStore(state => state.clearChat)
+  const markSaved = useChatStore(state => state.markSaved)
 
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const tasks = useTaskStore(state => state.tasks)
@@ -137,6 +142,63 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       }
     },
     [loading, taskId, currentTask, noteContext, addMessage, courseName],
+  )
+
+  /** 把某条 AI 回答显式沉淀进知识库（管理员；问答不再自动回写） */
+  const handleSaveToWiki = useCallback(
+    async (index: number) => {
+      const msg = messages[index]
+      if (!msg || msg.role !== 'assistant' || msg.savedAt || savingIndex >= 0) return
+
+      // 找回这条回答对应的提问
+      let question = ''
+      for (let j = index - 1; j >= 0; j -= 1) {
+        if (messages[j].role === 'user') {
+          question = messages[j].content
+          break
+        }
+      }
+      if (!question.trim()) {
+        toast.error('找不到对应的提问，无法沉淀')
+        return
+      }
+
+      setSavingIndex(index)
+      try {
+        const res = await fetch('/api/ext/wiki/ingest-answer', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...useAuthStore.getState().getAuthHeaders(),
+          },
+          body: JSON.stringify({
+            question,
+            answer: stripCitations(msg.content),
+            course: courseName,
+            provider_id: currentTask?.formData?.provider_id,
+            model_name: currentTask?.formData?.model_name,
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          toast.error(data.detail || data.msg || '存入知识库失败')
+          return
+        }
+        markSaved(taskId, index)
+        if (data.skipped) {
+          toast.success('该问答已在知识库中（自动去重）')
+        } else {
+          toast.success(
+            `已存入知识库：新增 ${data.created?.length || 0} 篇，更新 ${data.updated?.length || 0} 篇`,
+          )
+        }
+      } catch (e) {
+        toast.error(`存入失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setSavingIndex(-1)
+      }
+    },
+    [messages, savingIndex, taskId, courseName, currentTask, markSaved],
   )
 
   // ── 逐字显示最新一条 AI 回答 ─────────────────────────────────────────────
@@ -229,7 +291,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           <div className="flex h-full items-center justify-center text-center text-sm text-neutral-400">
             <div>
               <p>基于课程 LLM Wiki 与当前笔记提问</p>
-              <p className="mt-1 text-xs">无需向量索引，问答结果自动反哺演进 Wiki</p>
+              <p className="mt-1 text-xs">问答为只读检索，需要时可把某轮回答「存入知识库」</p>
             </div>
           </div>
         ) : (
@@ -249,22 +311,47 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                   className={`flex gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
                   {!isUser && <AiAvatar />}
-                  <div
-                    className={
-                      isUser
-                        ? 'max-w-[78%] rounded-2xl rounded-tr-sm bg-blue-500 px-3 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words'
-                        : 'max-w-[86%] rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 shadow-2xs'
-                    }
-                  >
-                    {isUser ? (
-                      body
-                    ) : (
-                      <div className="markdown-body prose prose-sm max-w-none prose-p:my-1 prose-li:my-0.5 prose-headings:my-2">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
-                        {/* 逐字显示时在末尾跟一个光标，明确「还在输出」 */}
-                        {isLastAi && !typed.done && (
-                          <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
-                        )}
+                  <div className={isUser ? 'flex max-w-[78%] flex-col items-end' : 'max-w-[86%]'}>
+                    <div
+                      className={
+                        isUser
+                          ? 'rounded-2xl rounded-tr-sm bg-blue-500 px-3 py-2 text-sm leading-6 text-white whitespace-pre-wrap break-words'
+                          : 'rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-neutral-800 shadow-2xs'
+                      }
+                    >
+                      {isUser ? (
+                        body
+                      ) : (
+                        <div className="prose prose-sm max-w-none text-[13px] leading-7 prose-p:my-1 prose-li:my-0.5 prose-headings:my-2 prose-headings:text-[15px] prose-code:text-[12px] prose-pre:my-2 prose-pre:text-[12px] prose-table:text-[12px]">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+                          {/* 逐字显示时在末尾跟一个光标，明确「还在输出」 */}
+                          {isLastAi && !typed.done && (
+                            <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 手动沉淀：问答不再自动回写 Wiki，需要时点这里 */}
+                    {!isUser && isAdmin && !(isLastAi && !typed.done) && (
+                      <div className="mt-1 flex items-center gap-1 pl-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveToWiki(i)}
+                          disabled={!!msg.savedAt || savingIndex >= 0}
+                          title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
+                          className={
+                            msg.savedAt
+                              ? 'rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
+                              : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
+                          }
+                        >
+                          {msg.savedAt
+                            ? '✓ 已存入知识库'
+                            : savingIndex === i
+                              ? '存入中…'
+                              : '存入知识库'}
+                        </button>
                       </div>
                     )}
                   </div>

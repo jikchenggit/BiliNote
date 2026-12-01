@@ -19,6 +19,7 @@
 - **`reviewed: true` 只追加不覆盖**：审阅过的词条正文一字不改，新信息由代码追加到文末小节，不让模型复述全文。
 - **逐字引用程序化注入**：`## 来源提及` 章节由 `store.inject_mentions_section` 写入，模型无法伪造引用格式。
 - **问答五级种子级联**：词法 → LLM 关键词 → 本地子串扫描 → LLM 选种 → PPR 扩展；全不命中时返回 `LLM+KB` 并明确标注「非词条依据」。
+- **问答只读、不自动回写**：`/wiki/query` 与 `/vlm/ask-frame` 都不再后台写入 Wiki；需要沉淀时由前端每条回答下方的「存入知识库」显式调用 `POST /api/ext/wiki/ingest-answer`（管理员），同一问答按来源页 `content_hash` 幂等去重。Wiki 页只做知识库浏览，不再保留提问入口。
 - **Lint 因果序**：补别名 → 合并重复 → 修死链 → 连孤儿 → 补空页 → 重打标签（顺序不可调换）。
 - **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
 

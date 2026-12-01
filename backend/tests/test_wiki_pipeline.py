@@ -318,6 +318,23 @@ def test_ingest_conversation_creates_qa_source_page(store: Path, gateway: LlmGat
     assert "qa-synthesis" in source.tags
 
 
+def test_ingest_conversation_is_idempotent(store: Path, gateway: LlmGateway):
+    """同一段问答重复沉淀应命中内容哈希去重，不再产生第二个来源页。"""
+    first = wiki_ingest.ingest_conversation(
+        store, "问答-去重", "WAL 日志太大怎么办", "调用 sys_switch_wal() 手动切换。", gateway
+    )
+    assert first.skipped is False
+
+    second = wiki_ingest.ingest_conversation(
+        store, "问答-去重", "WAL 日志太大怎么办", "调用 sys_switch_wal() 手动切换。", gateway
+    )
+    assert second.skipped is True
+    assert second.source_page == first.source_page
+
+    sources = [r for r in wiki_store.list_all_pages(store) if r.folder == "sources"]
+    assert len(sources) == 1
+
+
 # ── 重复合并（Lint Phase 1）────────────────────────────────────────────────
 
 def _dup_responder(prompt: str) -> str:
