@@ -94,6 +94,12 @@ const FOLDER_LABELS: Record<string, string> = {
   pages: '历史词条 pages',
 }
 
+/** 折叠状态持久化键（按浏览器会话保存用户的手动折叠选择） */
+const WIKI_COLLAPSE_KEY = 'bilinote-wiki-collapsed-folders'
+
+/** 未手动设置过的分组：条目数超过该阈值时默认折叠，避免目录过长 */
+const AUTO_COLLAPSE_THRESHOLD = 12
+
 interface WikiOverview {
   index: string
   log: string
@@ -310,6 +316,17 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [pagesExpanded, setPagesExpanded] = useState(true)
   const [rawExpanded, setRawExpanded] = useState(false)
+  // 目录分组折叠状态：folder → 是否折叠。只有用户手动切换过才记录，
+  // 未记录的分组按「条目数超过阈值则默认折叠」处理（见 isGroupCollapsed）。
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = window.localStorage.getItem(WIKI_COLLAPSE_KEY)
+      const parsed = raw ? JSON.parse(raw) : {}
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch {
+      return {}
+    }
+  })
   const [searchText, setSearchText] = useState('')
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -501,6 +518,46 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     () => filteredGroups.reduce((sum, g) => sum + g.items.length, 0),
     [filteredGroups],
   )
+
+  /**
+   * 某个分组是否折叠。
+   *
+   * 优先级：搜索时强制展开（否则搜到的词条藏在折叠区里）→ 用户手动选择 →
+   * 条目数超过阈值时默认折叠（解决「56 个词条平铺太长」的问题）。
+   */
+  const isGroupCollapsed = (group: { folder: string; items: unknown[] }) => {
+    if (searchText.trim()) return false
+    const override = collapsedFolders[group.folder]
+    if (typeof override === 'boolean') return override
+    return group.items.length > AUTO_COLLAPSE_THRESHOLD
+  }
+
+  const allGroupsCollapsed = useMemo(
+    () => filteredGroups.length > 0 && filteredGroups.every(g => isGroupCollapsed(g)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filteredGroups, collapsedFolders, searchText],
+  )
+
+  const toggleFolder = (group: { folder: string; items: unknown[] }) => {
+    const currentlyCollapsed = isGroupCollapsed(group)
+    setCollapsedFolders(prev => ({ ...prev, [group.folder]: !currentlyCollapsed }))
+  }
+
+  /** 一键：全部折叠时展开全部，否则折叠全部 */
+  const toggleAllGroups = () => {
+    const next: Record<string, boolean> = { ...collapsedFolders }
+    for (const g of filteredGroups) next[g.folder] = !allGroupsCollapsed
+    setCollapsedFolders(next)
+  }
+
+  // 持久化折叠选择，下次打开保持同一视图
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WIKI_COLLAPSE_KEY, JSON.stringify(collapsedFolders))
+    } catch {
+      // localStorage 不可用（隐私模式等）时忽略
+    }
+  }, [collapsedFolders])
 
   const fetchOverview = async (): Promise<WikiOverview | null> => {
     try {
@@ -1161,45 +1218,70 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             </div>
 
             <div className="mb-2">
-              <button
-                type="button"
-                onClick={() => setPagesExpanded(v => !v)}
-                className="flex w-full items-center gap-1 rounded px-1.5 py-1 font-semibold text-slate-500 hover:bg-slate-200/60"
-              >
-                {pagesExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-                <span>wiki</span>
-                <span className="ml-auto rounded-full bg-slate-200 px-1.5 text-[10px] text-slate-600">
-                  {filteredPageCount}
-                </span>
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPagesExpanded(v => !v)}
+                  className="flex flex-1 items-center gap-1 rounded px-1.5 py-1 font-semibold text-slate-500 hover:bg-slate-200/60"
+                >
+                  {pagesExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+                  <span>wiki</span>
+                  <span className="ml-auto rounded-full bg-slate-200 px-1.5 text-[10px] text-slate-600">
+                    {filteredPageCount}
+                  </span>
+                </button>
+                {pagesExpanded && filteredGroups.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={toggleAllGroups}
+                    title={allGroupsCollapsed ? '展开全部分组' : '折叠全部分组'}
+                    className="shrink-0 rounded px-1.5 py-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-700"
+                  >
+                    {allGroupsCollapsed ? '展开全部' : '折叠全部'}
+                  </button>
+                )}
+              </div>
               {pagesExpanded && (
                 <div className="mt-0.5 space-y-1 pl-1">
                   {filteredPageCount === 0 ? (
                     <div className="px-2 py-1 text-slate-400">暂无词条</div>
                   ) : (
-                    filteredGroups.map(group => (
-                      <div key={group.folder}>
-                        <div className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                          <span>{group.label}</span>
-                          <span className="rounded-full bg-slate-200 px-1 text-[9px] text-slate-500">
-                            {group.items.length}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 space-y-0.5 pl-2">
-                          {group.items.map(ref => {
-                            const active = activeView.kind === 'page' && activeView.slug === ref.path
-                            const label = ref.title && ref.title !== ref.slug ? ref.title : ref.slug
-                            return (
-                              <button
-                                key={ref.path}
-                                type="button"
-                                onClick={() => loadSlug(ref.path)}
-                                title={`${ref.path}${ref.aliases?.length ? ` · 别名: ${ref.aliases.join(' / ')}` : ''}`}
-                                className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
-                                  active
-                                    ? 'bg-violet-100 font-medium text-violet-800'
-                                    : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                    filteredGroups.map(group => {
+                      const collapsed = isGroupCollapsed(group)
+                      return (
+                        <div key={group.folder}>
+                          <button
+                            type="button"
+                            onClick={() => toggleFolder(group)}
+                            title={collapsed ? '展开该分组' : '折叠该分组'}
+                            className="flex w-full items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:bg-slate-200/60 hover:text-slate-600"
+                          >
+                            {collapsed ? (
+                              <ChevronRight className="h-3 w-3 shrink-0" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3 shrink-0" />
+                            )}
+                            <span>{group.label}</span>
+                            <span className="rounded-full bg-slate-200 px-1 text-[9px] text-slate-500">
+                              {group.items.length}
+                            </span>
+                          </button>
+                          {!collapsed && (
+                            <div className="mt-0.5 space-y-0.5 pl-2">
+                              {group.items.map(ref => {
+                                const active = activeView.kind === 'page' && activeView.slug === ref.path
+                                const label = ref.title && ref.title !== ref.slug ? ref.title : ref.slug
+                                return (
+                                  <button
+                                    key={ref.path}
+                                    type="button"
+                                    onClick={() => loadSlug(ref.path)}
+                                    title={`${ref.path}${ref.aliases?.length ? ` · 别名: ${ref.aliases.join(' / ')}` : ''}`}
+                                    className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors ${
+                                      active
+                                        ? 'bg-violet-100 font-medium text-violet-800'
+                                        : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                                 }`}
                               >
                                 <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -1212,9 +1294,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                               </button>
                             )
                           })}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    ))
+                      )
+                    })
                   )}
                 </div>
               )}
@@ -1515,6 +1599,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               </li>
               <li>
                 <b>整理旧词条</b>：若左侧只看到一个「历史词条 pages」分组，说明这些是旧版平铺写入的词条；点一次即可按「实体 / 概念 / 来源」重新归位，侧边栏随即变成分层目录。
+              </li>
+              <li>
+                <b>目录折叠</b>：点「实体 / 概念 / 来源」分组标题可折叠该组（条目多的分组默认折叠），右上角「折叠全部 / 展开全部」一键切换，选择会被记住。
               </li>
               <li>
                 <b>🎯 跟随</b>：开启后播放视频时，讲到对应知识点会自动打开关联 Wiki 词条；点击正文紫色 <code className="rounded bg-white px-1">[[词条]]</code> 可像 Obsidian 一样自由跳转。
