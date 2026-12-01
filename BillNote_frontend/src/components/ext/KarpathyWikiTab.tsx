@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { useAuthStore } from '@/store/authStore'
 import { useCourseStore } from '@/store/courseStore'
+import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
 import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
@@ -244,20 +243,7 @@ function parseIndexSummaries(indexMd: string): Record<string, string> {
   return map
 }
 
-/** 将正文中的 [[slug]] 或 [[slug|显示文本]] 转换为可点击的 Markdown 链接 */
-function transformWikilinks(md: string): string {
-  const parts = md.split(/(```[\s\S]*?```|`[^`]*`)/g)
-  return parts
-    .map((part, idx) => {
-      if (idx % 2 === 1) return part
-      return part.replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_m, rawSlug, rawAlias) => {
-        const slug = String(rawSlug).trim()
-        const label = String(rawAlias || rawSlug).trim()
-        return `[${label}](#wikilink:${encodeURIComponent(slug)})`
-      })
-    })
-    .join('')
-}
+/** 提取正文中的 [[双链]] 目标（用于底部「关联双链词条」） */
 
 function extractWikilinks(md: string): string[] {
   const found = new Set<string>()
@@ -984,7 +970,6 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     return ''
   }, [activeView, overview, pageContent])
 
-  const renderedMd = useMemo(() => transformWikilinks(rawDisplayMd), [rawDisplayMd])
   const outgoingLinks = useMemo(() => extractWikilinks(rawDisplayMd), [rawDisplayMd])
 
   const breadcrumbText = useMemo(() => {
@@ -998,109 +983,6 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (activeView.kind === 'raw') return `raw / ${activeView.filename}`
     return `问答 / ${activeView.question.slice(0, 18)}`
   }, [activeView])
-
-  const mdComponents = useMemo(
-    () => ({
-      a: ({ href, children, ...props }: any) => {
-        if (href && href.startsWith('#wikilink:')) {
-          const targetSlug = decodeURIComponent(href.slice('#wikilink:'.length))
-          const exists = pageSet.has(targetSlug)
-          return (
-            <button
-              type="button"
-              onClick={() => loadSlug(targetSlug)}
-              title={exists ? `跳转到词条：${targetSlug}` : `词条尚未创建：${targetSlug}`}
-              className={
-                exists
-                  ? 'mx-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-violet-700 underline decoration-violet-300 underline-offset-4 transition-colors hover:bg-violet-50 hover:text-violet-900'
-                  : 'mx-0.5 inline-flex items-center rounded px-1 py-0.5 text-slate-400 underline decoration-dashed decoration-slate-300 underline-offset-4 hover:bg-slate-100 hover:text-slate-600'
-              }
-            >
-              {children}
-            </button>
-          )
-        }
-        return (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-violet-600 underline underline-offset-4 hover:text-violet-800"
-            {...props}
-          >
-            {children}
-          </a>
-        )
-      },
-      h1: ({ children, ...props }: any) => (
-        <h1 className="mb-3 border-b border-slate-200 pb-2 text-xl font-bold tracking-tight text-slate-900" {...props}>
-          {children}
-        </h1>
-      ),
-      h2: ({ children, ...props }: any) => (
-        <h2 className="mt-5 mb-2.5 flex items-center gap-2 border-b border-slate-100 pb-1 text-base font-semibold text-slate-800" {...props}>
-          <span className="h-3.5 w-1 rounded-full bg-violet-500" />
-          <span>{children}</span>
-        </h2>
-      ),
-      h3: ({ children, ...props }: any) => (
-        <h3 className="mt-4 mb-1.5 text-sm font-semibold text-slate-800" {...props}>
-          {children}
-        </h3>
-      ),
-      p: ({ children, ...props }: any) => (
-        <p className="my-2 leading-7 text-slate-700" {...props}>
-          {children}
-        </p>
-      ),
-      ul: ({ children, ...props }: any) => (
-        <ul className="my-2.5 ml-5 list-disc space-y-1.5 text-slate-700" {...props}>
-          {children}
-        </ul>
-      ),
-      ol: ({ children, ...props }: any) => (
-        <ol className="my-2.5 ml-5 list-decimal space-y-1.5 text-slate-700" {...props}>
-          {children}
-        </ol>
-      ),
-      blockquote: ({ children, ...props }: any) => (
-        <blockquote
-          className="my-2.5 rounded-r-md border-l-4 border-violet-400 bg-violet-50/60 px-3 py-2 text-xs text-slate-700"
-          {...props}
-        >
-          {children}
-        </blockquote>
-      ),
-      code: ({ inline, children, ...props }: any) =>
-        inline ? (
-          <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-violet-700" {...props}>
-            {children}
-          </code>
-        ) : (
-          <pre className="my-2.5 overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-6 text-slate-100">
-            <code {...props}>{children}</code>
-          </pre>
-        ),
-      table: ({ children, ...props }: any) => (
-        <div className="my-3 overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full border-collapse text-xs" {...props}>
-            {children}
-          </table>
-        </div>
-      ),
-      th: ({ children, ...props }: any) => (
-        <th className="border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left font-semibold text-slate-700" {...props}>
-          {children}
-        </th>
-      ),
-      td: ({ children, ...props }: any) => (
-        <td className="border-b border-slate-100 px-2.5 py-1.5 text-slate-700" {...props}>
-          {children}
-        </td>
-      ),
-    }),
-    [pageSet],
-  )
 
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-white text-slate-800">
@@ -1883,9 +1765,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 />
               ) : (
                 <article className="text-sm">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-                    {transformWikilinks(schemaText || '（暂无编排规范）')}
-                  </ReactMarkdown>
+                  <WikiMarkdown content={schemaText || '（暂无编排规范）'} />
                 </article>
               )}
             </div>
@@ -1898,9 +1778,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               ) : (
                 <>
                   <article className="text-sm">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-                      {renderedMd}
-                    </ReactMarkdown>
+                    <WikiMarkdown
+                      content={rawDisplayMd}
+                      linkExists={target => pageSet.has(target)}
+                      onLinkClick={target => loadSlug(target)}
+                    />
                   </article>
 
                   {outgoingLinks.length > 0 && activeView.kind !== 'index' && (

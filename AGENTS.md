@@ -23,6 +23,12 @@
 - **Lint 因果序**：补别名 → 合并重复 → 修死链 → 连孤儿 → 补空页 → 重打标签（顺序不可调换）。
 - **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
 
+## AI 对话（右侧面板）
+- **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 2`）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 的迁移函数是 `migrateChatStateV1`，纯函数）。
+- **渲染**：与 Wiki 页共用 `components/markdown/WikiMarkdown`（H2 紫条、引用紫边、代码深底）；AI 正文字号 13px。
+- **反馈落库**：👍/👎 写 `chat_feedback` 表（`POST/GET/DELETE /api/ext/chat/feedback`），登录即可、不需要管理员；同一用户 + 同一消息 upsert 一条。
+- **问答只读**：回答不自动回写 Wiki；「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
+
 ## 后端开发防坑
 - **Python 3.10 语法兼容**：`pyproject.toml` 声明 `>=3.10,<3.13`，但 PEP 701（f-string 表达式里允许反斜杠、允许同种引号嵌套）**要到 3.12 才放开**。本地若是 3.11+/3.12+ 能跑，部署机 3.10/3.11 会直接 `SyntaxError: f-string expression part cannot include a backslash`。写 f-string 时先把含 `\n` / 同种引号的表达式算成变量再插值：
   ```python

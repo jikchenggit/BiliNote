@@ -2,60 +2,290 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ChatSource } from '@/services/chat'
 
+export type ChatFeedback = 'up' | 'down'
+
 export interface ChatMessage {
+  /** 稳定消息 id：反馈落库 / 滚动定位都用它 */
+  id: string
   role: 'user' | 'assistant'
   content: string
+  createdAt: number
   sources?: ChatSource[]
   /** 该条回答被手动「存入知识库」的时间戳；用于禁用重复提交 */
   savedAt?: number
+  /** 点赞 / 点踩 */
+  feedback?: ChatFeedback
+}
+
+export interface ChatSession {
+  id: string
+  taskId: string
+  courseId: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  messages: ChatMessage[]
 }
 
 interface ChatState {
-  chatHistory: Record<string, ChatMessage[]>
-  addMessage: (taskId: string, msg: ChatMessage) => void
-  clearChat: (taskId: string) => void
+  sessions: Record<string, ChatSession>
+  activeSessionByTask: Record<string, string>
+
+  listSessions: (taskId: string) => ChatSession[]
   getMessages: (taskId: string) => ChatMessage[]
-  /** 标记某条回答已沉淀进知识库（避免同一问答被反复提交） */
-  markSaved: (taskId: string, index: number) => void
+  ensureSession: (taskId: string, courseId?: string) => string
+  createSession: (taskId: string, courseId?: string) => string
+  switchSession: (taskId: string, sessionId: string) => void
+  renameSession: (sessionId: string, title: string) => void
+  deleteSession: (taskId: string, sessionId: string) => void
+  clearChat: (taskId: string) => void
+  addMessage: (
+    taskId: string,
+    msg: { role: 'user' | 'assistant'; content: string; sources?: ChatSource[] },
+  ) => string
+  markSaved: (sessionId: string, messageId: string) => void
+  setFeedback: (sessionId: string, messageId: string, feedback?: ChatFeedback) => void
+}
+
+const DEFAULT_TITLE = '新对话'
+
+function _uid(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+  } catch {
+    /* ignore */
+  }
+  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** djb2：用于把 taskId 稳定映射成迁移后的 session id */
+function _hash(text: string): string {
+  let h = 5381
+  for (let i = 0; i < text.length; i += 1) {
+    h = ((h << 5) + h + text.charCodeAt(i)) >>> 0
+  }
+  return h.toString(36)
+}
+
+function _titleFromMessages(messages: ChatMessage[]): string {
+  const firstUser = messages.find(m => m.role === 'user')
+  const raw = (firstUser?.content || '').replace(/\s+/g, ' ').trim()
+  return raw ? raw.slice(0, 18) : DEFAULT_TITLE
+}
+
+/**
+ * v1 → v2 迁移：旧的 `chatHistory: { [taskId]: ChatMessage[] }`
+ * 转成「每个章节一个会话」，并给每条消息补齐 id / createdAt。
+ *
+ * 导出为纯函数，便于人工核验：不读 store、不产生副作用。
+ */
+export function migrateChatStateV1(persisted: any): Pick<
+  ChatState,
+  'sessions' | 'activeSessionByTask'
+> {
+  const old = persisted?.chatHistory
+  const sessions: Record<string, ChatSession> = {}
+  const activeSessionByTask: Record<string, string> = {}
+  if (!old || typeof old !== 'object') return { sessions, activeSessionByTask }
+
+  const now = Date.now()
+  for (const [taskId, raw] of Object.entries<any>(old)) {
+    if (!Array.isArray(raw) || raw.length === 0) continue
+    const sessionId = `s-${_hash(String(taskId))}`
+    const messages: ChatMessage[] = raw
+      .filter(m => m && typeof m.content === 'string')
+      .map((m, i) => ({
+        id: `${sessionId}-m${i}`,
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.content,
+        createdAt: now,
+        ...(m.sources ? { sources: m.sources } : {}),
+        ...(m.savedAt ? { savedAt: m.savedAt } : {}),
+      }))
+    if (messages.length === 0) continue
+    sessions[sessionId] = {
+      id: sessionId,
+      taskId,
+      courseId: '',
+      title: _titleFromMessages(messages),
+      createdAt: now,
+      updatedAt: now,
+      messages,
+    }
+    activeSessionByTask[taskId] = sessionId
+  }
+  return { sessions, activeSessionByTask }
 }
 
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
-      chatHistory: {},
+      sessions: {},
+      activeSessionByTask: {},
 
-      addMessage: (taskId, msg) =>
+      listSessions: (taskId) =>
+        (Object.values(get().sessions) as ChatSession[])
+          .filter(s => s.taskId === taskId)
+          .sort((a, b) => b.updatedAt - a.updatedAt),
+
+      getMessages: (taskId) => {
+        const state = get()
+        const sid = state.activeSessionByTask[taskId]
+        return sid ? state.sessions[sid]?.messages ?? [] : []
+      },
+
+      ensureSession: (taskId, courseId = '') => {
+        const state = get()
+        const sid = state.activeSessionByTask[taskId]
+        if (sid && state.sessions[sid]) return sid
+
+        // 该章节已有会话（例如迁移过来的）→ 选中最近的一个
+        const existing = (Object.values(state.sessions) as ChatSession[])
+          .filter(s => s.taskId === taskId)
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+        if (existing.length > 0) {
+          const pick = existing[0].id
+          set(s => ({ activeSessionByTask: { ...s.activeSessionByTask, [taskId]: pick } }))
+          return pick
+        }
+        return get().createSession(taskId, courseId)
+      },
+
+      createSession: (taskId, courseId = '') => {
+        const now = Date.now()
+        const id = `s-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+        const session: ChatSession = {
+          id,
+          taskId,
+          courseId,
+          title: DEFAULT_TITLE,
+          createdAt: now,
+          updatedAt: now,
+          messages: [],
+        }
         set(state => ({
-          chatHistory: {
-            ...state.chatHistory,
-            [taskId]: [...(state.chatHistory[taskId] || []), msg],
-          },
-        })),
+          sessions: { ...state.sessions, [id]: session },
+          activeSessionByTask: { ...state.activeSessionByTask, [taskId]: id },
+        }))
+        return id
+      },
 
-      clearChat: (taskId) =>
+      switchSession: (taskId, sessionId) =>
+        set(state =>
+          state.sessions[sessionId]
+            ? { activeSessionByTask: { ...state.activeSessionByTask, [taskId]: sessionId } }
+            : state,
+        ),
+
+      renameSession: (sessionId, title) =>
         set(state => {
-          const { [taskId]: _, ...rest } = state.chatHistory
-          return { chatHistory: rest }
+          const s = state.sessions[sessionId]
+          if (!s) return state
+          const clean = title.trim()
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: { ...s, title: clean || DEFAULT_TITLE, updatedAt: Date.now() },
+            },
+          }
         }),
 
-      getMessages: (taskId) => get().chatHistory[taskId] || [],
-
-      markSaved: (taskId, index) =>
+      deleteSession: (taskId, sessionId) =>
         set(state => {
-          const list = state.chatHistory[taskId]
-          if (!list || !list[index]) return state
+          const { [sessionId]: _removed, ...rest } = state.sessions
+          const nextActive = { ...state.activeSessionByTask }
+          if (nextActive[taskId] === sessionId) {
+            const fallback = (Object.values(rest) as ChatSession[])
+              .filter(s => s.taskId === taskId)
+              .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+            if (fallback) nextActive[taskId] = fallback.id
+            else delete nextActive[taskId]
+          }
+          return { sessions: rest, activeSessionByTask: nextActive }
+        }),
+
+      clearChat: (taskId) => {
+        const sid = get().activeSessionByTask[taskId]
+        if (!sid) return
+        get().deleteSession(taskId, sid)
+      },
+
+      addMessage: (taskId, msg) => {
+        const sessionId = get().ensureSession(taskId)
+        const message: ChatMessage = {
+          id: _uid(),
+          role: msg.role,
+          content: msg.content,
+          createdAt: Date.now(),
+          ...(msg.sources ? { sources: msg.sources } : {}),
+        }
+        set(state => {
+          const session = state.sessions[sessionId]
+          if (!session) return state
+          const messages = [...session.messages, message]
+          const isFirstUser = msg.role === 'user' && !session.messages.some(m => m.role === 'user')
           return {
-            chatHistory: {
-              ...state.chatHistory,
-              [taskId]: list.map((m, i) =>
-                i === index ? { ...m, savedAt: Date.now() } : m,
-              ),
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages,
+                title:
+                  isFirstUser || session.title === DEFAULT_TITLE
+                    ? _titleFromMessages(messages)
+                    : session.title,
+                updatedAt: message.createdAt,
+              },
+            },
+          }
+        })
+        return message.id
+      },
+
+      markSaved: (sessionId, messageId) =>
+        set(state => {
+          const session = state.sessions[sessionId]
+          if (!session) return state
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map(m =>
+                  m.id === messageId ? { ...m, savedAt: Date.now() } : m,
+                ),
+              },
+            },
+          }
+        }),
+
+      setFeedback: (sessionId, messageId, feedback) =>
+        set(state => {
+          const session = state.sessions[sessionId]
+          if (!session) return state
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map(m =>
+                  m.id === messageId ? { ...m, feedback } : m,
+                ),
+              },
             },
           }
         }),
     }),
     {
       name: 'bilinote-chat-storage',
+      version: 2,
+      migrate: (persisted: any, version: number): ChatState => {
+        // v1 = 单章节一个数组（chatHistory）；v2 = 多会话
+        if (!version || version < 2) return migrateChatStateV1(persisted) as ChatState
+        return persisted as ChatState
+      },
     },
   ),
 )

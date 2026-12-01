@@ -1,14 +1,30 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
+import { useState, useCallback, useMemo, useRef, useEffect, type ReactNode } from 'react'
 import { Sender } from '@ant-design/x'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
-import { Trash2, UserRound, Bot, Maximize2, Minimize2 } from 'lucide-react'
+import {
+  Trash2,
+  UserRound,
+  Bot,
+  Maximize2,
+  Minimize2,
+  Copy,
+  ThumbsUp,
+  ThumbsDown,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  MessageSquarePlus,
+  MessagesSquare,
+  ListOrdered,
+  Pencil,
+  X,
+} from 'lucide-react'
 import { toast } from 'react-hot-toast'
-import { useChatStore } from '@/store/chatStore'
+import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
 import { useTypewriter } from '@/hooks/useTypewriter'
+import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
 
 type ChatMode = 'half' | 'full'
 
@@ -23,8 +39,7 @@ interface ChatPanelProps {
  * 兜底去掉引用痕迹。
  *
  * 后端已经用 include_citations=false 要求模型不要输出 `[[...]]`，
- * 但历史消息或模型偶尔的「不听话」还会留下，这里再清一遍，
- * 保证「AI 对话」里看不到词条双链与依据清单。
+ * 但历史消息或模型偶尔的「不听话」还会留下，这里再清一遍。
  */
 function stripCitations(text: string): string {
   if (!text) return ''
@@ -35,7 +50,44 @@ function stripCitations(text: string): string {
   return out.trim()
 }
 
-/** 三点跳动：表示「正在检索/思考」 */
+/**
+ * 复制到剪贴板。
+ *
+ * 非 HTTPS 的局域网地址下 `navigator.clipboard` 可能不可用，
+ * 必须提供 `textarea + execCommand('copy')` 兜底（AGENTS.md 约定）。
+ */
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* fall through */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.top = '-1000px'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.focus()
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+function formatDate(ts: number): string {
+  if (!ts) return ''
+  const d = new Date(ts)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
 function TypingDots() {
   return (
     <span className="inline-flex items-center gap-1 align-middle">
@@ -66,21 +118,74 @@ function UserAvatar() {
   )
 }
 
+/** 小图标按钮（复制/点赞/重试等） */
+function IconButton({
+  title,
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  title: string
+  active?: boolean
+  disabled?: boolean
+  onClick: () => void
+  children?: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      disabled={disabled}
+      className={
+        active
+          ? 'rounded p-1 text-violet-600 bg-violet-50'
+          : 'rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-40'
+      }
+    >
+      {children}
+    </button>
+  )
+}
+
 export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeChange }: ChatPanelProps) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
-  // 正在沉淀的消息下标（-1 表示空闲）
   const [savingIndex, setSavingIndex] = useState(-1)
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
+  const [turnMenuOpen, setTurnMenuOpen] = useState(false)
+  const [activeTurn, setActiveTurn] = useState(0)
+
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+
+  const sessionsMap = useChatStore(state => state.sessions)
+  const activeSessionByTask = useChatStore(state => state.activeSessionByTask)
+  const ensureSession = useChatStore(state => state.ensureSession)
+  const createSession = useChatStore(state => state.createSession)
+  const switchSession = useChatStore(state => state.switchSession)
+  const renameSession = useChatStore(state => state.renameSession)
+  const deleteSession = useChatStore(state => state.deleteSession)
+  const addMessage = useChatStore(state => state.addMessage)
+  const markSaved = useChatStore(state => state.markSaved)
+  const setFeedback = useChatStore(state => state.setFeedback)
 
   // 滚动容器 + 「是否跟随底部」：用户主动上滚后不再打断阅读
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
 
-  const messages = useChatStore(state => state.chatHistory[taskId]) ?? []
-  const addMessage = useChatStore(state => state.addMessage)
-  const clearChat = useChatStore(state => state.clearChat)
-  const markSaved = useChatStore(state => state.markSaved)
+  const activeSessionId = activeSessionByTask[taskId]
+  const session: ChatSession | undefined = activeSessionId
+    ? sessionsMap[activeSessionId]
+    : undefined
+  const messages: ChatMessage[] = session?.messages ?? []
+
+  const sessions = useMemo<ChatSession[]>(() => {
+    const all = Object.values(sessionsMap) as ChatSession[]
+    return all
+      .filter(s => s.taskId === taskId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }, [sessionsMap, taskId])
 
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const tasks = useTaskStore(state => state.tasks)
@@ -98,6 +203,116 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     return ''
   }, [currentTask])
 
+  // 切章节 / 首次进入时确保有一个会话
+  useEffect(() => {
+    ensureSession(taskId, courseName)
+  }, [taskId, courseName, ensureSession])
+
+  // 切会话时按会话 id 回读后端反馈（换设备 / 清缓存后恢复按钮状态）
+  useEffect(() => {
+    if (!activeSessionId) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch(
+          `/api/ext/chat/feedback?session_id=${encodeURIComponent(activeSessionId)}`,
+          { headers: useAuthStore.getState().getAuthHeaders() },
+        )
+        if (!res.ok) return
+        const payload = await res.json()
+        const rows: Array<{ message_id: string; rating: string }> = payload?.data ?? []
+        if (cancelled) return
+        for (const row of rows) {
+          if (row.rating !== 'up' && row.rating !== 'down') continue
+          const current = useChatStore.getState().sessions[activeSessionId]
+          const msg = current?.messages.find(m => m.id === row.message_id)
+          if (msg && !msg.feedback) {
+            setFeedback(activeSessionId, row.message_id, row.rating as ChatFeedback)
+          }
+        }
+      } catch {
+        /* 回读失败不影响使用 */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [activeSessionId, setFeedback])
+
+  // ── 逐字显示最新一条 AI 回答 ─────────────────────────────────────────────
+  const lastAssistantIndex = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'assistant') return i
+    }
+    return -1
+  }, [messages])
+
+  const lastAssistantText =
+    lastAssistantIndex >= 0 ? stripCitations(messages[lastAssistantIndex].content || '') : ''
+
+  const [typingMessageId, setTypingMessageId] = useState('')
+  const prevCountRef = useRef(messages.length)
+  useEffect(() => {
+    const prev = prevCountRef.current
+    prevCountRef.current = messages.length
+    if (messages.length <= prev) return
+    const last = messages.length - 1
+    if (messages[last]?.role === 'assistant') setTypingMessageId(messages[last].id)
+    else if (last - 1 >= 0 && messages[last - 1]?.role === 'assistant') {
+      setTypingMessageId(messages[last - 1].id)
+    }
+  }, [messages])
+
+  const typed = useTypewriter(lastAssistantText, {
+    enabled: lastAssistantIndex >= 0 && messages[lastAssistantIndex]?.id === typingMessageId,
+    resetKey: messages[lastAssistantIndex]?.id,
+  })
+
+  // ── 轮次导航 ─────────────────────────────────────────────────────────────
+  const turns = useMemo(
+    () =>
+      messages.reduce<Array<{ index: number; question: string }>>((acc, m, i) => {
+        if (m.role === 'user') acc.push({ index: i, question: m.content })
+        return acc
+      }, []),
+    [messages],
+  )
+
+  useEffect(() => {
+    setActiveTurn(turns.length > 0 ? turns.length - 1 : 0)
+  }, [turns.length])
+
+  const jumpToTurn = (n: number) => {
+    const target = turns[n]
+    if (!target) return
+    stickToBottomRef.current = false
+    setActiveTurn(n)
+    setTurnMenuOpen(false)
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`turn-${taskId}-${target.index}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  // ── 自动滚动：只跟随底部，用户主动上滚后不再打断阅读 ─────────────────────
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !stickToBottomRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [messages.length, loading, typed.length])
+
+  // ── 发送 ─────────────────────────────────────────────────────────────────
   const handleSend = useCallback(
     async (value: string) => {
       const question = value.trim()
@@ -109,7 +324,6 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       addMessage(taskId, { role: 'user', content: question })
       setInput('')
       setLoading(true)
-      // 主动提问时强制回到底部，确保能看到「正在检索」与接下来的回答
       stickToBottomRef.current = true
 
       try {
@@ -122,7 +336,6 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             model_name: modelName,
             note_context: noteContext,
             course: courseName,
-            // 「AI 对话」不需要引用块：后端据此改用纯作答提示词并清理 [[双链]]
             include_citations: false,
           }),
         })
@@ -144,20 +357,71 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     [loading, taskId, currentTask, noteContext, addMessage, courseName],
   )
 
-  /** 把某条 AI 回答显式沉淀进知识库（管理员；问答不再自动回写） */
+  const questionBefore = useCallback(
+    (index: number) => {
+      for (let j = index - 1; j >= 0; j -= 1) {
+        if (messages[j].role === 'user') return messages[j].content
+      }
+      return ''
+    },
+    [messages],
+  )
+
+  // ── 操作栏动作 ───────────────────────────────────────────────────────────
+  const handleCopy = async (msg: ChatMessage) => {
+    const ok = await copyToClipboard(stripCitations(msg.content))
+    toast[ok ? 'success' : 'error'](ok ? '已复制' : '复制失败，请手动选择文本')
+  }
+
+  const handleFeedback = async (msg: ChatMessage, rating: ChatFeedback) => {
+    if (!session) return
+    const next = msg.feedback === rating ? undefined : rating
+    setFeedback(session.id, msg.id, next)
+    try {
+      if (next) {
+        await fetch('/api/ext/chat/feedback', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...useAuthStore.getState().getAuthHeaders(),
+          },
+          body: JSON.stringify({
+            message_id: msg.id,
+            rating: next,
+            session_id: session.id,
+            task_id: taskId,
+            course: courseName,
+            question: questionBefore(messages.indexOf(msg)),
+            answer: stripCitations(msg.content).slice(0, 2000),
+          }),
+        })
+      } else {
+        await fetch(`/api/ext/chat/feedback/${encodeURIComponent(msg.id)}`, {
+          method: 'DELETE',
+          headers: useAuthStore.getState().getAuthHeaders(),
+        })
+      }
+    } catch {
+      /* 本地状态已更新，网络失败不回滚 */
+    }
+  }
+
+  const handleRetry = (index: number) => {
+    const question = questionBefore(index)
+    if (!question) {
+      toast.error('找不到对应的提问，无法重试')
+      return
+    }
+    // 按你的选择：重试 = 追加新一轮，不删除旧回答
+    handleSend(question)
+  }
+
   const handleSaveToWiki = useCallback(
     async (index: number) => {
       const msg = messages[index]
-      if (!msg || msg.role !== 'assistant' || msg.savedAt || savingIndex >= 0) return
+      if (!msg || msg.role !== 'assistant' || msg.savedAt || savingIndex >= 0 || !session) return
 
-      // 找回这条回答对应的提问
-      let question = ''
-      for (let j = index - 1; j >= 0; j -= 1) {
-        if (messages[j].role === 'user') {
-          question = messages[j].content
-          break
-        }
-      }
+      const question = questionBefore(index)
       if (!question.trim()) {
         toast.error('找不到对应的提问，无法沉淀')
         return
@@ -184,7 +448,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           toast.error(data.detail || data.msg || '存入知识库失败')
           return
         }
-        markSaved(taskId, index)
+        markSaved(session.id, msg.id)
         if (data.skipped) {
           toast.success('该问答已在知识库中（自动去重）')
         } else {
@@ -198,89 +462,202 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         setSavingIndex(-1)
       }
     },
-    [messages, savingIndex, taskId, courseName, currentTask, markSaved],
+    [messages, savingIndex, session, questionBefore, courseName, currentTask, markSaved],
   )
 
-  // ── 逐字显示最新一条 AI 回答 ─────────────────────────────────────────────
-  const lastAssistantIndex = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      if (messages[i].role === 'assistant') return i
-    }
-    return -1
-  }, [messages])
+  // ── 会话操作 ─────────────────────────────────────────────────────────────
+  const handleNewSession = () => {
+    createSession(taskId, courseName)
+    setSessionMenuOpen(false)
+    setInput('')
+  }
 
-  const lastAssistantText =
-    lastAssistantIndex >= 0 ? stripCitations(messages[lastAssistantIndex].content || '') : ''
+  const handleSwitchSession = (id: string) => {
+    switchSession(taskId, id)
+    setSessionMenuOpen(false)
+  }
 
-  // 只对「本轮新到的回答」播放逐字效果：
-  // 切走再切回来、或打开历史会话时不重播，避免每次进页面都重打一遍。
-  const [typingIndex, setTypingIndex] = useState(-1)
-  const prevCountRef = useRef(messages.length)
-  useEffect(() => {
-    const prev = prevCountRef.current
-    prevCountRef.current = messages.length
-    if (messages.length <= prev) return
-    const last = messages.length - 1
-    if (messages[last]?.role === 'assistant') {
-      setTypingIndex(last)
-    } else if (last - 1 >= 0 && messages[last - 1]?.role === 'assistant') {
-      setTypingIndex(last - 1)
-    }
-  }, [messages])
+  const handleRenameSession = (s: ChatSession) => {
+    const next = window.prompt('会话名称', s.title)
+    if (next === null) return
+    renameSession(s.id, next)
+  }
 
-  const typed = useTypewriter(lastAssistantText, {
-    enabled: lastAssistantIndex >= 0 && lastAssistantIndex === typingIndex,
-    resetKey: lastAssistantIndex,
-  })
+  const handleDeleteSession = (s: ChatSession) => {
+    if (!window.confirm(`确定删除会话「${s.title}」吗？该会话的对话记录将不可恢复。`)) return
+    deleteSession(taskId, s.id)
+  }
 
-  // ── 自动滚动：只跟随底部，用户主动上滚后不再打断阅读 ─────────────────────
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onScroll = () => {
-      stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
-    }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [])
-
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || !stickToBottomRef.current) return
-    // 逐字增长时用即时滚动（每帧跟随），不会出现「一下跳到底」的突兀感
-    el.scrollTop = el.scrollHeight
-  }, [messages.length, loading, typed.length])
+  const handleClearCurrent = () => {
+    if (!session) return
+    if (!window.confirm('确定清空当前会话吗？清空后不可恢复。')) return
+    deleteSession(taskId, session.id)
+  }
 
   const isEmpty = messages.length === 0 && !loading
 
   return (
     <div className="flex h-full flex-col border-l">
       {/* 头部 */}
-      <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="text-sm font-medium">AI 问答（LLM Wiki）</span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-neutral-400 hover:text-neutral-600"
-            onClick={() => onModeChange(mode === 'half' ? 'full' : 'half')}
-            title={mode === 'half' ? '全屏' : '半屏'}
-          >
-            {mode === 'half' ? (
-              <Maximize2 className="h-3.5 w-3.5" />
-            ) : (
-              <Minimize2 className="h-3.5 w-3.5" />
-            )}
-          </Button>
-          {messages.length > 0 && (
+      <div className="relative border-b">
+        <div className="flex items-center justify-between px-3 py-2">
+          <span className="text-sm font-medium">AI 问答（LLM Wiki）</span>
+          <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 px-2 text-neutral-400 hover:text-red-500"
-              onClick={() => clearChat(taskId)}
+              className="h-7 px-2 text-neutral-400 hover:text-neutral-600"
+              onClick={() => onModeChange(mode === 'half' ? 'full' : 'half')}
+              title={mode === 'half' ? '全屏' : '半屏'}
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              {mode === 'half' ? (
+                <Maximize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Minimize2 className="h-3.5 w-3.5" />
+              )}
             </Button>
+            {session && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-neutral-400 hover:text-red-500"
+                onClick={handleClearCurrent}
+                title="清空当前会话"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* 第二行：会话切换 + 轮次导航 */}
+        <div className="flex items-center justify-between gap-1 border-t border-neutral-100 px-2 py-1 text-[11px]">
+          <div className="relative min-w-0">
+            <button
+              type="button"
+              onClick={() => setSessionMenuOpen(v => !v)}
+              className="flex max-w-[170px] items-center gap-1 rounded px-1.5 py-0.5 text-neutral-500 hover:bg-neutral-100"
+              title="切换 / 新建会话"
+            >
+              <MessagesSquare className="h-3 w-3 shrink-0" />
+              <span className="truncate">{session?.title || '新对话'}</span>
+              <span className="shrink-0 text-neutral-400">({sessions.length})</span>
+              <ChevronDown className="h-3 w-3 shrink-0" />
+            </button>
+
+            {sessionMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setSessionMenuOpen(false)} />
+                <div className="absolute left-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg">
+                  <button
+                    type="button"
+                    onClick={handleNewSession}
+                    className="flex w-full items-center gap-1.5 border-b border-neutral-100 px-2.5 py-2 text-left text-xs font-medium text-violet-600 hover:bg-violet-50"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                    <span>新建会话</span>
+                  </button>
+                  <div className="max-h-64 overflow-y-auto">
+                    {sessions.length === 0 ? (
+                      <div className="px-3 py-3 text-center text-[11px] text-neutral-400">
+                        暂无历史会话
+                      </div>
+                    ) : (
+                      sessions.map(s => (
+                        <div
+                          key={s.id}
+                          className={`group flex items-center gap-1 px-2 py-1.5 hover:bg-neutral-50 ${
+                            s.id === activeSessionId ? 'bg-violet-50/60' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchSession(s.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="truncate text-xs text-neutral-700">{s.title}</div>
+                            <div className="text-[10px] text-neutral-400">
+                              {s.messages.length} 条 · {formatDate(s.updatedAt)}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRenameSession(s)}
+                            title="重命名"
+                            className="rounded p-0.5 text-neutral-300 opacity-0 hover:bg-neutral-100 hover:text-neutral-600 group-hover:opacity-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSession(s)}
+                            title="删除"
+                            className="rounded p-0.5 text-neutral-300 opacity-0 hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {turns.length > 0 && (
+            <div className="relative flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => jumpToTurn(Math.max(0, activeTurn - 1))}
+                disabled={activeTurn <= 0}
+                title="上一轮"
+                className="rounded p-0.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-30"
+              >
+                <ChevronUp className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTurnMenuOpen(v => !v)}
+                className="flex items-center gap-1 rounded px-1 py-0.5 text-neutral-500 hover:bg-neutral-100"
+                title="查看问题目录"
+              >
+                <ListOrdered className="h-3 w-3" />
+                <span>
+                  {activeTurn + 1}/{turns.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToTurn(Math.min(turns.length - 1, activeTurn + 1))}
+                disabled={activeTurn >= turns.length - 1}
+                title="下一轮"
+                className="rounded p-0.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-30"
+              >
+                <ChevronDown className="h-3 w-3" />
+              </button>
+
+              {turnMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setTurnMenuOpen(false)} />
+                  <div className="absolute right-0 top-full z-20 mt-1 max-h-64 w-64 overflow-y-auto rounded-lg border border-neutral-200 bg-white shadow-lg">
+                    {turns.map((t, idx) => (
+                      <button
+                        key={`${t.index}-${idx}`}
+                        type="button"
+                        onClick={() => jumpToTurn(idx)}
+                        className={`flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-[11px] hover:bg-neutral-50 ${
+                          idx === activeTurn ? 'bg-violet-50/60 text-violet-700' : 'text-neutral-600'
+                        }`}
+                      >
+                        <span className="mt-px shrink-0 text-neutral-400">{idx + 1}.</span>
+                        <span className="line-clamp-2">{t.question}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -299,16 +676,14 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             {messages.map((msg, i) => {
               const isUser = msg.role === 'user'
               const isLastAi = i === lastAssistantIndex
-              const body = isUser
-                ? msg.content
-                : isLastAi
-                  ? typed.text
-                  : stripCitations(msg.content)
+              const body = isUser ? msg.content : isLastAi ? typed.text : stripCitations(msg.content)
+              const stillTyping = isLastAi && !typed.done
 
               return (
                 <div
-                  key={`msg-${i}`}
-                  className={`flex gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}
+                  key={msg.id}
+                  id={`turn-${taskId}-${i}`}
+                  className={`flex gap-2 scroll-mt-2 ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
                   {!isUser && <AiAvatar />}
                   <div className={isUser ? 'flex max-w-[78%] flex-col items-end' : 'max-w-[86%]'}>
@@ -322,36 +697,62 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                       {isUser ? (
                         body
                       ) : (
-                        <div className="prose prose-sm max-w-none text-[13px] leading-7 prose-p:my-1 prose-li:my-0.5 prose-headings:my-2 prose-headings:text-[15px] prose-code:text-[12px] prose-pre:my-2 prose-pre:text-[12px] prose-table:text-[12px]">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
-                          {/* 逐字显示时在末尾跟一个光标，明确「还在输出」 */}
-                          {isLastAi && !typed.done && (
+                        <div className="text-[13px]">
+                          <WikiMarkdown content={body} />
+                          {stillTyping && (
                             <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
                           )}
                         </div>
                       )}
                     </div>
 
-                    {/* 手动沉淀：问答不再自动回写 Wiki，需要时点这里 */}
-                    {!isUser && isAdmin && !(isLastAi && !typed.done) && (
-                      <div className="mt-1 flex items-center gap-1 pl-0.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSaveToWiki(i)}
-                          disabled={!!msg.savedAt || savingIndex >= 0}
-                          title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
-                          className={
-                            msg.savedAt
-                              ? 'rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
-                              : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
-                          }
+                    {/* 操作栏：复制 / 点赞 / 点踩 / 重试 / 存入知识库 / 时间 */}
+                    {!isUser && !stillTyping && (
+                      <div className="mt-1 flex flex-wrap items-center gap-0.5 pl-0.5">
+                        <IconButton title="复制" onClick={() => handleCopy(msg)}>
+                          <Copy className="h-3.5 w-3.5" />
+                        </IconButton>
+                        <IconButton
+                          title="有帮助"
+                          active={msg.feedback === 'up'}
+                          onClick={() => handleFeedback(msg, 'up')}
                         >
-                          {msg.savedAt
-                            ? '✓ 已存入知识库'
-                            : savingIndex === i
-                              ? '存入中…'
-                              : '存入知识库'}
-                        </button>
+                          <ThumbsUp className="h-3.5 w-3.5" />
+                        </IconButton>
+                        <IconButton
+                          title="没帮助"
+                          active={msg.feedback === 'down'}
+                          onClick={() => handleFeedback(msg, 'down')}
+                        >
+                          <ThumbsDown className="h-3.5 w-3.5" />
+                        </IconButton>
+                        <IconButton title="重试（追加一轮新回答）" onClick={() => handleRetry(i)}>
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </IconButton>
+
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveToWiki(i)}
+                            disabled={!!msg.savedAt || savingIndex >= 0}
+                            title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
+                            className={
+                              msg.savedAt
+                                ? 'rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
+                                : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
+                            }
+                          >
+                            {msg.savedAt
+                              ? '✓ 已存入知识库'
+                              : savingIndex === i
+                                ? '存入中…'
+                                : '存入知识库'}
+                          </button>
+                        )}
+
+                        <span className="ml-1 text-[10px] text-neutral-300">
+                          {formatDate(msg.createdAt)}
+                        </span>
                       </div>
                     )}
                   </div>
