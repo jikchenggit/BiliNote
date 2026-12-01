@@ -19,6 +19,8 @@ import {
   FileText,
   FolderPlus,
   GripVertical,
+  Pencil,
+  RefreshCw,
   Trash,
   Trash2,
   Video,
@@ -26,6 +28,7 @@ import {
 import { Button } from '@/components/ui/button.tsx'
 import Fuse from 'fuse.js'
 import toast from 'react-hot-toast'
+import { renameChapterApi, replaceVideoApi } from '@/services/chapter.ts'
 
 const COURSE_BADGE_STYLES = [
   'bg-blue-600 text-white shadow-blue-200',
@@ -48,6 +51,7 @@ interface NoteHistoryProps {
 const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const tasks = useTaskStore(state => state.tasks)
   const removeTask = useTaskStore(state => state.removeTask)
+  const updateTaskContent = useTaskStore(state => state.updateTaskContent)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   const {
@@ -78,6 +82,99 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const [draggingChapter, setDraggingChapter] = useState<{ courseId: string; taskId: string } | null>(
     null,
   )
+  const [renamingTaskId, setRenamingTaskId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+
+  // 重命名章节：改显示名 + 同步重命名磁盘文件
+  const startRename = (task: any) => {
+    setRenamingTaskId(task.id)
+    setRenameValue(extractChapterName(task))
+  }
+
+  const confirmRename = async (task: any) => {
+    const newName = renameValue.trim()
+    if (!newName || newName === extractChapterName(task)) {
+      setRenamingTaskId(null)
+      return
+    }
+    try {
+      await renameChapterApi(task.id, newName)
+      // 本地同步：更新 audioMeta.title，让列表立即显示新名字
+      updateTaskContent(task.id, {
+        audioMeta: { ...task.audioMeta, title: newName },
+      } as any)
+      toast.success('已重命名')
+    } catch {
+      toast.error('重命名失败')
+    } finally {
+      setRenamingTaskId(null)
+    }
+  }
+
+  // 替换视频：上传新文件，只替换不重新生成
+  const handleReplaceVideo = (task: any) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'video/*'
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file) return
+      try {
+        const res = await replaceVideoApi(task.id, file)
+        // 更新 video_url
+        updateTaskContent(task.id, {
+          formData: { ...task.formData, video_url: res?.video_url || task.formData?.video_url },
+        } as any)
+        toast.success('视频已替换')
+      } catch {
+        toast.error('替换视频失败')
+      }
+    }
+    input.click()
+  }
+
+  // 批量上传课件（PDF）并按文件名前缀自动配对到章节
+  const handleBatchBindPdf = () => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.multiple = true
+    input.accept = '.pdf,.pptx,.md,.txt'
+    input.onchange = async () => {
+      const files = Array.from(input.files || [])
+      if (files.length === 0) return
+
+      const taskIds = tasks.map(t => t.id)
+      const pdfNames = files.map(f => f.name)
+
+      // 先把课件逐个上传到 wiki raw（ingest 接口支持多文件）
+      try {
+        const formData = new FormData()
+        files.forEach(f => formData.append('files', f))
+        const headers = useAuthStore.getState().getAuthHeaders()
+        const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+        const res = await fetch(`${base}/api/ext/wiki/ingest?course=${encodeURIComponent('kcsm')}`, {
+          method: 'POST',
+          headers,
+          body: formData,
+        })
+        if (!res.ok) {
+          toast.error('课件上传失败')
+          return
+        }
+        toast.success(`已上传 ${files.length} 个课件，正在自动配对...`)
+
+        // 调用批量配对接口
+        const { batchBindPdfApi } = await import('@/services/chapter.ts')
+        const bindRes = await batchBindPdfApi(taskIds, pdfNames)
+        const matched = bindRes?.matched?.length || 0
+        toast.success(`自动配对完成：成功 ${matched} 个，未匹配 ${(bindRes?.unmatched_tasks || []).length} 个`)
+      } catch (e) {
+        console.error('批量配对失败', e)
+        toast.error('批量配对失败，请检查课件是否已上传')
+      }
+    }
+    input.click()
+  }
 
   const fuse = useMemo(
     () =>
@@ -183,6 +280,17 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleBatchBindPdf}
+            title="批量上传课件（PDF）并按文件名自动配对到章节"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-primary/30 bg-primary-light px-2 py-1 text-xs font-medium text-primary hover:bg-primary-light/70"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>批量课件</span>
+          </button>
+        )}
         {isAdmin && (
           <button
             type="button"
@@ -452,9 +560,50 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                               {idx + 1}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="line-clamp-2 text-xs font-medium text-slate-800">
-                                {getChapterTitle(task)}
-                              </div>
+                              {renamingTaskId === task.id ? (
+                                <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                                  <input
+                                    autoFocus
+                                    value={renameValue}
+                                    onChange={e => setRenameValue(e.target.value)}
+                                    onKeyDown={e => {
+                                      if (e.key === 'Enter') confirmRename(task)
+                                      if (e.key === 'Escape') setRenamingTaskId(null)
+                                    }}
+                                    className="min-w-0 flex-1 rounded border border-primary/40 bg-white px-1.5 py-0.5 text-xs outline-none focus:ring-1 focus:ring-primary/30"
+                                  />
+                                  <button
+                                    onClick={() => confirmRename(task)}
+                                    className="shrink-0 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-primary/90"
+                                  >
+                                    确定
+                                  </button>
+                                  <button
+                                    onClick={() => setRenamingTaskId(null)}
+                                    className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="group/name flex items-center gap-1">
+                                  <div className="line-clamp-2 text-xs font-medium text-slate-800">
+                                    {getChapterTitle(task)}
+                                  </div>
+                                  {isAdmin && (
+                                    <button
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        startRename(task)
+                                      }}
+                                      title="重命名"
+                                      className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/name:opacity-100"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                               <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
                                 <span
                                   className={cn(
@@ -538,6 +687,19 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                   title="章节下移"
                                 >
                                   <ArrowDown className="h-3 w-3" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    handleReplaceVideo(task)
+                                  }}
+                                  className="h-5 w-5 p-0 text-slate-400 hover:text-blue-600"
+                                  title="替换视频（只替换文件，不重新生成）"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
                                 </Button>
                                 <Button
                                   type="button"

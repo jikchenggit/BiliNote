@@ -1,0 +1,272 @@
+"""
+章节管理：视频 ↔ 课件（PDF）的批量配对、替换视频、重命名显示名与实际文件。
+
+持久化：video_tasks 表的 display_name / pdf_filename 字段。
+文件存储：视频在 uploads_dir，课件（PDF）在 Wiki raw 目录。
+"""
+import os
+import re
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+
+from app.db.video_task_dao import (
+    get_task_by_task_id,
+    update_display_name,
+    update_pdf_filename,
+)
+from app.services.storage_config_manager import StorageConfigManager
+from app.services.wiki.store import get_wiki_store
+from app.utils.logger import get_logger
+from app.utils.response import ResponseWrapper as R
+
+logger = get_logger(__name__)
+
+router = APIRouter(prefix="/api/chapter", tags=["Chapter-Manage"])
+
+_storage_mgr = StorageConfigManager()
+
+
+# ── 工具函数 ──────────────────────────────────────────────────────────────
+
+
+def _uploads_dir() -> Path:
+    return Path(_storage_mgr.get_raw_config()["uploads_dir"])
+
+
+def _wiki_raw_dir(course: str = "kcsm") -> Path:
+    base = Path(_storage_mgr.get_raw_config()["wiki_store_dir"])
+    return get_wiki_store(base, course).raw_dir
+
+
+def _safe_filename(name: str) -> str:
+    """去掉路径分隔符与危险字符，保留中文/字母/数字/.-_()空格。"""
+    name = Path(name).name.strip()
+    name = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", name)
+    return name or "unnamed"
+
+
+def _strip_version(name: str) -> str:
+    """去掉文件名里的版本号（如 -V0.18、-v0.26、V0.18），用于视频/课件前缀匹配。"""
+    s = name
+    s = re.sub(r"[-_ ]?[vV]\d+(\.\d+)*$", "", s)
+    return s.strip(" -_")
+
+
+def _stem(name: str) -> str:
+    """取文件名主干（去扩展名）。"""
+    return Path(name).stem
+
+
+def match_pdf_for_video(video_name: str, pdf_names: List[str]) -> Optional[str]:
+    """按文件名前缀匹配，给一个视频找对应的 PDF。
+
+    匹配策略（从严格到宽松）：
+    1. 主干完全相同（去扩展名）
+    2. 主干去版本号后相同（视频 -V0.18 vs 课件 -V0.26）
+    3. 课件名以视频主干（去版本号）为前缀
+    """
+    video_stem = _stem(video_name)
+    video_stem_nv = _strip_version(video_stem)
+
+    for pdf in pdf_names:
+        pdf_stem = _stem(pdf)
+        if pdf_stem == video_stem:
+            return pdf
+    for pdf in pdf_names:
+        pdf_stem = _stem(pdf)
+        if _strip_version(pdf_stem) == video_stem_nv:
+            return pdf
+    for pdf in pdf_names:
+        pdf_stem = _stem(pdf)
+        if pdf_stem.startswith(video_stem_nv) or video_stem_nv.startswith(pdf_stem):
+            return pdf
+    return None
+
+
+# ── 请求模型 ──────────────────────────────────────────────────────────────
+
+
+class BindRequest(BaseModel):
+    task_id: str
+    pdf_filename: str
+
+
+class BatchBindRequest(BaseModel):
+    """批量绑定：task_id 列表 + 已上传到 raw 的 pdf 文件名列表，自动按前缀配对。"""
+    task_ids: List[str]
+    pdf_filenames: List[str]
+    course: str = "kcsm"
+
+
+class RenameRequest(BaseModel):
+    task_id: str
+    new_name: str  # 新的显示名（不含扩展名）
+
+
+# ── 接口 1：批量绑定视频 ↔ 课件 ───────────────────────────────────────────
+
+
+@router.post("/batch-bind")
+def batch_bind(req: BatchBindRequest):
+    """按文件名前缀，把 task_id 与 pdf 文件名自动一一配对。"""
+    try:
+        raw_dir = _wiki_raw_dir(req.course)
+        available = set(req.pdf_filenames)
+        # 额外把 raw 目录里真实存在的文件纳入候选（防止前端漏传）
+        available.update(p.name for p in raw_dir.glob("*") if p.is_file())
+
+        pdf_list = sorted(available)
+        matched = []
+        unmatched_tasks = []
+
+        for task_id in req.task_ids:
+            rec = get_task_by_task_id(task_id)
+            video_name = ""
+            # 视频名：优先用已有的 display_name，否则用 task_id（无法反推文件名时跳过）
+            if rec and rec.get("display_name"):
+                video_name = rec["display_name"]
+            else:
+                # 无 display_name 时，尝试从 uploads 目录反查（task 可能还没入库 video 名）
+                video_name = ""
+
+            if not video_name:
+                unmatched_tasks.append(task_id)
+                continue
+
+            pdf = match_pdf_for_video(video_name, pdf_list)
+            if pdf:
+                update_pdf_filename(task_id, pdf)
+                matched.append({"task_id": task_id, "pdf_filename": pdf})
+            else:
+                unmatched_tasks.append(task_id)
+
+        return R.success({
+            "matched": matched,
+            "unmatched_tasks": unmatched_tasks,
+            "total_matched": len(matched),
+        })
+    except Exception as e:
+        logger.error(f"batch-bind 失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/bind")
+def bind(req: BindRequest):
+    """单个章节绑定某个课件文件。"""
+    try:
+        ok = update_pdf_filename(req.task_id, req.pdf_filename)
+        if not ok:
+            return R.error(msg="任务不存在")
+        return R.success(msg="绑定成功")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── 接口 2：替换视频文件 ──────────────────────────────────────────────────
+
+
+@router.post("/replace-video")
+async def replace_video(
+    task_id: str = Form(...),
+    file: UploadFile = File(...),
+):
+    """上传新视频文件替换旧视频（只替换文件，不重新生成笔记）。
+
+    新文件以「原文件名」存到 uploads 目录，返回新的 video_url。
+    """
+    try:
+        rec = get_task_by_task_id(task_id)
+        if not rec:
+            raise HTTPException(status_code=404, detail="任务不存在")
+
+        safe_name = _safe_filename(file.filename or "")
+        uploads_dir = _uploads_dir()
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+
+        dest = uploads_dir / safe_name
+        with open(dest, "wb") as f:
+            f.write(await file.read())
+
+        video_url = f"/uploads/{safe_name}"
+        logger.info(f"替换视频: task_id={task_id} -> {video_url}")
+        return R.success({"task_id": task_id, "video_url": video_url, "filename": safe_name})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"replace-video 失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── 接口 3：重命名显示名 + 实际文件 ───────────────────────────────────────
+
+
+@router.post("/rename")
+def rename(req: RenameRequest):
+    """重命名章节显示名，并同步重命名磁盘上的视频与课件文件。"""
+    try:
+        rec = get_task_by_task_id(req.task_id)
+        if not rec:
+            raise HTTPException(status_code=404, detail="任务不存在")
+
+        new_name = _safe_filename(req.new_name)
+        if not new_name:
+            raise HTTPException(status_code=400, detail="新名称不能为空")
+
+        renamed_files = []
+
+        # 1. 更新显示名
+        update_display_name(req.task_id, new_name)
+
+        # 2. 重命名课件 PDF 文件（raw 目录）
+        old_pdf = rec.get("pdf_filename")
+        if old_pdf:
+            raw_dir = _wiki_raw_dir()
+            old_pdf_path = raw_dir / old_pdf
+            if old_pdf_path.exists():
+                ext = old_pdf_path.suffix
+                new_pdf_name = f"{new_name}{ext}"
+                new_pdf_path = raw_dir / new_pdf_name
+                if new_pdf_path != old_pdf_path:
+                    old_pdf_path.rename(new_pdf_path)
+                    update_pdf_filename(req.task_id, new_pdf_name)
+                    renamed_files.append({"from": old_pdf, "to": new_pdf_name})
+
+        # 3. 重命名视频文件（uploads 目录）
+        # 视频名无法直接从 task 反推，但 display_name 通常来自视频文件名。
+        # 这里尝试用旧 display_name 匹配 uploads 里同名的视频文件。
+        old_display = rec.get("display_name") or ""
+        if old_display and old_display != new_name:
+            uploads_dir = _uploads_dir()
+            for ext in (".mp4", ".webm", ".ogg", ".mov", ".mkv"):
+                old_video_path = uploads_dir / f"{old_display}{ext}"
+                if old_video_path.exists():
+                    new_video_path = uploads_dir / f"{new_name}{ext}"
+                    old_video_path.rename(new_video_path)
+                    renamed_files.append({"from": old_video_path.name, "to": new_video_path.name})
+                    break
+
+        return R.success({
+            "task_id": req.task_id,
+            "display_name": new_name,
+            "renamed_files": renamed_files,
+        })
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"rename 失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── 查询章节元信息 ────────────────────────────────────────────────────────
+
+
+@router.get("/{task_id}")
+def get_chapter(task_id: str):
+    """查询章节的显示名与 PDF 绑定。"""
+    rec = get_task_by_task_id(task_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return R.success(rec)

@@ -42,6 +42,64 @@ def get_task_by_video(video_id: str, platform: str):
         db.close()
 
 
+# 按 task_id 查询记录
+def get_task_by_task_id(task_id: str):
+    db = next(get_db())
+    try:
+        task = db.query(VideoTask).filter_by(task_id=task_id).first()
+        if not task:
+            return None
+        return {
+            "id": task.id,
+            "video_id": task.video_id,
+            "platform": task.platform,
+            "task_id": task.task_id,
+            "display_name": task.display_name,
+            "pdf_filename": task.pdf_filename,
+        }
+    except Exception as e:
+        logger.error(f"Failed to get task by task_id: {e}")
+        return None
+    finally:
+        db.close()
+
+
+# 更新显示名
+def update_display_name(task_id: str, display_name: str):
+    db = next(get_db())
+    try:
+        task = db.query(VideoTask).filter_by(task_id=task_id).first()
+        if not task:
+            return False
+        task.display_name = display_name
+        db.commit()
+        logger.info(f"Display name updated for task_id: {task_id} -> {display_name}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to update display name: {e}")
+        return False
+    finally:
+        db.close()
+
+
+# 绑定/更新 PDF 课件文件名
+def update_pdf_filename(task_id: str, pdf_filename: str):
+    db = next(get_db())
+    try:
+        task = db.query(VideoTask).filter_by(task_id=task_id).first()
+        if not task:
+            return False
+        task.pdf_filename = pdf_filename
+        db.commit()
+        logger.info(f"PDF bound for task_id: {task_id} -> {pdf_filename}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to update pdf filename: {e}")
+        return False
+    finally:
+        db.close()
+
+
 # 删除任务
 def delete_task_by_video(video_id: str, platform: str):
     db = next(get_db())
