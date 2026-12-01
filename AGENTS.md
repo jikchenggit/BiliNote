@@ -10,6 +10,8 @@
 - **代码位置**：`backend/app/services/wiki/`（`frontmatter` / `slug` / `terms` / `graph` / `store` / `prompts` / `llm` / `ingest` / `query` / `lint`），路由层 `backend/app/routers/wiki_ext.py` 只做参数解析与鉴权，业务逻辑一律下沉到 service。
 - **零嵌入**：不使用 embedding/向量库；`[[双链]]` 本身就是知识图谱，检索走 BM25F（`terms.py`）+ Monte Carlo PPR（`graph.py`）。
 - **目录结构**：原始课件只读存放在 `raw/`；生成内容分目录存放于 `wiki/{entities,concepts,sources,contradictions,pages}`，另有 `wiki/{index.md,log.md,schema/config.md}`。
+- **旧词条迁移**：历史 `wiki/pages/*.md`（旧版平铺写入）通过 `POST /api/ext/wiki/migrate-pages`（管理员）按类型归位到 `entities/` `concepts/` `sources/`：frontmatter `type` 优先，其次 LLM 批量分类，最后保守归为概念；**只移动不删除**，目标同名已存在则跳过，`[[pages/x]]` 双链自动改写，迁移后重建 index 并写 log。前端在存在 `pages/` 词条时显示「整理旧词条」按钮。
+- **编排规范可编辑**：`GET /api/ext/wiki/schema` 全员可读，`PUT /api/ext/wiki/schema` 与 `POST /api/ext/wiki/schema/reset` 仅管理员；内容原样落盘（上限 256 KB），每次摄入/合并/问答/巡检都会把它注入系统提示词。
 - **index.md 行格式**（必须与插件正则严格一致，否则解析失败）：
   `- [[entities/slug|标题]] \`aliases: A, B\` \`source: slug\` - 摘要`
   行内**不得**插入其它反引号标记（如 `reviewed`），否则 `parse_index_pages` 匹配不到。

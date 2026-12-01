@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings2,
   Sparkles,
   Upload,
   FilePlus2,
@@ -51,6 +52,7 @@ interface KarpathyWikiTabProps {
 type ActiveView =
   | { kind: 'index' }
   | { kind: 'log' }
+  | { kind: 'schema' }
   | { kind: 'page'; slug: string }
   | { kind: 'raw'; filename: string }
   | {
@@ -297,6 +299,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   })
   const [activeView, setActiveView] = useState<ActiveView>({ kind: 'index' })
   const [pageContent, setPageContent] = useState<string>('')
+  const [schemaText, setSchemaText] = useState<string>('')
+  const [schemaDraft, setSchemaDraft] = useState<string>('')
+  const [schemaEditing, setSchemaEditing] = useState(false)
+  const [schemaSaving, setSchemaSaving] = useState(false)
   const [historyStack, setHistoryStack] = useState<ActiveView[]>([{ kind: 'index' }])
   const [historyIdx, setHistoryIdx] = useState(0)
 
@@ -680,6 +686,73 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     pushView({ kind })
   }
 
+  /** 读取编排规范 schema/config.md（所有登录用户可读） */
+  const loadSchema = async () => {
+    if (!isFull) setSidebarOpen(false)
+    setSchemaEditing(false)
+    try {
+      const res = await fetch(`/api/ext/wiki/schema?${courseQs}`)
+      const d = await res.json()
+      const text = res.ok ? String(d.content || '') : `读取编排规范失败：${d.detail || res.statusText}`
+      setSchemaText(text)
+      setSchemaDraft(text)
+    } catch (e) {
+      const msg = `读取编排规范失败：${e instanceof Error ? e.message : String(e)}`
+      setSchemaText(msg)
+      setSchemaDraft(msg)
+    }
+    pushView({ kind: 'schema' })
+  }
+
+  /** 保存编排规范（管理员） */
+  const saveSchema = async () => {
+    if (schemaSaving) return
+    setSchemaSaving(true)
+    try {
+      const res = await fetch('/api/ext/wiki/schema', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({ content: schemaDraft, course: courseName }),
+      })
+      const d = await res.json()
+      if (!res.ok) {
+        alert(`保存失败：${d.detail || res.statusText}`)
+        return
+      }
+      setSchemaText(String(d.content || schemaDraft))
+      setSchemaDraft(String(d.content || schemaDraft))
+      setSchemaEditing(false)
+    } catch (e) {
+      alert(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setSchemaSaving(false)
+    }
+  }
+
+  /** 恢复内置默认编排规范（管理员） */
+  const resetSchema = async () => {
+    if (!window.confirm('确定把编排规范恢复为内置默认模板吗？当前修改会丢失。')) return
+    setSchemaSaving(true)
+    try {
+      const res = await fetch(`/api/ext/wiki/schema/reset?${courseQs}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
+      const d = await res.json()
+      if (!res.ok) {
+        alert(`恢复失败：${d.detail || res.statusText}`)
+        return
+      }
+      setSchemaText(String(d.content || ''))
+      setSchemaDraft(String(d.content || ''))
+      setSchemaEditing(false)
+    } catch (e) {
+      alert(`恢复失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setSchemaSaving(false)
+    }
+  }
+
   const handleRegenerateIndex = async () => {
     setBusy(true)
     try {
@@ -690,6 +763,47 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       if (res.ok) {
         await openView('index')
       }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 把历史 pages/ 词条按类型归位到 entities/ concepts/ sources/ */
+  const handleMigrateLegacy = async () => {
+    const legacyCount = overview.counts?.legacy || 0
+    if (
+      !window.confirm(
+        `将把 ${legacyCount} 篇历史词条（当前都在 pages/ 目录）按「实体 / 概念 / 来源」` +
+          `重新归类到 entities/ concepts/ sources/，并自动补全 frontmatter 与双链。\n\n` +
+          `文件只移动不删除；目标同名文件存在时会跳过并在结果里列出。是否继续？`,
+      )
+    ) {
+      return
+    }
+    setBusy(true)
+    try {
+      const res = await fetch('/api/ext/wiki/migrate-pages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          provider_id: providerId,
+          model_name: modelName,
+          course: courseName,
+        }),
+      })
+      const d = await res.json()
+      if (!res.ok) {
+        alert(`整理失败：${d.detail || res.statusText}`)
+        return
+      }
+      await fetchOverview()
+      await openView('log')
+      const conflictNote = d.conflicts?.length
+        ? `\n有 ${d.conflicts.length} 处因目标已存在被跳过（见日志）。`
+        : ''
+      alert(`已归位 ${d.moved_count || 0} 篇词条。${conflictNote}`)
+    } catch (e) {
+      alert(`整理失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setBusy(false)
     }
@@ -838,6 +952,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const rawDisplayMd = useMemo(() => {
     if (activeView.kind === 'index') return overview.index || '## 课程自演进知识图谱总目录 (index.md)\n\n暂无词条，请上传课件或并入章节笔记。'
     if (activeView.kind === 'log') return overview.log || '## 知识库演进审计账本 (log.md)\n\n暂无演进记录。'
+    // schema 用独立的编辑器/只读视图渲染，不走 Markdown 文章分支
+    if (activeView.kind === 'schema') return ''
     if (activeView.kind === 'page' || activeView.kind === 'raw') return pageContent
     if (activeView.kind === 'qa') {
       // 检索通道标签 + 未命中词条时的核验提示（与 obsidian-llm-wiki 的 verify-vault 横幅一致）
@@ -858,6 +974,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const breadcrumbText = useMemo(() => {
     if (activeView.kind === 'index') return 'wiki / index.md'
     if (activeView.kind === 'log') return 'wiki / log.md'
+    if (activeView.kind === 'schema') return 'wiki / schema / config.md'
     if (activeView.kind === 'page') {
       const target = activeView.slug
       return target.includes('/') ? `wiki / ${target}.md` : `wiki / pages / ${target}.md`
@@ -1026,6 +1143,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               >
                 <History className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                 <span className="truncate">演进日志 (log.md)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => loadSchema()}
+                title="课程编排规范：每次摄入/合并/问答/巡检都会注入大模型系统提示词"
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                  activeView.kind === 'schema'
+                    ? 'bg-violet-100 font-semibold text-violet-800'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                <Settings2 className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                <span className="truncate">编排规范 (schema)</span>
               </button>
             </div>
 
@@ -1271,6 +1402,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             </button>
           )}
 
+          {/* 历史词条归位：仅在存在 pages/ 词条时出现 */}
+          {isAdmin && (overview.counts?.legacy || 0) > 0 && (
+            <button
+              type="button"
+              onClick={handleMigrateLegacy}
+              disabled={busy}
+              title="把历史 pages/ 词条按实体/概念/来源重新归类，侧边栏即可显示分层目录"
+              className="flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 py-1 font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-40"
+            >
+              <FolderOpen className="h-3 w-3" />
+              <span>整理旧词条 ({overview.counts?.legacy || 0})</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => fetchOverview()}
@@ -1367,6 +1512,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               </li>
               <li>
                 <b>笔记入库</b>：把当前视频生成的笔记正文提炼为 <code className="rounded bg-white px-1">[[双链]]</code> 词条存入 Wiki，没有 PDF 的章节也能沉淀知识。
+              </li>
+              <li>
+                <b>整理旧词条</b>：若左侧只看到一个「历史词条 pages」分组，说明这些是旧版平铺写入的词条；点一次即可按「实体 / 概念 / 来源」重新归位，侧边栏随即变成分层目录。
               </li>
               <li>
                 <b>🎯 跟随</b>：开启后播放视频时，讲到对应知识点会自动打开关联 Wiki 词条；点击正文紫色 <code className="rounded bg-white px-1">[[词条]]</code> 可像 Obsidian 一样自由跳转。
@@ -1613,6 +1761,86 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     )
                   })}
                 </div>
+              )}
+            </div>
+          </div>
+        ) : activeView.kind === 'schema' ? (
+          <div className="flex-1 overflow-y-auto bg-slate-50/50 px-4 py-4">
+            <div className={isFull ? 'mx-auto max-w-3xl' : 'w-full'}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                <div>
+                  <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
+                    <Settings2 className="h-4 w-4 text-sky-600" />
+                    <span>课程编排规范 (schema/config.md)</span>
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    这份规范会在每次摄入 / 合并 / 问答 / 巡检时注入大模型系统提示词，修改后立刻影响之后的编译结果。
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isAdmin && !schemaEditing && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setSchemaEditing(true)}
+                        className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-100"
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetSchema}
+                        disabled={schemaSaving}
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                      >
+                        恢复默认
+                      </button>
+                    </>
+                  )}
+                  {isAdmin && schemaEditing && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSchemaDraft(schemaText)
+                          setSchemaEditing(false)
+                        }}
+                        disabled={schemaSaving}
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={saveSchema}
+                        disabled={schemaSaving}
+                        className="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-700 disabled:opacity-40"
+                      >
+                        {schemaSaving ? '保存中...' : '保存'}
+                      </button>
+                    </>
+                  )}
+                  {!isAdmin && (
+                    <span className="rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-500">
+                      只读（仅管理员可编辑）
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {schemaEditing ? (
+                <textarea
+                  value={schemaDraft}
+                  onChange={e => setSchemaDraft(e.target.value)}
+                  spellCheck={false}
+                  className="h-[calc(100vh-15rem)] min-h-[420px] w-full resize-y rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-6 text-slate-800 outline-none focus:border-sky-400"
+                />
+              ) : (
+                <article className="text-sm">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+                    {transformWikilinks(schemaText || '（暂无编排规范）')}
+                  </ReactMarkdown>
+                </article>
               )}
             </div>
           </div>

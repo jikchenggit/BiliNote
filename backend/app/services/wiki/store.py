@@ -116,6 +116,40 @@ def load_schema(store: Path, course: str = "kcsm") -> str:
     return schema_file.read_text(encoding="utf-8")
 
 
+# schema/config.md 的体积上限：它是注入提示词的规范文档，不该是大文件。
+SCHEMA_MAX_BYTES = 256 * 1024
+
+
+def save_schema(store: Path, content: str, course: str = "kcsm") -> Path:
+    """
+    写回 `wiki/schema/config.md`（管理员编辑入口）。
+
+    只做两件事：体积校验 + 原子写入。内容原样保存，不做任何"纠正"——
+    这是管理员的编排规范，系统只负责注入提示词。
+    """
+    schema_dir = store / "wiki" / "schema"
+    schema_dir.mkdir(parents=True, exist_ok=True)
+    schema_file = schema_dir / "config.md"
+    text = content or ""
+    encoded = text.encode("utf-8")
+    if len(encoded) > SCHEMA_MAX_BYTES:
+        raise ValueError(
+            f"编排规范过大（{len(encoded) // 1024} KB），上限 {SCHEMA_MAX_BYTES // 1024} KB"
+        )
+    # 先写临时文件再替换，避免写一半被读到
+    tmp_file = schema_file.with_suffix(".md.tmp")
+    tmp_file.write_text(text, encoding="utf-8")
+    tmp_file.replace(schema_file)
+    return schema_file
+
+
+def reset_schema(store: Path, course: str = "kcsm") -> Path:
+    """恢复为内置默认编排规范。"""
+    schema_file = store / "wiki" / "schema" / "config.md"
+    schema_file.unlink(missing_ok=True)
+    return ensure_default_schema(store, course)
+
+
 def get_wiki_store(base_dir: Path, course: str = "kcsm") -> WikiStorePaths:
     """Resolve course-scoped Wiki directory layout (default `kcsm` uses root for full backward compat)."""
     norm_course = (course or "").strip()

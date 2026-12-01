@@ -47,6 +47,7 @@ from app.services.ai_roles_manager import AIRolesConfigManager
 from app.services.wiki import graph as wiki_graph
 from app.services.wiki import ingest as wiki_ingest
 from app.services.wiki import lint as wiki_lint
+from app.services.wiki import migrate as wiki_migrate
 from app.services.wiki import prompts as wiki_prompts
 from app.services.wiki import query as wiki_query
 from app.services.wiki import store as wiki_store
@@ -413,6 +414,19 @@ class WikiNoteIngestReq(BaseModel):
     course: str = "kcsm"
 
 
+class WikiMigrateReq(BaseModel):
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+    course: str = "kcsm"
+    # 只生成迁移计划、不改动文件（用于先看一眼会怎么分）
+    dry_run: bool = False
+
+
+class WikiSchemaReq(BaseModel):
+    content: str = ""
+    course: str = "kcsm"
+
+
 @router.post("/wiki/ingest")
 async def upload_courseware(
     bg: BackgroundTasks,
@@ -674,6 +688,127 @@ def regenerate_index(
         "raw_count": counts["raw_files"],
         "counts": counts,
     }
+
+
+@router.post("/wiki/migrate-pages")
+def migrate_legacy_pages(
+    req: WikiMigrateReq,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """
+    把历史 `wiki/pages/*.md` 按类型归位到 entities/ concepts/ sources/。
+
+    旧版实现把所有词条平铺写在 `pages/`，导致侧边栏只能显示一个扁平分组。
+    该接口先分类（frontmatter type → LLM 判定 → 保守归概念），再移动文件、
+    补齐 frontmatter、改写 `[[pages/x]]` 双链，最后重建索引并写审计日志。
+    """
+    paths = _wiki_paths(req.course)
+    schema_text = load_schema(paths.store, req.course)
+
+    gateway = None
+    model = ""
+    try:
+        gateway, model = _gateway(req.provider_id, req.model_name, role="compile")
+    except HTTPException:
+        # 没有可用模型也能迁移：有 type 的按 type，其余保守归为概念
+        gateway = None
+
+    plan = wiki_migrate.plan_legacy_migration(
+        paths.store, gateway, schema_text=schema_text
+    )
+    planned_payload = [
+        {
+            "path": item.rel_path,
+            "target": item.target_rel_path,
+            "type": item.target_type,
+            "title": item.title,
+            "reason": item.reason,
+        }
+        for item in plan
+    ]
+
+    if req.dry_run:
+        return {
+            "dry_run": True,
+            "planned": planned_payload,
+            "planned_count": len(planned_payload),
+            "model": model,
+        }
+
+    with wiki_lock:
+        result = wiki_migrate.apply_legacy_migration(
+            paths.store, plan, course=req.course
+        )
+
+    return {
+        "dry_run": False,
+        "planned": planned_payload,
+        "planned_count": len(planned_payload),
+        "moved": result.moved,
+        "moved_count": len(result.moved),
+        "skipped": result.skipped,
+        "conflicts": result.conflicts,
+        "model": model,
+    }
+
+
+@router.get("/wiki/schema")
+def get_wiki_schema(course: str = Query(default="kcsm")):
+    """
+    读取课程编排规范 `wiki/schema/config.md`。
+
+    该文件会在每次摄入 / 合并 / 问答 / 巡检时注入大模型系统提示词，
+    管理员可据此定制本课程的实体概念分类策略。所有登录用户可读。
+    """
+    paths = _wiki_paths(course)
+    content = load_schema(paths.store, course)
+    return {
+        "path": "schema/config.md",
+        "content": content,
+        "max_bytes": wiki_store.SCHEMA_MAX_BYTES,
+    }
+
+
+@router.put("/wiki/schema")
+def put_wiki_schema(
+    req: WikiSchemaReq,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """保存编排规范（管理员）。内容原样落盘，不做任何改写。"""
+    paths = _wiki_paths(course=req.course)
+    try:
+        wiki_store.save_schema(paths.store, req.content, req.course)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    wiki_store.append_log_entry(
+        paths.store,
+        op="SCHEMA",
+        title="更新编排规范",
+        summary=f"管理员更新了 schema/config.md（{len(req.content)} 字符）",
+    )
+    return {
+        "saved": True,
+        "path": "schema/config.md",
+        "content": load_schema(paths.store, req.course),
+    }
+
+
+@router.post("/wiki/schema/reset")
+def reset_wiki_schema(
+    course: str = Query(default="kcsm"),
+    _admin: dict = Depends(require_admin_dep),
+):
+    """恢复内置默认编排规范（管理员）。"""
+    paths = _wiki_paths(course)
+    wiki_store.reset_schema(paths.store, course)
+    content = load_schema(paths.store, course)
+    wiki_store.append_log_entry(
+        paths.store,
+        op="SCHEMA",
+        title="恢复默认编排规范",
+        summary="管理员把 schema/config.md 恢复为内置默认模板",
+    )
+    return {"reset": True, "path": "schema/config.md", "content": content}
 
 
 @router.get("/wiki/export-zip")

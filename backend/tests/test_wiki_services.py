@@ -400,6 +400,44 @@ def test_resolve_page_file_finds_by_folder_path_and_alias(tmp_path: Path):
     assert wstore.resolve_page_file(store, "../../etc/passwd") == (None, None)
 
 
+# ── 编排规范 schema/config.md ──────────────────────────────────────────────
+
+def test_schema_default_template_exists_and_is_readable(tmp_path: Path):
+    store = tmp_path / "store"
+    wstore.get_wiki_store(store, "kcsm")
+    text = wstore.load_schema(store, "kcsm")
+    assert "编排规范" in text
+    assert "实体" in text and "概念" in text
+
+
+def test_save_schema_round_trips(tmp_path: Path):
+    store = tmp_path / "store"
+    wstore.get_wiki_store(store, "kcsm")
+    custom = "# 自定义规范\n\n- 只提取命令与参数\n"
+    wstore.save_schema(store, custom, "kcsm")
+    assert wstore.load_schema(store, "kcsm") == custom
+
+
+def test_save_schema_rejects_oversized_content(tmp_path: Path):
+    store = tmp_path / "store"
+    wstore.get_wiki_store(store, "kcsm")
+    oversized = "x" * (wstore.SCHEMA_MAX_BYTES + 1)
+    with pytest.raises(ValueError):
+        wstore.save_schema(store, oversized, "kcsm")
+
+
+def test_reset_schema_restores_default(tmp_path: Path):
+    store = tmp_path / "store"
+    wstore.get_wiki_store(store, "kcsm")
+    wstore.save_schema(store, "# 临时规范\n", "kcsm")
+    assert wstore.load_schema(store, "kcsm") == "# 临时规范\n"
+
+    wstore.reset_schema(store, "kcsm")
+    restored = wstore.load_schema(store, "kcsm")
+    assert "编排规范" in restored
+    assert restored != "# 临时规范\n"
+
+
 # ── LLM 网关 ────────────────────────────────────────────────────────────────
 
 def test_parse_json_response_handles_fences_and_thinking():

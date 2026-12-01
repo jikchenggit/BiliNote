@@ -54,6 +54,9 @@ ADMIN_WRITE_PATHS = [
     ("/api/ext/wiki/regenerate-index", "POST"),
     ("/api/ext/wiki/lint", "POST"),
     ("/api/ext/wiki/raw/{filename}", "DELETE"),
+    ("/api/ext/wiki/migrate-pages", "POST"),
+    ("/api/ext/wiki/schema", "PUT"),
+    ("/api/ext/wiki/schema/reset", "POST"),
 ]
 
 READ_PATHS = [
@@ -67,6 +70,7 @@ READ_PATHS = [
     ("/api/ext/wiki/query", "POST"),
     ("/api/ext/wiki/lint/report", "GET"),
     ("/api/ext/wiki/graph", "GET"),
+    ("/api/ext/wiki/schema", "GET"),
 ]
 
 
@@ -128,3 +132,67 @@ def test_admin_guard_allows_admin(monkeypatch):
     res = client.get("/probe", headers={"Authorization": "Bearer tok"})
     assert res.status_code == 200
     assert res.json() == {"ok": True}
+
+
+# ── 编排规范 schema 接口（端到端）──────────────────────────────────────────
+
+def _app_client(tmp_path, monkeypatch, role: str = "admin") -> TestClient:
+    from app.routers import wiki_ext
+
+    monkeypatch.setattr(
+        wiki_ext._storage_mgr,
+        "get_raw_config",
+        lambda: {"wiki_store_dir": str(tmp_path / "wiki_store")},
+    )
+    monkeypatch.setitem(sys.modules, "app.routers.auth_comments", _make_stub_auth(role))
+    app = FastAPI()
+    app.include_router(wiki_ext.router)
+    return TestClient(app)
+
+
+def test_schema_endpoint_read_write_reset(tmp_path, monkeypatch):
+    client = _app_client(tmp_path, monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer tok"}
+
+    # 默认模板可读
+    res = client.get("/api/ext/wiki/schema", params={"course": "kcsm"})
+    assert res.status_code == 200
+    assert "编排规范" in res.json()["content"]
+
+    # 管理员保存
+    res = client.put(
+        "/api/ext/wiki/schema",
+        json={"content": "# 自定义规范\n\n- 只提取命令\n", "course": "kcsm"},
+        headers=auth,
+    )
+    assert res.status_code == 200
+    assert res.json()["saved"] is True
+    assert "只提取命令" in res.json()["content"]
+
+    # 读回就是刚写的
+    res = client.get("/api/ext/wiki/schema", params={"course": "kcsm"})
+    assert "只提取命令" in res.json()["content"]
+
+    # 恢复默认
+    res = client.post("/api/ext/wiki/schema/reset", params={"course": "kcsm"}, headers=auth)
+    assert res.status_code == 200
+    assert res.json()["reset"] is True
+    assert "编排规范" in res.json()["content"]
+    assert "只提取命令" not in res.json()["content"]
+
+
+def test_schema_write_rejects_student(tmp_path, monkeypatch):
+    client = _app_client(tmp_path, monkeypatch, role="student")
+    res = client.put(
+        "/api/ext/wiki/schema",
+        json={"content": "# x", "course": "kcsm"},
+        headers={"Authorization": "Bearer tok"},
+    )
+    assert res.status_code == 403
+
+
+def test_schema_read_allowed_for_student(tmp_path, monkeypatch):
+    client = _app_client(tmp_path, monkeypatch, role="student")
+    res = client.get("/api/ext/wiki/schema", params={"course": "kcsm"})
+    assert res.status_code == 200
+    assert "编排规范" in res.json()["content"]
