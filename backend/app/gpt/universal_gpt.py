@@ -230,6 +230,16 @@ class UniversalGPT(GPT):
             raise last_exc
         raise RuntimeError("chat completion failed without exception")
 
+    @staticmethod
+    def _content_of(response) -> str:
+        """取响应正文；空正文显式报错，不让空串流进笔记变成「未生成有效笔记内容」。"""
+        content = response.choices[0].message.content
+        if not content or not content.strip():
+            raise RuntimeError(
+                "大模型返回空正文（推理模型可能思考耗尽输出预算），请重试或换用非推理模型"
+            )
+        return content.strip()
+
     def _merge_partials(self, partials: list, checkpoint_key: str | None, source_signature: str | None) -> str:
         def build_messages(texts, *_args, **_kwargs):
             return self._build_merge_messages(texts)
@@ -253,7 +263,7 @@ class UniversalGPT(GPT):
                         self._save_checkpoint(checkpoint_key, source_signature, current_partials, "merge")
                     raise
 
-                new_partials.append(response.choices[0].message.content.strip())
+                new_partials.append(self._content_of(response))
 
                 if checkpoint_key and source_signature:
                     remaining_partials = []
@@ -325,7 +335,7 @@ class UniversalGPT(GPT):
                     self._save_checkpoint(checkpoint_key, source_signature, partials, "summarize")
                 raise
 
-            partials.append(response.choices[0].message.content.strip())
+            partials.append(self._content_of(response))
             if checkpoint_key and source_signature:
                 self._save_checkpoint(checkpoint_key, source_signature, partials, "summarize")
 

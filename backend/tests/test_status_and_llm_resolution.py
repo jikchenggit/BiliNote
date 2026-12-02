@@ -161,3 +161,47 @@ def _test_client(note_router):
     app = FastAPI()
     app.include_router(note_router.router, prefix="/api")
     return TestClient(app)
+
+
+# ── 3. 失败消息不被通用文案覆盖 + 空正文显式报错 ────────────────────────
+
+def _run_worker_with_empty_note(note_router, monkeypatch):
+    class _FakeGen:
+        def generate(self, **_kw):
+            return None
+
+    monkeypatch.setattr(note_router, "NoteGenerator", _FakeGen)
+    note_router._run_note_task_worker(
+        "t-empty", "local.mp4", "local", None,
+        model_name="m", provider_id="p",
+    )
+
+
+def test_worker_preserves_real_error_message(note_status, monkeypatch):
+    # generate() 异常时服务层已写真因，路由层不能用通用消息覆盖
+    note_router, tmp_path = note_status
+    note_router._write_task_status("t-empty", note_router.TaskStatus.FAILED, message="音频下载失败：源文件不存在")
+    _run_worker_with_empty_note(note_router, monkeypatch)
+    data = json.loads((tmp_path / "t-empty.status.json").read_text(encoding="utf-8"))
+    assert data["status"] == "FAILED"
+    assert data["message"] == "音频下载失败：源文件不存在"
+
+
+def test_worker_falls_back_to_generic_message(note_status, monkeypatch):
+    note_router, tmp_path = note_status
+    _run_worker_with_empty_note(note_router, monkeypatch)
+    data = json.loads((tmp_path / "t-empty.status.json").read_text(encoding="utf-8"))
+    assert data["message"] == "未生成有效笔记内容，请重试"
+
+
+def test_universal_gpt_empty_content_raises():
+    from app.gpt.universal_gpt import UniversalGPT
+
+    resp = type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": ""})()})()]})()
+    with pytest.raises(RuntimeError, match="空正文"):
+        UniversalGPT._content_of(resp)
+    resp_none = type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": None})()})()]})()
+    with pytest.raises(RuntimeError, match="空正文"):
+        UniversalGPT._content_of(resp_none)
+    resp_ok = type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": "  # 笔记  "})()})()]})()
+    assert UniversalGPT._content_of(resp_ok) == "# 笔记"

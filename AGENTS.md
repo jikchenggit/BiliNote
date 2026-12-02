@@ -61,6 +61,7 @@
   `.github/workflows/backend-check.yml` 会用 3.10 跑 `compileall` 兜底，提交前本地可用 `uv run --python 3.10 --no-project python -m compileall -q app tests main.py` 自查。
 - **包管理使用 `uv`**：依赖统一维护在 `backend/pyproject.toml` 与 `backend/uv.lock`（保持 `"setuptools<81"` 以兼容 `ctranslate2` 的 `pkg_resources`），不要恢复 `requirements.txt`。
 - **轻量状态接口禁止实例化 `NoteGenerator()`**：暂停/恢复/状态写入等轻量接口必须直接读写 `{task_id}.status.json`，避免触发 `WhisperTranscriber` 重型模型加载。
+- **笔记链路日志与失败消息**：`app/services/note.py` 的 logger 必须用 `get_logger`（带 app.log 文件 handler）；原生 `logging.getLogger` 无 handler 时 INFO 丢弃、WARNING 只去 stderr，重启后真因日志丢失。`routers/note.py::_run_note_task_worker` 在 `generate()` 返回 None 时必须保留状态文件里服务层已写的真实错误，不得用「未生成有效笔记内容」覆盖；`universal_gpt._content_of` 对空正文显式报错。
 - **中文文件名响应头**：`FileResponse` / `StreamingResponse` 的 `Content-Disposition` 必须使用 RFC 5987 编码 `filename*=UTF-8''{quote(name)}`，避免 `latin-1` `UnicodeEncodeError`。
 - **内置供应商幂等初始化**：`seed_default_providers()` 按 `id` 增量补齐缺失的内置供应商，避免已有数据库升级后漏掉新厂商。
 - **GPU 检测兜底**：检测 CUDA 可用性时保留 `ctranslate2.get_cuda_device_count() > 0` 兜底，防止未装可选 `torch` 时误报不可用。

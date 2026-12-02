@@ -215,8 +215,16 @@ def _run_note_task_worker(
         logger.info(f"Note generated: {task_id}")
         if not note or not note.markdown:
             logger.warning(f"任务 {task_id} 执行失败，跳过保存")
+            # generate() 异常时已把真实错误写进状态文件，这里不能用通用消息覆盖，
+            # 否则用户只看到「未生成有效笔记内容」而永远不知道真因。
+            existing = _safe_read_json(os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json"))
+            real_msg = existing.get("message") if isinstance(existing, dict) else None
             # 不写终态的话，断点会一直被下一次启动当成「未完成」反复重跑
-            _write_task_status(task_id, TaskStatus.FAILED, message="未生成有效笔记内容，请重试")
+            _write_task_status(
+                task_id,
+                TaskStatus.FAILED,
+                message=real_msg or "未生成有效笔记内容，请重试",
+            )
             _remove_video_task_meta(task_id)
             return
         save_note_to_file(task_id, note)
