@@ -221,6 +221,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     [isAdmin],
   )
   const pausableTasks = useMemo(() => filteredTasks.filter(isPausable), [filteredTasks, isPausable])
+  const failedTasks = useMemo(
+    () => filteredTasks.filter(t => t.status === 'failed'),
+    [filteredTasks],
+  )
   const selectedTargets = useMemo(
     () => pausableTasks.filter(t => selectedIds.has(t.id)),
     [pausableTasks, selectedIds],
@@ -286,6 +290,35 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       }
       if (failed > 0) toast.error(`${failed} 个任务操作失败，请刷新后重试`)
       setSelectedIds(new Set())
+      fetchCenterTasks()
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  // 一键清理当前分类的失败记录（源文件已删除等历史残留）。
+  // dismiss 后端已落盘，清理后重启服务不会复活。
+  const handleClearFailed = async () => {
+    if (!failedTasks.length || bulkBusy) return
+    const ok = window.confirm(
+      `确认清除当前分类 ${failedTasks.length} 条失败记录？\n仅移除任务中心记录，不会删除已生成的笔记与课件。`,
+    )
+    if (!ok) return
+    setBulkBusy(true)
+    try {
+      const results = await Promise.allSettled(
+        failedTasks.map(async t => {
+          const res = await fetch(
+            `${apiBase}/api/tasks/center/${encodeURIComponent(t.id)}/dismiss`,
+            { method: 'POST', headers: useAuthStore.getState().getAuthHeaders() },
+          )
+          if (!res.ok) throw new Error('dismiss failed')
+        }),
+      )
+      const failed = results.filter(r => r.status === 'rejected').length
+      const okCount = failedTasks.length - failed
+      if (okCount > 0) toast.success(`已清除 ${okCount} 条失败记录`)
+      if (failed > 0) toast.error(`${failed} 条清除失败，请重试`)
       fetchCenterTasks()
     } finally {
       setBulkBusy(false)
@@ -554,47 +587,63 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             </div>
 
             {/* 批量控制：多选 + 一键暂停/恢复，避免计费窗口内烧完模型额度 */}
-            {isAdmin && pausableTasks.length > 0 && (
+            {isAdmin && (pausableTasks.length > 0 || failedTasks.length > 0) && (
               <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-2">
-                <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    ref={el => {
-                      if (el) el.indeterminate = someSelected
-                    }}
-                    onChange={toggleAll}
-                    className="h-3.5 w-3.5 accent-primary"
-                  />
-                  全选
-                </label>
-                <button
-                  type="button"
-                  disabled={bulkBusy}
-                  onClick={() => handleBulk('pause')}
-                  title="暂停当前分类全部未完成任务（或勾选任务），停止消耗模型额度"
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
-                >
-                  <Pause className="h-3 w-3" />
-                  {selectedTargets.length ? `暂停勾选 (${selectedTargets.length})` : '一键暂停'}
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkBusy}
-                  onClick={() => handleBulk('resume')}
-                  title="恢复当前分类全部已暂停任务（或勾选任务）"
-                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
-                >
-                  <Play className="h-3 w-3" />
-                  {selectedTargets.length ? `恢复勾选 (${selectedTargets.length})` : '一键恢复'}
-                </button>
-                {selectedTargets.length > 0 && (
+                {pausableTasks.length > 0 && (
+                  <>
+                    <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        ref={el => {
+                          if (el) el.indeterminate = someSelected
+                        }}
+                        onChange={toggleAll}
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      全选
+                    </label>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => handleBulk('pause')}
+                      title="暂停当前分类全部未完成任务（或勾选任务），停止消耗模型额度"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                    >
+                      <Pause className="h-3 w-3" />
+                      {selectedTargets.length ? `暂停勾选 (${selectedTargets.length})` : '一键暂停'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => handleBulk('resume')}
+                      title="恢复当前分类全部已暂停任务（或勾选任务）"
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                    >
+                      <Play className="h-3 w-3" />
+                      {selectedTargets.length ? `恢复勾选 (${selectedTargets.length})` : '一键恢复'}
+                    </button>
+                    {selectedTargets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className="rounded-md px-1.5 py-1 text-[11px] text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        清除勾选
+                      </button>
+                    )}
+                  </>
+                )}
+                {failedTasks.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setSelectedIds(new Set())}
-                    className="rounded-md px-1.5 py-1 text-[11px] text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                    disabled={bulkBusy}
+                    onClick={handleClearFailed}
+                    title="清除当前分类全部失败记录（源文件已删除等历史残留），清理后重启不再复活"
+                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                   >
-                    清除勾选
+                    <Trash2 className="h-3 w-3" />
+                    清理失败 ({failedTasks.length})
                   </button>
                 )}
                 <span className="ml-auto text-[10px] text-slate-400">暂停即停额度消耗，可随时恢复</span>

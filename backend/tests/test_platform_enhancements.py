@@ -513,6 +513,43 @@ def test_task_center_aggregation_and_dismiss(isolated_env, monkeypatch):
     assert sys_jid not in {t["id"] for t in res_after["tasks"]}
 
 
+def test_generate_note_rejects_missing_local_source(isolated_env, monkeypatch):
+    """本地视频源缺失时投递入口直接拒绝，不再产生注定失败的后台卡片。"""
+    client = _build_client(monkeypatch, role="admin")
+    missing = isolated_env["uploads_dir"] / "no-such-video.mp4"
+    res = client.post(
+        "/api/generate_note",
+        json={
+            "video_url": str(missing),
+            "platform": "local",
+            "quality": "medium",
+            "model_name": "m",
+            "provider_id": "openai",
+        },
+        headers={"Authorization": "Bearer tok"},
+    )
+    body = res.json()
+    assert body["code"] != 0
+    assert "本地文件不存在" in body["msg"]
+
+
+def test_dismiss_persists_across_restart(isolated_env, monkeypatch):
+    """dismiss 落盘：重启（内存清空）后已清理的失败卡片不复活。"""
+    client = _build_client(monkeypatch, role="admin")
+    note_dir = isolated_env["note_dir"]
+    (note_dir / "dead_video.status.json").write_text(
+        json.dumps({"status": "FAILED", "message": "本地文件不存在"}), encoding="utf-8"
+    )
+    auth = {"Authorization": "Bearer tok"}
+    ids = {t["id"] for t in client.get("/api/tasks/center", headers=auth).json()["tasks"]}
+    assert "dead_video" in ids
+    assert client.post("/api/tasks/center/dead_video/dismiss", headers=auth).status_code == 200
+    # 模拟重启：内存 dismissed 集合从磁盘重新加载
+    monkeypatch.setattr(task_center, "_dismissed_ids", task_center._load_dismissed_ids())
+    ids_after = {t["id"] for t in client.get("/api/tasks/center", headers=auth).json()["tasks"]}
+    assert "dead_video" not in ids_after
+
+
 # ==================== 5. Wiki 清理 / KB 清理 / 导出导入 & Zip-Slip ====================
 
 

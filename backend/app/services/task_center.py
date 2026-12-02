@@ -16,12 +16,38 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.services.storage_config_manager import StorageConfigManager
-from app.utils.atomic_json import read_json_safe
+from app.utils.atomic_json import read_json_safe, write_json_atomic
 
 _MAX_JOBS = 200
+_DISMISS_CAP = 1000
 _lock = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
 _dismissed_ids: set[str] = set()
+
+
+def _dismissed_path() -> Path:
+    cfg = StorageConfigManager().get_raw_config()
+    note_dir = Path(os.getenv("NOTE_OUTPUT_DIR", cfg["note_output_dir"]))
+    return note_dir / "_dismissed_ids.json"
+
+
+def _load_dismissed_ids() -> set[str]:
+    data = read_json_safe(str(_dismissed_path()))
+    return {str(x) for x in data if x} if isinstance(data, list) else set()
+
+
+def _persist_dismissed_ids() -> None:
+    """调用方持有 _lock。dismiss 必须落盘：视频/Wiki 卡片来自磁盘记录，
+    只记内存的话重启服务后被清理的失败卡片会全部复活。"""
+    try:
+        p = _dismissed_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(str(p), sorted(_dismissed_ids)[-_DISMISS_CAP:])
+    except Exception:  # noqa: BLE001 - 落盘失败不阻塞 dismiss 主流程
+        pass
+
+
+_dismissed_ids = _load_dismissed_ids()
 
 _VIDEO_STAGE_PROGRESS: dict[str, tuple[str, int, str]] = {
     "PENDING": ("queued", 5, "排队中"),
@@ -112,6 +138,7 @@ def dismiss_job(job_id: str) -> bool:
         job = _jobs.get(job_id)
         if job and job.get("status") in ("done", "failed", "cancelled"):
             _jobs.pop(job_id, None)
+        _persist_dismissed_ids()
     return True
 
 

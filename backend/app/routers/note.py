@@ -127,6 +127,21 @@ def _remove_video_task_meta(task_id: str) -> None:
         pass
 
 
+def _missing_local_source(video_url: Optional[str], platform: Optional[str]) -> Optional[str]:
+    """本地视频源按 LocalDownloader 同款规则解析磁盘路径，缺失时返回该路径。
+
+    非本地源（B 站等网络链接）返回 None。供投递/恢复入口前置校验：
+    源文件被删除或替换成新版本后任务注定失败，不应再入队空转。
+    """
+    url = str(video_url or "")
+    if not url or (platform != "local" and not url.startswith("/uploads")):
+        return None
+    path = url
+    if path.startswith("/uploads"):
+        path = os.path.normpath(os.path.join(os.getcwd(), path.lstrip("/")))
+    return path if not os.path.exists(path) else None
+
+
 def save_note_to_file(task_id: str, note):
     os.makedirs(NOTE_OUTPUT_DIR, exist_ok=True)
     write_json_atomic(os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.json"), asdict(note))
@@ -340,6 +355,20 @@ def recover_unfinished_video_tasks() -> int:
             _remove_video_task_meta(tid)
             continue
 
+        missing = _missing_local_source(meta.get("video_url"), meta.get("platform"))
+        if missing:
+            # 源文件已删除或被新版本替换：任务不可能成功，收敛为失败并清断点，
+            # 避免每次启动都重跑一遍注定失败的任务
+            _remove_video_task_meta(tid)
+            write_json_atomic(
+                status_path,
+                {
+                    "status": TaskStatus.FAILED.value,
+                    "message": f"源文件已不存在（{missing}），可能已被删除或替换，请重新上传后发起生成",
+                },
+            )
+            continue
+
         if cur_status == TaskStatus.PAUSED.value:
             task_control.pause_task(tid)
             continue
@@ -520,6 +549,12 @@ def upload(file: UploadFile = File(...), _user: dict = Depends(require_admin_dep
 @router.post("/generate_note")
 def generate_note(data: VideoRequest, background_tasks: BackgroundTasks, _user: dict = Depends(require_admin_dep)):
     try:
+        # 源文件前置校验：本地视频被删除/替换后注定失败，直接拒绝，
+        # 不让它进队列变成一张「本地文件不存在」的失败卡片
+        missing = _missing_local_source(data.video_url, data.platform)
+        if missing:
+            return R.error(msg=f"本地文件不存在: {missing}，请重新上传视频后再生成")
+
         # 就绪门禁：本地转写引擎（fast-whisper / mlx-whisper）必须等模型下载完才能跑视频，
         # 否则任务会卡在首次下载（慢 / OOM / 截断），用户只看到一个静默失败的任务。
         # 客户端已抓好字幕（prefetched_transcript）则不需要转写，跳过检查。

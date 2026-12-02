@@ -109,6 +109,43 @@ def test_recover_marks_incomplete_meta_failed(note_dir):
     assert _read_status(note_dir, "t7")["status"] == TaskStatus.FAILED.value
 
 
+def test_recover_converges_missing_local_source(note_dir, monkeypatch, tmp_path):
+    """本地源文件已删除/替换的任务注定失败：收敛为 FAILED，不再每次启动重跑。"""
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        note_router,
+        "_submit_video_task_from_meta",
+        lambda tid, meta: submitted.append(tid) or True,
+    )
+    meta = dict(_META, platform="local", video_url=str(tmp_path / "gone.mp4"))
+    note_router._save_video_task_meta("t11", meta)
+    _write_status(note_dir, "t11", TaskStatus.DOWNLOADING.value)
+
+    assert note_router.recover_unfinished_video_tasks() == 0
+    assert submitted == []
+    assert not (note_dir / "t11.meta.json").exists()
+    payload = _read_status(note_dir, "t11")
+    assert payload["status"] == TaskStatus.FAILED.value
+    assert "源文件已不存在" in payload["message"]
+
+
+def test_recover_requeues_existing_local_source(note_dir, monkeypatch, tmp_path):
+    """源文件还在的本地任务不受前置校验影响，正常续跑。"""
+    src = tmp_path / "ok.mp4"
+    src.write_bytes(b"video")
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        note_router,
+        "_submit_video_task_from_meta",
+        lambda tid, meta: submitted.append(tid) or True,
+    )
+    note_router._save_video_task_meta("t12", dict(_META, platform="local", video_url=str(src)))
+    _write_status(note_dir, "t12", TaskStatus.DOWNLOADING.value)
+
+    assert note_router.recover_unfinished_video_tasks() == 1
+    assert submitted == ["t12"]
+
+
 def test_resume_with_meta_requeues(note_dir, monkeypatch):
     submitted: list[str] = []
     monkeypatch.setattr(
