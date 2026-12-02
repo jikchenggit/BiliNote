@@ -122,7 +122,8 @@ code, pre, kbd, .font-mono {
   --destructive: oklch(0.704 0.191 22.216);
   --warning: oklch(0.828 0.189 84.429);
   --success: oklch(0.765 0.177 163.223);
-  --border: #e6f7ff;
+  /* 暗色边框用半透白，避免浅色硬编码在暗底上刺眼 */
+  --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 15%);
   --ring: #096dd9;
   --chart-1: oklch(0.488 0.243 264.376);

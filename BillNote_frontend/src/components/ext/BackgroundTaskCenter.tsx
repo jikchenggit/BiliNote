@@ -58,7 +58,7 @@ const KIND_META: Record<
   CenterTaskKind,
   { label: string; badgeClass: string; icon: React.ComponentType<{ className?: string }> }
 > = {
-  video: { label: '视频笔记', badgeClass: 'bg-blue-50 text-blue-700', icon: Video },
+  video: { label: '视频笔记', badgeClass: 'bg-primary-light text-primary', icon: Video },
   wiki: { label: '课件 Wiki', badgeClass: 'bg-emerald-50 text-emerald-700', icon: BookOpen },
   kb: { label: '知识库', badgeClass: 'bg-amber-50 text-amber-700', icon: Database },
   backup: { label: '备份还原', badgeClass: 'bg-indigo-50 text-indigo-700', icon: Archive },
@@ -69,8 +69,8 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
   {
     running: {
       label: '进行中',
-      className: 'bg-blue-50 text-blue-700',
-      barColor: 'bg-blue-500',
+      className: 'bg-primary-light text-primary',
+      barColor: 'bg-primary',
     },
     queued: {
       label: '排队中',
@@ -352,7 +352,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
           title="后台任务中心"
         >
           <Activity
-            className={`h-[18px] w-[18px] ${activeCount > 0 ? 'animate-pulse text-blue-600' : 'text-slate-500'}`}
+            className={`h-[18px] w-[18px] ${activeCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
           />
           {activeCount > 0 ? (
             <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-primary px-1 py-0 text-[9px] leading-4 font-semibold text-white">
@@ -371,12 +371,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             setOpen(true)
             fetchCenterTasks(true)
           }}
-          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           title="查看视频生成、课件入库与备份还原的实时后台进度"
         >
           <span className="flex items-center gap-2">
             <Activity
-              className={`h-4 w-4 ${activeCount > 0 ? 'animate-pulse text-blue-600' : 'text-slate-500'}`}
+              className={`h-4 w-4 ${activeCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
             />
             <span>后台任务中心</span>
           </span>
@@ -400,10 +400,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             {/* Header */}
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
               <div className="flex items-center gap-2">
-                <Activity className="h-4 w-4 text-blue-600" />
+                <Activity className="h-4 w-4 text-primary" />
                 <h2 className="text-sm font-semibold text-slate-900">后台任务进度中心</h2>
                 {activeCount > 0 && (
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                  <span className="rounded-full bg-primary-light px-2 py-0.5 text-[11px] font-medium text-primary">
                     {activeCount} 个运行中
                   </span>
                 )}
@@ -415,7 +415,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     disabled={restarting}
                     onClick={handleRestartService}
                     title="保存任务断点并重启后端服务"
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                   >
                     <Power className="h-3 w-3" />
                     <span>{restarting ? '重启中' : '重启服务'}</span>
@@ -545,7 +545,14 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         </div>
 
                         {/* Progress bar */}
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={pct}
+                          aria-label={stageText || statusMeta.label}
+                          className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100"
+                        >
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${statusMeta.barColor} ${
                               task.status === 'running' ? 'animate-pulse' : ''
@@ -568,7 +575,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               <button
                                 type="button"
                                 onClick={() => handlePauseResume(task)}
-                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
+                                title={task.status === 'paused' ? '恢复执行该任务' : '暂停该任务，可随时恢复'}
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                                   task.status === 'paused'
                                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                     : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -576,12 +584,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               >
                                 {task.status === 'paused' ? (
                                   <>
-                                    <Play className="h-2.5 w-2.5" />
+                                    <Play className="h-3 w-3" />
                                     继续
                                   </>
                                 ) : (
                                   <>
-                                    <Pause className="h-2.5 w-2.5" />
+                                    <Pause className="h-3 w-3" />
                                     暂停
                                   </>
                                 )}
@@ -592,9 +600,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               <button
                                 type="button"
                                 onClick={() => handleCancelWiki(task)}
-                                className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                                title="彻底取消该任务（不再写入 Wiki）"
+                                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
-                                <Ban className="h-2.5 w-2.5" />
+                                <Ban className="h-3 w-3" />
                                 取消
                               </button>
                             )}
@@ -604,9 +613,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 type="button"
                                 onClick={() => handleRetryWiki(task)}
                                 title="按原参数重新摄入该课件"
-                                className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+                                className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary-light px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
-                                <RefreshCw className="h-2.5 w-2.5" />
+                                <RefreshCw className="h-3 w-3" />
                                 重试
                               </button>
                             )}
@@ -620,9 +629,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                     `${task.id || 'archive'}.zip`,
                                   )
                                 }
-                                className="inline-flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                                className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
-                                <Download className="h-2.5 w-2.5" />
+                                <Download className="h-3 w-3" />
                                 下载
                               </button>
                             )}
@@ -632,7 +641,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 type="button"
                                 onClick={() => handleDismiss(task.id)}
                                 title="清除此条记录"
-                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
                                 <Trash2 className="h-3 w-3" />
                               </button>

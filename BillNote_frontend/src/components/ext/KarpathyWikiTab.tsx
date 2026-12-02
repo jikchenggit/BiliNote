@@ -1913,7 +1913,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     )}
                   </div>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={job.progress}
+                  aria-label={wikiStageLabel(job.stage)}
+                  className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100"
+                >
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
                       job.stage === 'failed'
@@ -1930,7 +1937,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   />
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
-                  <span className="truncate">{job.message}</span>
+                  <span className="truncate" title={job.message}>{job.message}</span>
                   {job.touched_pages.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {job.touched_pages.slice(0, 4).map(slug => (
@@ -1938,7 +1945,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                           key={slug}
                           type="button"
                           onClick={() => loadSlug(slug)}
-                          className="rounded bg-violet-50 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 hover:bg-violet-100"
+                          className="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 transition-colors hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                         >
                           [[{slug}]]
                         </button>

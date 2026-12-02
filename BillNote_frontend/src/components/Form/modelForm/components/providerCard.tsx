@@ -40,13 +40,13 @@ const ProviderCard: FC<IProviderCardProps> = ({
     <div
       className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition-all ${
         isActive
-          ? 'border-blue-300 bg-blue-50/90 text-blue-700 shadow-2xs ring-1 ring-blue-100'
-          : 'border-slate-200/80 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+          ? 'border-primary/40 bg-primary-light/90 text-primary shadow-2xs ring-1 ring-primary/15'
+          : 'border-border bg-card text-slate-700 hover:border-slate-300 hover:bg-muted/60'
       }`}
       onClick={() => navigate(`/settings/model/${id}`)}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100/80">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted/80">
           <AILogo name={Icon} size={18} />
         </div>
         <div

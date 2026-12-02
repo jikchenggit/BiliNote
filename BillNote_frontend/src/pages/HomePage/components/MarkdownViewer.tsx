@@ -577,11 +577,18 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
           <StepBar steps={steps} currentStep={taskStatus} />
           <div className="w-full max-w-md">
-            <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
+            <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
               <span>{singleInfo.label}</span>
-              <span className="font-mono">{singleInfo.pct}%</span>
+              <span className="font-mono font-semibold text-foreground">{singleInfo.pct}%</span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={singleInfo.pct}
+              aria-label={singleInfo.label}
+              className="h-2 w-full overflow-hidden rounded-full bg-slate-100"
+            >
               <div
                 className={`h-full rounded-full transition-all duration-500 ${singleInfo.barColor}`}
                 style={{ width: `${singleInfo.pct}%` }}
@@ -604,7 +611,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             <button
               type="button"
               onClick={() => handleTogglePauseTask(currentTask.id, taskStatus)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                 isPausedSingle
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -720,8 +727,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 <div
                   key={t.id}
                   onClick={() => setCurrentTask(t.id)}
-                  className={`cursor-pointer rounded-xl border bg-white p-3.5 shadow-xs transition-all hover:border-blue-300 ${
-                    isFocused ? 'border-blue-400 ring-1 ring-blue-100' : 'border-slate-200'
+                  className={`cursor-pointer rounded-xl border bg-white p-3.5 shadow-xs transition-all hover:border-primary/40 ${
+                    isFocused ? 'border-primary/60 ring-1 ring-primary/15' : 'border-slate-200'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -738,13 +745,16 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       ) : t.status === 'PENDING' ? (
                         <Clock className="h-4 w-4 shrink-0 text-slate-400" />
                       ) : (
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600" />
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
                       )}
-                      <span className="truncate text-sm font-medium text-slate-800">
+                      <span
+                        className="truncate text-sm font-medium text-slate-800"
+                        title={getTaskDisplayName(t)}
+                      >
                         {getTaskDisplayName(t)}
                       </span>
                       {isFocused && (
-                        <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600">
+                        <span className="shrink-0 rounded bg-primary-light px-1.5 py-0.5 text-[10px] font-medium text-primary">
                           当前查看
                         </span>
                       )}
@@ -763,7 +773,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                             e.stopPropagation()
                             handleTogglePauseTask(t.id, t.status)
                           }}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                             isPaused
                               ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                               : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -789,7 +799,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                             e.stopPropagation()
                             setCurrentTask(t.id)
                           }}
-                          className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                         >
                           查看笔记
                         </button>
@@ -801,7 +811,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                             e.stopPropagation()
                             retryTask(t.id)
                           }}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                         >
                           <RefreshCw className="h-3 w-3" />
                           重试
@@ -811,7 +821,14 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   </div>
 
                   {/* 单个任务进度条 */}
-                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={info.pct}
+                    aria-label={info.label}
+                    className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100"
+                  >
                     <div
                       className={`h-full rounded-full transition-all duration-500 ${info.barColor} ${
                         isActive && t.status !== 'PENDING' ? 'animate-pulse' : ''
@@ -877,10 +894,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       />
 
       {activeTasks.length > 0 && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-blue-100 bg-blue-50/80 px-4 py-1.5 text-xs text-blue-800">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-primary/20 bg-primary-light/70 px-4 py-1.5 text-xs text-primary">
           <div className="flex min-w-0 items-center gap-2">
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
-            <span className="truncate">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+            <span
+              className="truncate"
+              title={`后台队列还有 ${activeTasks.length} 个视频正在生成笔记（当前：${getTaskDisplayName(activeTasks[0])} · ${videoStageInfo(activeTasks[0].status).label}）`}
+            >
               后台队列还有 <strong>{activeTasks.length}</strong> 个视频正在生成笔记（当前：
               {getTaskDisplayName(activeTasks[0])} ·{' '}
               {videoStageInfo(activeTasks[0].status).label}）
@@ -889,7 +909,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           <button
             type="button"
             onClick={() => setCurrentTask(activeTasks[0].id)}
-            className="shrink-0 rounded-md bg-blue-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700"
+            className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             查看全部进度
           </button>

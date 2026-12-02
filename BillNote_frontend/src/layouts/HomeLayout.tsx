@@ -382,7 +382,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 type="button"
                 onClick={toggleNav}
                 title="折叠导航栏"
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -395,7 +395,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             type="button"
             onClick={toggleNav}
             title="展开导航栏"
-            className="mb-2 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="mb-2 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             <PanelLeftOpen className="h-4 w-4" />
           </button>
@@ -413,7 +413,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 <button
                   type="button"
                   onClick={() => handleNavItemClick('workspace', () => setActiveDrawer('none'))}
-                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                     activeDrawer === 'none'
                       ? 'bg-primary-light text-primary'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -446,7 +446,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   <button
                     type="button"
                     onClick={() => handleNavItemClick('courses', () => toggleDrawer('history'))}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <Library className="h-[18px] w-[18px] shrink-0" />
                     <span className={`truncate ${navCollapsed ? 'hidden' : ''}`}>课程与章节</span>
@@ -461,7 +461,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       title={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组'}
                       aria-label={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组'}
                       aria-expanded={!courseGroupCollapsed}
-                      className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-black/5 hover:text-foreground"
+                      className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-black/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
                       {courseGroupCollapsed ? (
                         <ChevronRight className="h-3.5 w-3.5" />
@@ -539,7 +539,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                   moveCourse(course.id, 'up', sortedCourseIds)
                                 }}
                                 title="课程上移"
-                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-30"
                               >
                                 <ArrowUp className="h-3.5 w-3.5" />
                               </button>
@@ -551,7 +551,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                   moveCourse(course.id, 'down', sortedCourseIds)
                                 }}
                                 title="课程下移"
-                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-30"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
@@ -565,7 +565,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                 ? '清空当前课程所有章节（管理员）'
                                 : '删除课程及下属章节（管理员）'
                             }
-                            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -579,7 +579,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         type="button"
                         onClick={() => handleCreateChapter(course.id)}
                         title={`在「${course.name}」下新建章节（支持单个链接/视频与批量导入）`}
-                        className={`ml-7 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                        className={`ml-7 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                           activeDrawer === 'form' && activeCourse?.id === course.id
                             ? 'bg-primary-light text-primary'
                             : 'text-slate-500 hover:bg-accent hover:text-primary'
@@ -600,7 +600,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     type="button"
                     onClick={() => setCreatingCourse(v => !v)}
                     title="新建一个课程"
-                    className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors ${
+                    className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                       creatingCourse
                         ? 'bg-primary-light text-primary'
                         : 'text-slate-600 hover:bg-accent hover:text-primary'
@@ -613,7 +613,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     type="button"
                     onClick={handleCycleCourseSort}
                     title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <ArrowUpDown className="h-3.5 w-3.5" />
                   </button>
@@ -732,7 +732,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   <TooltipTrigger asChild>
                     <Link
                       to="/settings"
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
                       <SlidersHorizontal className="h-[18px] w-[18px] shrink-0" />
                       <span className={navCollapsed ? 'hidden' : ''}>系统设置</span>
@@ -763,7 +763,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 {isAdmin ? <Shield className="h-3.5 w-3.5" /> : <GraduationCap className="h-3.5 w-3.5" />}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12px] font-medium text-foreground">{user?.name}</div>
+                <div className="truncate text-[12px] font-medium text-foreground" title={user?.name}>{user?.name}</div>
                 <div className="text-[10px] text-muted-foreground">{isAdmin ? '管理员' : '学员'}</div>
               </div>
             </div>
@@ -771,7 +771,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           <button
             type="button"
             onClick={logout}
-            className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 ${navCollapsed ? 'justify-center' : ''}`}
+            className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${navCollapsed ? 'justify-center' : ''}`}
           >
             <LogOut className="h-[18px] w-[18px] shrink-0" />
             <span className={navCollapsed ? 'hidden' : ''}>退出登录</span>
@@ -797,7 +797,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             type="button"
             onClick={toggleHistoryCollapsed}
             title="展开章节列表"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             <PanelLeftOpen className="h-4 w-4" />
           </button>
@@ -818,7 +818,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             type="button"
             onClick={() => setActiveDrawer('none')}
             title="收起侧栏"
-            className="mt-2 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="mt-2 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -841,7 +841,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 <button
                   type="button"
                   onClick={toggleHistoryCollapsed}
-                  className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   title="折叠章节列表"
                 >
                   <PanelLeftClose className="h-4 w-4" />
@@ -850,7 +850,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
               <button
                 type="button"
                 onClick={() => setActiveDrawer('none')}
-                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 title="收起侧栏"
               >
                 <X className="h-4 w-4" />
