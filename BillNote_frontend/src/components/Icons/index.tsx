@@ -1,4 +1,5 @@
 import * as Icons from '@lobehub/icons';
+import { Ban } from 'lucide-react';
 
 interface AILogoProps {
     name: string;               // 图标名称（区分大小写！如 OpenAI、DeepSeek）
@@ -12,7 +13,7 @@ const AILogo = ({ name, style = 'Color', size = 24 }: AILogoProps) => {
         if (name && name !== 'custom') {
             console.warn(`AILogo: 未匹配到图标，使用占位: ${name}`);
         }
-        return <span style={{ fontSize: size }}>🚫</span>;
+        return <Ban size={size} className="text-muted-foreground" />;
     }
 
     const Variant = Icon[style as keyof typeof Icon];

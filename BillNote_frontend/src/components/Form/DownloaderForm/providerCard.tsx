@@ -28,11 +28,11 @@ const ProviderCard: FC<IProviderCardProps> = ({ providerName, Icon, id }: IProvi
       }}
       className={
         styles.card +
-        ' flex h-14 items-center justify-between rounded border border-[#f3f3f3] p-2' +
-        (isActive ? ' bg-[#F0F0F0] font-semibold text-blue-600' : '')
+        ' flex h-14 cursor-pointer items-center justify-between rounded-md border border-border p-2 transition-colors' +
+        (isActive ? ' bg-primary-light font-semibold text-primary' : '')
       }
     >
-      <div className="flex items-center gap-2 text-lg">
+      <div className="flex items-center gap-2 text-sm">
         <div className="flex h-6 w-6 items-center">{<Icon></Icon>}</div>
         <div className="font-semibold">{providerName}</div>
       </div>

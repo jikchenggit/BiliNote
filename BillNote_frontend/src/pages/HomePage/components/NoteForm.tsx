@@ -912,7 +912,7 @@ const NoteForm = () => {
             <select
               value={activeCourseId}
               onChange={e => handleSwitchCourse(e.target.value)}
-              className="w-full rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500"
+              className="w-full rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
             >
               {courses.map(c => (
                 <option key={c.id} value={c.id}>
@@ -933,7 +933,7 @@ const NoteForm = () => {
                     }
                   }}
                   placeholder="输入新课程名，如 K8s"
-                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs outline-none"
+                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                 />
                 <button
                   type="button"

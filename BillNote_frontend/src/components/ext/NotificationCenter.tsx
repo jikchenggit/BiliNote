@@ -74,7 +74,7 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
         <button
           type="button"
           onClick={handleOpen}
-          className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           title={unreadCount > 0 ? `消息中心（${unreadCount} 条未读）` : '消息中心'}
         >
           <Bell className={`h-[18px] w-[18px] ${unreadCount > 0 ? 'text-blue-600' : 'text-slate-500'}`} />
@@ -110,7 +110,7 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
       {open && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
           <div className="flex-1" onClick={() => setOpen(false)} />
-          <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl">
+          <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-lg">
             {/* Header */}
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
               <div className="flex items-center gap-2">
@@ -149,7 +149,7 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
                   type="button"
                   onClick={() => setOpen(false)}
                   title="关闭"
-                  className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -225,7 +225,7 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
                             <div className="mb-1 flex flex-wrap items-center gap-1.5">
                               {!item.read && (
                                 <span
-                                  className="h-2 w-2 shrink-0 rounded-full bg-blue-600"
+                                  className="h-2 w-2 shrink-0 rounded-full bg-primary"
                                   title="未读"
                                 />
                               )}

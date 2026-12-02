@@ -401,7 +401,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
       {/* 浮层 1：关联/上传更多课件 */}
       {showAddPopover && isAdmin && (
-        <div className="absolute top-20 left-3 z-30 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+        <div className="absolute top-20 left-3 z-30 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800">为当前章节添加课件</span>
             <button
@@ -450,7 +450,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
       {/* 浮层 2：将当前课件批量关联到多节视频（1 课件 -> N 视频） */}
       {showMultiBindPopover && isAdmin && (
-        <div className="absolute top-20 right-3 z-30 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+        <div className="absolute top-20 right-3 z-30 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
           <div className="mb-2 flex items-center justify-between">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-800">批量关联到多节视频</p>

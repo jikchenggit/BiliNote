@@ -393,7 +393,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
         <input
           type="text"
           placeholder="搜索章节名称..."
-          className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-500"
+          className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
@@ -404,7 +404,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
             <select
               value={chapterSortMode}
               onChange={e => setChapterSortMode(e.target.value as SortMode)}
-              className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-500"
+              className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
               title="切换章节排序方式（仅管理员）"
             >
               <option value="name_asc">文件名 A→Z</option>

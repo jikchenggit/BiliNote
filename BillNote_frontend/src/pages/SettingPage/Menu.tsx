@@ -14,31 +14,31 @@ const Menu = () => {
     {
       id: 'model',
       name: 'AI 模型设置',
-      icon: <BotMessageSquare />,
+      icon: <BotMessageSquare className="h-4 w-4" />,
       path: '/settings/model',
     },
     {
       id: 'transcriber',
       name: '音频转写配置',
-      icon: <Captions />,
+      icon: <Captions className="h-4 w-4" />,
       path: '/settings/transcriber',
     },
     {
       id: 'download',
       name: '下载配置',
-      icon: <HardDriveDownload />,
+      icon: <HardDriveDownload className="h-4 w-4" />,
       path: '/settings/download',
     },
     {
       id: 'storage',
       name: '存储与模型分工',
-      icon: <FolderOpen />,
+      icon: <FolderOpen className="h-4 w-4" />,
       path: '/settings/storage',
     },
     {
       id: 'users',
       name: '学员与权限管理',
-      icon: <Users />,
+      icon: <Users className="h-4 w-4" />,
       path: '/settings/users',
     },
     // //其他配置
@@ -51,13 +51,13 @@ const Menu = () => {
     {
       id: 'monitor',
       name: '部署监控',
-      icon: <Activity />,
+      icon: <Activity className="h-4 w-4" />,
       path: '/settings/monitor',
     },
     {
       id: 'about',
       name: '关于',
-      icon: <Info />,
+      icon: <Info className="h-4 w-4" />,
       path: '/settings/about',
     },
     // {
@@ -70,10 +70,10 @@ const Menu = () => {
   return (
     <div className="flex h-full flex-col">
       <div className={'flex w-full flex-col gap-2'}>
-        <div className="text-2xl font-medium">设置</div>
-        <div className="text-sm font-light text-gray-800">全局配置与模型设置</div>
+        <div className="text-xl font-semibold tracking-tight text-foreground">设置</div>
+        <div className="text-sm text-muted-foreground">全局配置与模型设置</div>
       </div>
-      <div className="mt-6 flex-1">
+      <div className="mt-6 flex flex-1 flex-col gap-0.5">
         {menuList &&
           menuList.map(item => {
             return <MenuBar key={item.id} menuItem={item} />

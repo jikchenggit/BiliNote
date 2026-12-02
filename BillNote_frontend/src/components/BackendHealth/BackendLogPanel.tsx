@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { X, Check } from 'lucide-react'
 import type { LogEntry, BackendStatus } from './useBackendEvents'
 
 interface Props {
@@ -40,7 +41,7 @@ const BackendLogPanel = ({ status, exitCode, logs, health, onRestart, onCopyLogs
       {/* 半透明遮罩 */}
       <div className="fixed inset-0 z-[9998] bg-black/20" onClick={onClose} />
 
-      <aside className="fixed right-0 bottom-0 top-0 z-[9999] flex w-[480px] max-w-[90vw] flex-col border-l bg-white shadow-2xl">
+      <aside className="fixed right-0 bottom-0 top-0 z-[9999] flex w-[480px] max-w-[90vw] flex-col border-l bg-white shadow-lg">
         <header className="flex items-center justify-between border-b px-4 py-3">
           <div>
             <h2 className="text-base font-semibold">后端运行状态</h2>
@@ -54,22 +55,36 @@ const BackendLogPanel = ({ status, exitCode, logs, health, onRestart, onCopyLogs
                     : '运行正常'}
             </div>
           </div>
-          <button className="rounded p-1 text-gray-500 hover:bg-gray-100" onClick={onClose}>✕</button>
+          <button
+            className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            onClick={onClose}
+            title="关闭"
+            aria-label="关闭后端日志面板"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </header>
 
         <div className="flex items-center gap-2 border-b px-4 py-2">
           <button
-            className="rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded-md bg-primary px-3 py-1 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             disabled={restarting}
             onClick={handleRestart}
           >
             {restarting ? '重启中…' : '重启后端'}
           </button>
           <button
-            className="rounded bg-gray-100 px-3 py-1 text-sm text-gray-700 hover:bg-gray-200"
+            className="inline-flex items-center gap-1 rounded-md bg-gray-100 px-3 py-1 text-sm text-gray-700 transition-colors hover:bg-gray-200"
             onClick={handleCopy}
           >
-            {copied ? '已复制 ✓' : '复制日志'}
+            {copied ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                已复制
+              </>
+            ) : (
+              '复制日志'
+            )}
           </button>
           <span className="ml-auto text-xs text-gray-400">
             最近 {logs.length} 行

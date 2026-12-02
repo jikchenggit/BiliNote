@@ -2,7 +2,18 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Github, Star, ExternalLink, Download } from 'lucide-react'
+import {
+  Github,
+  Star,
+  ExternalLink,
+  Download,
+  Sparkles,
+  Wrench,
+  Image as ImageIcon,
+  Rocket,
+  ScrollText,
+  MessageCircle,
+} from 'lucide-react'
 import { ScrollArea } from '@/components/ui/scroll-area.tsx'
 import logo from '@/assets/icon.svg'
 
@@ -32,9 +43,9 @@ export default function AboutPage() {
               height={50}
               className="rounded-lg"
             />
-            <h1 className="text-4xl font-bold">BiliNote v{appVersion}</h1>
+            <h1 className="text-3xl font-bold tracking-tight">BiliNote v{appVersion}</h1>
           </div>
-          <p className="text-muted-foreground mb-6 text-xl italic">
+          <p className="text-muted-foreground mb-6 text-base">
             AI 视频笔记生成工具 让 AI 为你的视频做笔记
           </p>
 
@@ -70,7 +81,10 @@ export default function AboutPage() {
 
         {/* Project Introduction */}
         <section className="mb-16">
-          <h2 className="mb-6 text-center text-3xl font-bold">✨ 项目简介</h2>
+          <h2 className="mb-6 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
+            <Sparkles className="h-5 w-5 text-primary" />
+            项目简介
+          </h2>
           <div className="mx-auto max-w-3xl text-center">
             <p className="text-lg">
               BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、YouTube、抖音等视频链接，
@@ -82,7 +96,10 @@ export default function AboutPage() {
 
         {/* Features Section */}
         <section className="mb-16">
-          <h2 className="mb-8 text-center text-3xl font-bold">🔧 功能特性</h2>
+          <h2 className="mb-8 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
+            <Wrench className="h-5 w-5 text-primary" />
+            功能特性
+          </h2>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {[
               { title: '多平台支持', desc: '支持 Bilibili、YouTube、本地视频、抖音等多个平台' },
@@ -97,8 +114,8 @@ export default function AboutPage() {
             ].map((feature, index) => (
               <Card key={index} className="h-full">
                 <CardContent className="pt-2">
-                  <h3 className="mb-2 text-xl font-semibold">{feature.title}</h3>
-                  <p className="text-muted-foreground">{feature.desc}</p>
+                  <h3 className="mb-2 text-base font-semibold">{feature.title}</h3>
+                  <p className="text-muted-foreground text-sm">{feature.desc}</p>
                 </CardContent>
               </Card>
             ))}
@@ -107,7 +124,10 @@ export default function AboutPage() {
 
         {/* Screenshots Section */}
         <section className="mb-16">
-          <h2 className="mb-8 text-center text-3xl font-bold">📸 截图预览</h2>
+          <h2 className="mb-8 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
+            <ImageIcon className="h-5 w-5 text-primary" />
+            截图预览
+          </h2>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {images.map(num => (
               <div key={num} className="overflow-hidden rounded-lg border shadow-sm">
@@ -116,7 +136,7 @@ export default function AboutPage() {
                   alt={`BiliNote Screenshot ${num}`}
                   width={600}
                   height={400}
-                  className="w-full object-cover transition-transform hover:scale-105"
+                  className="w-full object-cover transition-transform duration-200 ease-out hover:scale-[1.02]"
                 />
               </div>
             ))}
@@ -125,7 +145,10 @@ export default function AboutPage() {
 
         {/* Quick Start Section */}
         <section className="mb-16">
-          <h2 className="mb-8 text-center text-3xl font-bold">🚀 快速开始</h2>
+          <h2 className="mb-8 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
+            <Rocket className="h-5 w-5 text-primary" />
+            快速开始
+          </h2>
           <Tabs defaultValue="manual" className="mx-auto max-w-3xl">
             <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="manual">手动安装</TabsTrigger>
@@ -200,7 +223,10 @@ export default function AboutPage() {
 
         {/* Community Section */}
         <section className="mb-16">
-          <h2 className="mb-8 text-center text-3xl font-bold">联系和加入社区</h2>
+          <h2 className="mb-8 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
+            <MessageCircle className="h-5 w-5 text-primary" />
+            联系和加入社区
+          </h2>
           <div className="mx-auto max-w-3xl">
             <div className="flex flex-col items-center justify-center gap-10 md:flex-row md:items-start">
               <div className="text-center">
@@ -231,13 +257,19 @@ export default function AboutPage() {
 
         {/* License Section */}
         <section className="mb-8 text-center">
-          <h2 className="mb-4 text-3xl font-bold">📜 License</h2>
+          <h2 className="mb-4 flex items-center justify-center gap-2 text-2xl font-semibold tracking-tight">
+            <ScrollText className="h-5 w-5 text-primary" />
+            License
+          </h2>
           <p>MIT License</p>
         </section>
 
         {/* Footer */}
         <footer className="border-t pt-8 text-center">
-          <p className="mb-4">💬 你的支持与反馈是我持续优化的动力！欢迎 PR、提 issue、Star ⭐️</p>
+          <p className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+            <Star className="h-3.5 w-3.5 text-amber-500" />
+            你的支持与反馈是我持续优化的动力！欢迎 PR、提 issue、Star
+          </p>
         </footer>
       </div>
     </ScrollArea>

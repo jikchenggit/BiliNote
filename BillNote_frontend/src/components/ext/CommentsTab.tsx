@@ -306,7 +306,7 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({
             onChange={e => setContent(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleSubmit()}
             placeholder="写下你的学习问题、课程反馈或系统改进建议..."
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500"
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
           />
           <button
             type="button"

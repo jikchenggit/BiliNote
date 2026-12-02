@@ -13,14 +13,17 @@ export const metadata = {
 
 const RootLayout: FC<RootLayoutProps> = ({ children }) => {
   return (
-    <div className="min-h-screen bg-neutral-100 font-sans text-neutral-900">
+    <div className="min-h-screen bg-background font-sans text-foreground">
       <Toaster
         position="top-center" // 顶部居中显示
         toastOptions={{
           style: {
-            borderRadius: '8px',
-            background: '#333',
-            color: '#fff',
+            borderRadius: '10px',
+            background: '#18181b',
+            color: '#fafafa',
+            fontSize: '13px',
+            padding: '10px 14px',
+            boxShadow: '0 12px 32px rgba(16, 24, 40, 0.12)',
           },
         }}
       />

@@ -922,7 +922,7 @@ export default function StorageSettings() {
                     <select
                       value={encodeRoleValue(roles[meta.key])}
                       onChange={e => handleRoleChange(meta.key, e.target.value)}
-                      className="min-w-[240px] rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-violet-500"
+                      className="min-w-[240px] rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/15"
                     >
                       <option value="">跟随当前章节所选模型（默认）</option>
                       {modelList.map(m => (
@@ -971,7 +971,7 @@ export default function StorageSettings() {
               <select
                 value={mineru.model_version}
                 onChange={e => setMineru(prev => ({ ...prev, model_version: e.target.value }))}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-amber-500"
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/15"
               >
                 <option value="vlm">vlm（精准解析，推荐）</option>
                 <option value="pipeline">pipeline（传统管线）</option>
@@ -1125,7 +1125,7 @@ export default function StorageSettings() {
                     <select
                       value={targetCourseName}
                       onChange={e => setTargetCourseName(e.target.value)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-500"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                     >
                       {courses.map(c => (
                         <option key={c.id} value={c.name}>

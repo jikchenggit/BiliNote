@@ -20,6 +20,7 @@ import {
   Plus,
   MessagesSquare,
   ListOrdered,
+  Check,
 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession } from '@/store/chatStore'
@@ -654,7 +655,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             {sessionMenuOpen && (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setSessionMenuOpen(false)} />
-                <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
                   {/* 头部：历史会话 + 新建会话 */}
                   <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2.5">
                     <span className="text-xs font-semibold tracking-wide text-slate-700">历史会话</span>
@@ -890,15 +891,20 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                               title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
                               className={
                                 msg.savedAt
-                                  ? 'rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
+                                  ? 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
                                   : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
                               }
                             >
-                              {msg.savedAt
-                                ? '✓ 已存入知识库'
-                                : savingIndex === i
-                                  ? '存入中…'
-                                  : '存入知识库'}
+                              {msg.savedAt ? (
+                                <>
+                                  <Check className="h-3 w-3" />
+                                  已存入知识库
+                                </>
+                              ) : savingIndex === i ? (
+                                '存入中…'
+                              ) : (
+                                '存入知识库'
+                              )}
                             </button>
                           )}
 
@@ -935,7 +941,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
               <div
                 onMouseEnter={openToc}
                 onMouseLeave={scheduleCloseToc}
-                className="absolute right-12 top-1/2 z-30 w-64 -translate-y-1/2 overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-xl backdrop-blur-md transition-opacity duration-150"
+                className="absolute right-12 top-1/2 z-30 w-64 -translate-y-1/2 overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-lg backdrop-blur-md transition-opacity duration-150"
               >
                 <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
                   <span className="text-xs font-semibold text-slate-700">对话目录</span>

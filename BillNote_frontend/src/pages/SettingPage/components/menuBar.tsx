@@ -23,12 +23,12 @@ const MenuBar: ({ menuItem }: { menuItem: any }) => JSX.Element = ({ menuItem })
       <div
         className={
           styles.menuBar +
-          ' flex h-12 w-full items-center gap-1 rounded px-2' +
-          (isActive ? ' bg-[#F0F0F0] font-semibold text-blue-600' : '')
+          ' flex h-11 w-full items-center gap-2 rounded-md px-2.5 transition-colors' +
+          (isActive ? ' bg-primary-light font-semibold text-primary' : ' text-muted-foreground')
         }
       >
-        <div className="h-6 w-6">{menuItem.icon}</div>
-        <div className="text-[16px]">{menuItem.name}</div>
+        <div className="flex h-5 w-5 items-center justify-center">{menuItem.icon}</div>
+        <div className="text-sm">{menuItem.name}</div>
       </div>
     </Link>
   )

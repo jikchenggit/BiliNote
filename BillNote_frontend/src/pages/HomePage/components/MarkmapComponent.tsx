@@ -1,4 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import {
+  Brain,
+  PenTool,
+  Image as ImageIcon,
+  Copy,
+  FileCode2,
+  Maximize2,
+  Minimize2,
+  Loader2,
+  Crosshair,
+} from 'lucide-react'
 import { Markmap } from 'markmap-view'
 import { transformer } from '@/lib/markmap.ts'
 import { Toolbar } from 'markmap-toolbar'
@@ -794,7 +805,7 @@ export default function MarkmapEditor({
               onClick={() => handleDetailChange(opt.key)}
               className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                 detailLevel === opt.key
-                  ? 'bg-blue-600 text-white shadow-2xs'
+                  ? 'bg-primary text-primary-foreground shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
@@ -807,79 +818,96 @@ export default function MarkmapEditor({
           type="button"
           onClick={() => setAutoFollow(v => !v)}
           title="开启后，视频播放到哪一段，思维导图自动高亮对应节点"
-          className={`rounded-lg border px-2 py-1 text-xs font-medium shadow-xs transition-colors ${
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium shadow-xs transition-colors ${
             autoFollow
-              ? 'border-blue-300 bg-blue-50 text-blue-700'
+              ? 'border-primary/30 bg-primary-light text-primary'
               : 'border-slate-200 bg-white/95 text-slate-500 hover:bg-slate-100'
           }`}
         >
-          {autoFollow ? '🎯 自动跟随: 开' : '自动跟随: 关'}
+          <Crosshair className="h-3 w-3" aria-hidden="true" />
+          {autoFollow ? '自动跟随: 开' : '自动跟随: 关'}
         </button>
       </div>
 
       {autoFollow && activeNodeLabel && (
-        <div className="pointer-events-none absolute bottom-2 left-2 z-20 max-w-[85%] truncate rounded-md border border-blue-200 bg-blue-50/95 px-2.5 py-1 text-xs font-medium text-blue-800 shadow-xs">
-          🎯 当前定位：{activeNodeLabel}
+        <div className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex max-w-[85%] items-center gap-1 truncate rounded-md border border-primary/20 bg-primary-light/95 px-2.5 py-1 text-xs font-medium text-primary shadow-xs">
+          <Crosshair className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="truncate">当前定位：{activeNodeLabel}</span>
         </div>
       )}
 
-      {/* 全屏/退出全屏 按钮 */}
+      {/* 全屏/导出工具条：统一 lucide 图标 + 令牌化按钮样式 */}
       {!compactOverlay && (
-        <div className="absolute top-2 right-2 z-20 flex space-x-2">
+        <div className="absolute top-2 right-2 z-20 flex gap-1.5">
           <button
             onClick={exportXMind}
-            className="rounded p-1 hover:bg-gray-200"
+            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
             title="导出XMind格式"
+            aria-label="导出XMind格式"
           >
-            🧠
+            <Brain className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             onClick={exportSvg}
-            className="rounded p-1 hover:bg-gray-200"
+            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
             title="导出SVG矢量图（可无限放大）"
+            aria-label="导出SVG矢量图"
           >
-            📐
+            <PenTool className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             onClick={exportPng}
-            className="rounded p-1 hover:bg-gray-200"
+            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
             title="导出PNG图片"
+            aria-label="导出PNG图片"
             disabled={pngAction !== 'idle'}
           >
-            {pngAction === 'exporting' ? '⏳' : '🖼️'}
+            {pngAction === 'exporting'
+              ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              : <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />}
           </button>
           <button
             onClick={copyPng}
-            className="rounded p-1 hover:bg-gray-200"
+            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
             title="复制PNG图片"
+            aria-label="复制PNG图片"
             disabled={pngAction !== 'idle'}
           >
-            {pngAction === 'copying' ? '⏳' : '📋'}
+            {pngAction === 'copying'
+              ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
           </button>
           <button
             onClick={exportHtml}
-            className="rounded p-1 hover:bg-gray-200"
+            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
             title="导出HTML（可交互）"
+            aria-label="导出HTML"
           >
-            💾
+            <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           {isFullscreen ? (
             <button
               onClick={exitFullscreen}
-              className="rounded p-1 hover:bg-gray-200"
+              className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
               title="退出全屏"
+              aria-label="退出全屏"
             >
-              🗗
+              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           ) : (
-            <button onClick={enterFullscreen} className="rounded p-1 hover:bg-gray-200" title="全屏">
-              🗖
+            <button
+              onClick={enterFullscreen}
+              className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
+              title="全屏"
+              aria-label="全屏"
+            >
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
         </div>
       )}
       {pngMessage && (
-        <div className="absolute top-11 right-2 z-20 rounded bg-white/95 px-2 py-1 text-xs text-gray-600 shadow">
+        <div className="absolute top-11 right-2 z-20 rounded-md border border-slate-200 bg-white/95 px-2 py-1 text-xs text-slate-600 shadow-xs">
           {pngMessage}
         </div>
       )}

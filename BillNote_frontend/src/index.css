@@ -40,6 +40,30 @@ code, pre, kbd, .font-mono {
   background-color: var(--color-neutral-400, #a1a1aa); /* 悬停时的颜色 */
 }
 
+/* 暗色模式下滑块用中性灰，避免浅色滑块刺眼 */
+.dark ::-webkit-scrollbar-thumb {
+  background-color: oklch(0.4 0 0);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: oklch(0.5 0 0);
+}
+
+/* 选区色跟随主色浅色令牌，与整体视觉语言一致 */
+::selection {
+  background-color: var(--primary-light);
+  color: var(--foreground);
+}
+
+/* 尊重系统减弱动效偏好：关闭过渡与动画，不影响布局 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 :root {
   --radius: 0.625rem;
   /* 视觉升级：主背景带冷灰蓝调，让纯白卡片与面板更有层次（克制高级风） */
@@ -59,6 +83,8 @@ code, pre, kbd, .font-mono {
   --accent: oklch(0.965 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  --warning: oklch(0.666 0.157 58.318);
+  --success: oklch(0.596 0.145 163.225);
   --border: oklch(0.92 0 0);
   --input: oklch(0.922 0 0);
   --ring: #096dd9;
@@ -94,6 +120,8 @@ code, pre, kbd, .font-mono {
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
+  --warning: oklch(0.828 0.189 84.429);
+  --success: oklch(0.765 0.177 163.223);
   --border: #e6f7ff;
   --input: oklch(1 0 0 / 15%);
   --ring: #096dd9;
@@ -133,6 +161,8 @@ code, pre, kbd, .font-mono {
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -149,6 +179,13 @@ code, pre, kbd, .font-mono {
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* 阴影层级对齐 Stitch 设计稿：卡片靠细边框分层，浮层才用柔和阴影 */
+@theme {
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08), 0 2px 4px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.12);
 }
 
 @layer base {

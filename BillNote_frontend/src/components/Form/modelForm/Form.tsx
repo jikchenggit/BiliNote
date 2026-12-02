@@ -291,9 +291,9 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
       <div className="flex max-w-xl flex-col gap-4">
         <div className="flex flex-col gap-2">
           <span className="font-bold">模型列表</span>
-          <div className={'flex flex-col gap-2 rounded bg-[#FEF0F0] p-2.5'}>
-            <h2 className={'font-bold'}>注意!</h2>
-            <span>请确保已经保存供应商信息,以及通过测试连通性.</span>
+          <div className={'flex flex-col gap-1 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-amber-900'}>
+            <h2 className={'text-sm font-semibold'}>注意!</h2>
+            <span className="text-xs">请确保已经保存供应商信息,以及通过测试连通性.</span>
           </div>
           <ModelSelector providerId={id!} />
 

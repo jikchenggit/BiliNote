@@ -190,7 +190,7 @@ export default function UsersSettings() {
             value={batchText}
             onChange={e => setBatchText(e.target.value)}
             placeholder={'zhangsan@company.com,张三\nlisi@company.com,李四,Pass2026\nwangwu@company.com'}
-            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 font-mono text-xs text-slate-800 outline-none focus:border-blue-500"
+            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 font-mono text-xs text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
           />
           <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
             <div className="flex items-center gap-1.5">

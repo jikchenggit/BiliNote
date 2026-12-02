@@ -199,8 +199,8 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
               }
               className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
                 isFullscreen
-                  ? 'border-blue-500 bg-blue-600 text-white hover:bg-blue-700'
-                  : 'border-indigo-500/60 bg-indigo-600/20 text-indigo-200 hover:bg-indigo-600/40'
+                  ? 'border-primary bg-primary text-white hover:bg-primary/90'
+                  : 'border-primary/50 bg-primary/20 text-blue-200 hover:bg-primary/40'
               }`}
             >
               {isFullscreen ? (
@@ -293,12 +293,12 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
           {isFullscreen && (
             showMiniMap ? (
               <div
-                className={`absolute top-4 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 shadow-2xl transition-all ${
+                className={`absolute top-4 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 shadow-lg transition-all ${
                   miniMapLarge ? 'h-[400px] w-[600px]' : 'h-[270px] w-[420px]'
                 } ${miniMapTranslucent ? 'bg-white/90 backdrop-blur-md' : 'bg-white'}`}
               >
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/95 px-2.5 py-1.5 text-xs text-slate-800">
-                  <div className="flex items-center gap-1.5 font-semibold text-blue-700">
+                  <div className="flex items-center gap-1.5 font-semibold text-primary">
                     <BrainCircuit className="h-3.5 w-3.5" />
                     <span>思维导图 · 实时跟随</span>
                   </div>
@@ -307,7 +307,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                       type="button"
                       onClick={() => setMiniMapTranslucent(v => !v)}
                       title="切换半透明 / 实体背景"
-                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-200/80"
+                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-600 transition-colors hover:bg-slate-200/80"
                     >
                       {miniMapTranslucent ? '半透' : '实体'}
                     </button>
@@ -315,7 +315,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                       type="button"
                       onClick={() => setMiniMapLarge(v => !v)}
                       title={miniMapLarge ? '缩小导图小窗' : '放大导图小窗'}
-                      className="rounded p-1 text-slate-600 hover:bg-slate-200/80"
+                      className="rounded p-1 text-slate-600 transition-colors hover:bg-slate-200/80"
                     >
                       {miniMapLarge ? (
                         <Shrink className="h-3.5 w-3.5" />
@@ -327,7 +327,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                       type="button"
                       onClick={() => setShowMiniMap(false)}
                       title="收起导图小窗"
-                      className="rounded p-1 text-slate-600 hover:bg-slate-200/80"
+                      className="rounded p-1 text-slate-600 transition-colors hover:bg-slate-200/80"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>

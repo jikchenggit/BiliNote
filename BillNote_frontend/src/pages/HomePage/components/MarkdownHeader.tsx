@@ -148,7 +148,7 @@ export function MarkdownHeader({
             value={activeCourse.id}
             onChange={e => handleSwitchCourse(e.target.value)}
             title="切换课程"
-            className="h-7 rounded-md border border-primary/20 bg-primary-light px-2 text-xs font-semibold text-primary outline-none hover:bg-primary-light/70"
+            className="h-7 rounded-md border border-primary/20 bg-primary-light px-2 text-xs font-semibold text-primary outline-none hover:bg-primary-light/70 focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             {courses.map(c => (
               <option key={c.id} value={c.id}>
@@ -179,7 +179,7 @@ export function MarkdownHeader({
             value={currentTaskId || ''}
             onChange={e => e.target.value && setCurrentTask(e.target.value)}
             title="快速切换章节"
-            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-foreground outline-none"
+            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-foreground outline-none focus:bg-white focus:ring-2 focus:ring-primary/20"
           >
             {courseChapters.length === 0 ? (
               <option value="">暂无章节</option>

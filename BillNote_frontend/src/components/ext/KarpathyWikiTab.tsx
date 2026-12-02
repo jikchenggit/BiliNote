@@ -39,6 +39,9 @@ import {
   Play,
   XCircle,
   ClipboardList,
+  X,
+  Crosshair,
+  Video,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -1214,8 +1217,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         <aside
           className={
             isFull
-              ? 'flex w-60 shrink-0 flex-col border-r border-slate-200 bg-[#f6f7f9]'
-              : 'absolute inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-slate-200 bg-[#f6f7f9] shadow-lg'
+              ? 'flex w-60 shrink-0 flex-col border-r border-slate-200 bg-muted/40'
+              : 'absolute inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-slate-200 bg-muted/40 shadow-lg'
           }
         >
           <div className="flex items-center gap-1.5 border-b border-slate-200 p-2">
@@ -1225,7 +1228,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 value={searchText}
                 onChange={e => setSearchText(e.target.value)}
                 placeholder="搜索词条..."
-                className="w-full rounded-md border border-slate-200 bg-white py-1 pr-2 pl-7 text-xs text-slate-700 outline-none focus:border-violet-400"
+                className="w-full rounded-md border border-slate-200 bg-white py-1 pr-2 pl-7 text-xs text-slate-700 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20"
               />
             </div>
             <button
@@ -1472,13 +1475,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 setFollowBanner('')
               }}
               title="开启后，视频讲到哪个知识点自动打开对应 Wiki 词条"
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                 autoFollow
                   ? 'border-violet-300 bg-violet-50 text-violet-700'
                   : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-100'
               }`}
             >
-              {autoFollow ? '🎯 跟随: 开' : '跟随: 关'}
+              <Crosshair className="h-3 w-3" aria-hidden="true" />
+              {autoFollow ? '跟随: 开' : '跟随: 关'}
             </button>
 
             <button
@@ -1672,7 +1676,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         {showHelp && (
           <div className="border-b border-blue-100 bg-blue-50/70 px-3 py-2.5 text-xs leading-5 text-slate-700">
             <div className="mb-1 flex items-center justify-between font-semibold text-blue-900">
-              <span>📖 课程演进 Wiki 使用指南</span>
+              <span className="inline-flex items-center gap-1.5">
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                课程演进 Wiki 使用指南
+              </span>
               <button
                 type="button"
                 onClick={() => setShowHelp(false)}
@@ -1698,7 +1705,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 <b>目录折叠</b>：点「实体 / 概念 / 来源」分组标题可折叠该组（条目多的分组默认折叠），右上角「折叠全部 / 展开全部」一键切换，选择会被记住。
               </li>
               <li>
-                <b>🎯 跟随</b>：开启后播放视频时，讲到对应知识点会自动打开关联 Wiki 词条；点击正文紫色 <code className="rounded bg-white px-1">[[词条]]</code> 可像 Obsidian 一样自由跳转。
+                <b>跟随</b>：开启后播放视频时，讲到对应知识点会自动打开关联 Wiki 词条；点击正文紫色 <code className="rounded bg-white px-1">[[词条]]</code> 可像 Obsidian 一样自由跳转。
               </li>
               <li>
                 <b>重建索引 / 一致性巡检 / 导出整个 Wiki</b>（管理员）：「重建索引」重扫全部词条重建总目录；「一致性巡检」调用大模型修复矛盾、补齐悬空双链、合并重复词条；「导出整个 Wiki」打包完整 Obsidian 知识包（词条 + 课件），解压即可导入本地 Obsidian。
@@ -1753,8 +1760,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               if (group.length === 0) return null
               return (
                 <div key={kind} className="mb-1.5 last:mb-0">
-                  <div className="mb-1 text-[11px] font-medium text-slate-500">
-                    {kind === 'courseware' ? '📄 课件' : '🎬 视频笔记'}（{group.length}）
+                  <div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                    {kind === 'courseware'
+                      ? <FileText className="h-3 w-3" aria-hidden="true" />
+                      : <Video className="h-3 w-3" aria-hidden="true" />}
+                    {kind === 'courseware' ? '课件' : '视频笔记'}（{group.length}）
                   </div>
                   <div className="space-y-1">
                     {group.map(item => {
@@ -1895,9 +1905,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                         type="button"
                         onClick={() => setDismissedJobIds(prev => ({ ...prev, [job.id]: true }))}
                         title="关闭此进度条"
-                        className="rounded px-1 py-0.5 text-[11px] text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        className="rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                        aria-label="关闭此进度条"
                       >
-                        ✕
+                        <X className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -1948,13 +1959,17 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         {/* 自动跟随命中提示条 */}
         {autoFollow && followBanner && (
           <div className="flex items-center justify-between border-b border-violet-100 bg-violet-50/70 px-3 py-1 text-[11px] text-violet-700">
-            <span className="truncate">🎯 {followBanner}</span>
+            <span className="inline-flex min-w-0 items-center gap-1 truncate">
+              <Crosshair className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{followBanner}</span>
+            </span>
             <button
               type="button"
               onClick={() => setFollowBanner('')}
-              className="ml-2 shrink-0 text-violet-400 hover:text-violet-700"
+              className="ml-2 shrink-0 rounded p-0.5 text-violet-400 transition-colors hover:text-violet-700"
+              aria-label="关闭跟随提示"
             >
-              ×
+              <X className="h-3 w-3" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -2137,7 +2152,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   value={schemaDraft}
                   onChange={e => setSchemaDraft(e.target.value)}
                   spellCheck={false}
-                  className="h-[calc(100vh-15rem)] min-h-[420px] w-full resize-y rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-6 text-slate-800 outline-none focus:border-sky-400"
+                  className="h-[calc(100vh-15rem)] min-h-[420px] w-full resize-y rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-6 text-slate-800 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20"
                 />
               ) : (
                 <article className="text-sm">

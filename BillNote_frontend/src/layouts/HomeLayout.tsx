@@ -621,7 +621,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
               )}
 
               {isAdmin && creatingCourse && (
-                <div className="mt-1 flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/60 p-1">
+                <div className="mt-1 flex items-center gap-1 rounded-md border border-primary/25 bg-primary-light/60 p-1">
                   <input
                     autoFocus
                     type="text"
@@ -635,12 +635,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         setNewCourseName('')
                       }
                     }}
-                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500"
+                    className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
                   />
                   <button
                     type="button"
                     onClick={handleCreateCourse}
-                    className="shrink-0 rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                    className="shrink-0 rounded bg-primary px-2 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     确定
                   </button>
@@ -869,7 +869,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             title="按住左右拖动调整侧栏宽度"
             className="group absolute top-0 right-0 z-30 flex h-full w-1.5 cursor-col-resize items-center justify-center transition-colors hover:bg-primary/40"
           >
-            <div className="h-8 w-0.5 rounded-full bg-border group-hover:bg-white" />
+            <div className="h-8 w-0.5 rounded-full bg-border group-hover:bg-primary/60" />
           </div>
         </aside>
       ) : null}

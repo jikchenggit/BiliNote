@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Loader2, AlertTriangle, RotateCcw, Clipboard } from 'lucide-react'
+import { Loader2, AlertTriangle, RotateCcw, Clipboard, Check } from 'lucide-react'
 import { useBackendEvents } from '@/components/BackendHealth/useBackendEvents'
 
 // 失败态预览里最多展示几行 stderr。比这还多就请用户去 copyLogs() 拷出来。
@@ -106,9 +106,13 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
               </Button>
               {isTauri && (
                 <Button size="sm" variant="outline" onClick={handleCopy} className="gap-1.5">
-                  <Clipboard className="w-4 h-4" />
+                  {copyResult === 'ok' ? (
+                    <Check className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <Clipboard className="w-4 h-4" />
+                  )}
                   {copyResult === 'ok'
-                    ? '已复制 ✓'
+                    ? '已复制'
                     : copyResult === 'fail'
                       ? '复制失败'
                       : '复制启动日志'}
