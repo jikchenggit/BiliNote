@@ -517,6 +517,27 @@ def test_gateway_json_returns_default_on_parse_failure():
     assert gateway.json([{"role": "user", "content": "x"}], default={}) == {}
 
 
+def test_gateway_retries_sdk_timeout_without_status_code():
+    # OpenAI SDK 的 APITimeoutError：无 status_code、非内置 TimeoutError 子类，
+    # 文案是 "Request timed out."——必须识别为可重试，否则首次超时即失败。
+    APITimeoutError = type("APITimeoutError", (Exception,), {})
+    client = _FakeClient([APITimeoutError("Request timed out."), '{"ok": 1}'])
+    gateway = LlmGateway(client, "m", retry_delay=0.0, sleep=lambda _s: None)
+    assert gateway.json([{"role": "user", "content": "x"}]) == {"ok": 1}
+    assert len(client.chat.completions.calls) == 2
+
+
+def test_gateway_does_not_retry_auth_error():
+    class _AuthError(Exception):
+        status_code = 401
+
+    client = _FakeClient([_AuthError("invalid api key")])
+    gateway = LlmGateway(client, "m", retry_delay=0.0, sleep=lambda _s: None)
+    with pytest.raises(LlmError, match="invalid api key"):
+        gateway.chat([{"role": "user", "content": "x"}])
+    assert len(client.chat.completions.calls) == 1
+
+
 def _resp_with(content, finish=None, reasoning=None):
     message = type("M", (), {"content": content, "reasoning_content": reasoning})()
     choice = type("C", (), {"message": message, "finish_reason": finish})()

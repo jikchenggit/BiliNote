@@ -145,14 +145,21 @@ def is_retryable(exc: Exception) -> bool:
     """判断异常是否属于可重试的瞬时错误。"""
     if isinstance(exc, (TimeoutError, ConnectionError)):
         return True
-    status = _status_code_of(exc)
-    if status is None:
-        return False
-    if status in RETRYABLE_STATUS:
+    # OpenAI SDK 的 APITimeoutError / APIConnectionError 不带 status_code，
+    # 也不是内置 TimeoutError 子类，必须按类名识别，否则超时首次即失败不重试。
+    if type(exc).__name__ in ("APITimeoutError", "APIConnectionError", "ReadTimeout", "ConnectTimeout"):
         return True
-    # 兼容端点常用 5xx 泛化错误
+    status = _status_code_of(exc)
+    if status is not None and status in RETRYABLE_STATUS:
+        return True
+    # 兼容端点常用 5xx 泛化错误 / 无状态码的网络错误文案
     message = str(exc).lower()
-    return "timeout" in message or "overloaded" in message or "rate limit" in message
+    return (
+        "timeout" in message
+        or "timed out" in message
+        or "overloaded" in message
+        or "rate limit" in message
+    )
 
 
 class LlmGateway:

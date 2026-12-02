@@ -467,7 +467,9 @@ def resolve_llm(
     client = OpenAI(
         api_key=_field(provider, "api_key"),
         base_url=_field(provider, "base_url"),
-        timeout=120.0,
+        # 推理模型 + 大 max_tokens 的抽取/编译单次调用可达数分钟，
+        # 120s 会频繁 Request timed out；重试由 LlmGateway 统一控制。
+        timeout=600.0,
         max_retries=0,
     )
     return client, resolved_model
