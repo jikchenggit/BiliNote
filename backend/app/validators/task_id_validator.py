@@ -14,9 +14,15 @@ def is_valid_task_id(task_id: str) -> bool:
 
 
 def validate_task_id_field(value):
-    """pydantic field_validator 用：None 透传（可选字段），非法值抛 ValueError。"""
+    """pydantic field_validator 用：None 透传（可选字段），非法值抛 ValueError。
+
+    空字符串视为「未传」（前端新建任务时习惯传 ''），归一成 None，
+    路由层 `if data.task_id:` 会据此走新建 uuid 分支；非空非法值仍拒绝。
+    """
     if value is None:
         return value
+    if isinstance(value, str) and not value.strip():
+        return None
     if not is_valid_task_id(value):
         raise ValueError("task_id 只能包含字母、数字、下划线、连字符（1-64 位）")
     return value

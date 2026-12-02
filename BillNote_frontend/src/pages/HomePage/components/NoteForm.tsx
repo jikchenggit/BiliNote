@@ -647,7 +647,7 @@ const NoteForm = () => {
           video_url: vids[i].url,
           model_name: matchedModel.model_name,
           provider_id: matchedModel.provider_id,
-          task_id: '',
+          // 新建任务不传 task_id（后端校验器拒绝空串，省略即走新建 uuid 分支）
         }
         const data = await generateNote(payload, { silent: true })
         addPendingTask(data.task_id, payload.platform, payload)
@@ -686,7 +686,7 @@ const NoteForm = () => {
           video_url: vids[i].url,
           model_name: matchedModel.model_name,
           provider_id: matchedModel.provider_id,
-          task_id: '',
+          // 新建任务不传 task_id（后端校验器拒绝空串，省略即走新建 uuid 分支）
         }
         const data = await generateNote(payload, { silent: true })
         addPendingTask(data.task_id, payload.platform, payload)
@@ -765,7 +765,8 @@ const NoteForm = () => {
       ...values,
       video_url: values.platform === 'local' ? rawUrl : withScheme(rawUrl),
       provider_id: matchedModel.provider_id,
-      task_id: currentTaskId || '',
+      // 仅重试时携带 task_id，新建省略（后端校验器拒绝空串）
+      ...(currentTaskId ? { task_id: currentTaskId } : {}),
     }
     if (currentTaskId) {
       retryTask(currentTaskId, payload)
