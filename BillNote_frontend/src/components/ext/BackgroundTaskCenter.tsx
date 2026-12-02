@@ -99,6 +99,11 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
     },
   }
 
+// 视频笔记的 Wiki 摄入任务（文件名以「视频笔记-」开头）归入视频选项卡：
+// 与视频生成同属一条流水线，报错/重试集中在一处查看；课件Wiki 页签只留 PDF 课件。
+const isVideoNoteWikiTask = (t: CenterTaskItem) =>
+  t.kind === 'wiki' && (t.title || '').startsWith('视频笔记-')
+
 export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   collapsed = false,
 }) => {
@@ -208,6 +213,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     if (filter === 'all') return tasks
     if (filter === 'backup') {
       return tasks.filter(t => t.kind === 'backup' || t.kind === 'system')
+    }
+    if (filter === 'video') {
+      return tasks.filter(t => t.kind === 'video' || isVideoNoteWikiTask(t))
+    }
+    if (filter === 'wiki') {
+      return tasks.filter(t => t.kind === 'wiki' && !isVideoNoteWikiTask(t))
     }
     return tasks.filter(t => t.kind === filter)
   }, [tasks, filter])
@@ -660,7 +671,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
               ) : (
                 <div className="space-y-2.5">
                   {filteredTasks.map(task => {
-                    const kindMeta = KIND_META[task.kind] || KIND_META.system
+                    const kindMeta = isVideoNoteWikiTask(task)
+                      ? { label: '笔记入库', badgeClass: 'bg-primary-light text-primary', icon: Video }
+                      : KIND_META[task.kind] || KIND_META.system
                     const statusMeta = STATUS_META[task.status] || STATUS_META.running
                     const stageText =
                       task.kind === 'wiki'
