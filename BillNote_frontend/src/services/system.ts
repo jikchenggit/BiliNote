@@ -14,6 +14,10 @@ export interface SysHealth {
     /** 是否实际检查过 —— 在线引擎跳过检查时为 false */
     checked: boolean
   }
+  /** 当前后端进程的引导标识；重启后会变化，用于确认「新进程真的起来了」 */
+  boot_id?: string
+  /** 当前后端进程启动时间 */
+  boot_time?: string
 }
 
 /** 详细健康状态：用于设置页 / 启动诊断。后端始终返回 200，按字段判断各项。 */
@@ -51,3 +55,62 @@ export const getDeployStatus = async (): Promise<DeployStatus> => {
   return await request.get('/deploy_status')
 }
 
+export interface RestartResult {
+  /** 重启前保存断点的未完成任务数 */
+  videoSaved: number
+  wikiSaved: number
+  /** 重启方式：supervisor（Docker/supervisord）/ systemd / standalone */
+  mode: string
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/**
+ * 重启后端服务并等待新进程就绪。
+ *
+ * 关键点：旧进程退出前仍可能应答 `/api/sys_health`，只判断 HTTP 200 会把「旧进程还没断气」
+ * 当成「已就绪」。因此先取当前进程的 `boot_id`，轮询到 **boot_id 变化** 才认为重启完成。
+ * 后端在重启前已把未完成任务的断点落盘，新进程启动会自动续跑。
+ */
+export async function restartBackendService(
+  apiBase: string,
+  authHeaders: Record<string, string>,
+  options?: { timeoutMs?: number },
+): Promise<RestartResult> {
+  const res = await fetch(`${apiBase}/api/admin/system/restart`, {
+    method: 'POST',
+    headers: { ...authHeaders },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail || data?.msg || `重启服务失败 (${res.status})`)
+  }
+
+  const videoSaved = Number(data?.recovered_saved?.video || 0)
+  const wikiSaved = Number(data?.recovered_saved?.wiki || 0)
+  const mode = String(data?.mode || '')
+  const previousBootId = String(data?.boot_id || '')
+
+  // 给旧进程留出退出时间，避免第一次轮询打到还没断气的旧进程
+  await sleep(1500)
+
+  const deadline = Date.now() + (options?.timeoutMs ?? 60000)
+  while (Date.now() < deadline) {
+    try {
+      const health = await fetch(`${apiBase}/api/sys_health`, { cache: 'no-store' })
+      if (health.ok) {
+        const payload = await health.json().catch(() => null)
+        const bootId = String(payload?.data?.boot_id || '')
+        // 老版本后端没有 boot_id 时退化为「只要能应答就算就绪」
+        if (!previousBootId || (bootId && bootId !== previousBootId)) {
+          return { videoSaved, wikiSaved, mode }
+        }
+      }
+    } catch {
+      // 重启中连接拒绝属正常现象，继续轮询
+    }
+    await sleep(1000)
+  }
+
+  throw new Error('服务重启超时，请检查容器或终端日志')
+}

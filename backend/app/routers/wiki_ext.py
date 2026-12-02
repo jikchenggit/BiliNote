@@ -56,8 +56,12 @@ from app.services.wiki import query as wiki_query
 from app.services.wiki import store as wiki_store
 from app.services.wiki.llm import LlmGateway
 from app.services.wiki.store import get_wiki_store, load_schema, list_all_pages
+from app.utils.atomic_json import read_json_safe, write_json_atomic
+from app.utils.logger import get_logger
 
 load_dotenv()
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/ext", tags=["Wiki-And-VLM"])
 
@@ -73,6 +77,8 @@ _jobs_lock = threading.Lock()
 _paused_wiki_jobs: set[str] = set()
 _cancelled_wiki_jobs: set[str] = set()
 _wiki_pause_cond = threading.Condition()
+_active_wiki_jobs: set[str] = set()
+_wiki_queue_lock = threading.Lock()
 
 # 课件 Wiki 全局并行摄入线程池（默认最多同时摄入 2 份课件，防止大模型限流）
 _WIKI_INGEST_MAX_WORKERS = max(1, int(os.getenv("WIKI_INGEST_MAX_WORKERS", "2")))
@@ -80,6 +86,52 @@ _wiki_ingest_executor = ThreadPoolExecutor(
     max_workers=_WIKI_INGEST_MAX_WORKERS,
     thread_name_prefix="wiki-ingest",
 )
+
+
+def _wiki_queue_path() -> Path:
+    return _store_base() / "_ingest_queue.json"
+
+
+def _load_wiki_queue() -> list[dict]:
+    data = read_json_safe(str(_wiki_queue_path()))
+    return data if isinstance(data, list) else []
+
+
+def _save_wiki_queue(items: list[dict]) -> None:
+    p = _wiki_queue_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(str(p), items)
+
+
+def _persist_wiki_queue_item(item: dict) -> None:
+    with _wiki_queue_lock:
+        items = _load_wiki_queue()
+        items = [x for x in items if x.get("id") != item.get("id")]
+        items.append(item)
+        _save_wiki_queue(items)
+
+
+def _update_wiki_queue_stage(job_id: str, stage: str) -> None:
+    with _wiki_queue_lock:
+        items = _load_wiki_queue()
+        changed = False
+        for x in items:
+            if x.get("id") == job_id:
+                x["stage"] = stage
+                changed = True
+                break
+        if changed:
+            _save_wiki_queue(items)
+
+
+def _remove_wiki_queue_item(job_id: Optional[str]) -> None:
+    if not job_id:
+        return
+    with _wiki_queue_lock:
+        items = _load_wiki_queue()
+        filtered = [x for x in items if x.get("id") != job_id]
+        if len(filtered) != len(items):
+            _save_wiki_queue(filtered)
 
 
 def _dispatch_wiki_ingest_batch(tasks: list[tuple[tuple, dict]]) -> None:
@@ -90,6 +142,135 @@ def _dispatch_wiki_ingest_batch(tasks: list[tuple[tuple, dict]]) -> None:
             fut.result()
         except Exception:
             pass
+
+
+def _submit_wiki_job_from_record(rec: dict) -> bool:
+    """将持久化队列记录重新提交到全局 2 并发线程池。"""
+    job_id = rec.get("id")
+    if not job_id:
+        return False
+    with _wiki_queue_lock:
+        if job_id in _active_wiki_jobs:
+            return False
+        _active_wiki_jobs.add(job_id)
+
+    raw_path_str = rec.get("raw_path") or ""
+    raw_path = Path(raw_path_str) if raw_path_str else None
+    source_tags = tuple(rec.get("source_tags") or ("courseware",))
+    _wiki_ingest_executor.submit(
+        bg_ingest_doc,
+        rec.get("filename") or "courseware",
+        rec.get("text") or "",
+        rec.get("provider_id"),
+        rec.get("model_name"),
+        rec.get("video_context") or "",
+        rec.get("course") or "kcsm",
+        job_id,
+        source_tags,
+        bool(rec.get("force", False)),
+        raw_path=raw_path,
+    )
+    return True
+
+
+def mark_interrupted_wiki_jobs_on_shutdown() -> int:
+    """优雅停机/Ctrl-C 时同步未完成 Wiki 摄入队列状态到磁盘。"""
+    with _jobs_lock:
+        snapshot = {j["id"]: dict(j) for j in _ingest_jobs}
+
+    with _wiki_queue_lock:
+        items = _load_wiki_queue()
+        kept: list[dict] = []
+        for rec in items:
+            jid = rec.get("id")
+            job = snapshot.get(jid)
+            cur_stage = (job.get("stage") if job else rec.get("stage")) or "queued"
+            if cur_stage in ("done", "failed", "cancelled"):
+                continue
+            rec["stage"] = "paused" if cur_stage == "paused" else "queued"
+            kept.append(rec)
+        _save_wiki_queue(kept)
+        return len(kept)
+
+
+def recover_unfinished_wiki_jobs() -> int:
+    """启动时恢复未完成的课件 Wiki 摄入任务（paused 保持暂停态）。"""
+    with _wiki_queue_lock:
+        items = _load_wiki_queue()
+
+    if not items:
+        return 0
+
+    recovered = 0
+    valid_items: list[dict] = []
+    for rec in items:
+        jid = rec.get("id")
+        if not jid:
+            continue
+        raw_path_str = rec.get("raw_path") or ""
+        if raw_path_str and not Path(raw_path_str).exists():
+            continue
+        valid_items.append(rec)
+
+    with _wiki_queue_lock:
+        _save_wiki_queue(valid_items)
+
+    now = datetime.now().strftime("%H:%M:%S")
+    for rec in valid_items:
+        jid = rec["id"]
+        filename = rec.get("filename") or "courseware"
+        course = rec.get("course") or "kcsm"
+        stage = rec.get("stage") or "queued"
+        is_paused = stage == "paused"
+
+        with _jobs_lock:
+            exists = any(j["id"] == jid for j in _ingest_jobs)
+            if not exists:
+                _ingest_jobs.insert(
+                    0,
+                    {
+                        "id": jid,
+                        "course": course,
+                        "filename": filename,
+                        "stage": "paused" if is_paused else "queued",
+                        "progress": 10,
+                        "message": (
+                            "已暂停摄入，点击「继续」恢复"
+                            if is_paused
+                            else f"服务重启，已自动恢复摄入队列《{filename}》..."
+                        ),
+                        "touched_pages": [],
+                        "error": "",
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                )
+
+        if is_paused:
+            with _wiki_pause_cond:
+                _paused_wiki_jobs.add(jid)
+            continue
+
+        with _wiki_pause_cond:
+            _paused_wiki_jobs.discard(jid)
+        try:
+            if _submit_wiki_job_from_record(rec):
+                recovered += 1
+        except Exception as exc:  # noqa: BLE001 - 单条恢复失败不应中断其余课件
+            logger.warning(f"恢复课件摄入任务失败 (job_id={jid}): {exc}")
+
+    return recovered
+
+
+def shutdown_wiki_ingest_executor() -> None:
+    """停机钩子：丢掉还在排队（未开始）的摄入任务，已运行线程交给停机看门狗兜底。
+
+    队列本身已经落盘（`_ingest_queue.json`），下次启动会被 `recover_unfinished_wiki_jobs` 捞回。
+    """
+    try:
+        _wiki_ingest_executor.shutdown(wait=False, cancel_futures=True)
+    except Exception:
+        pass
 
 
 def _get_course_lock(course: str = "kcsm") -> threading.Lock:
@@ -323,6 +504,9 @@ def bg_ingest_doc(
 ) -> None:
     """摄入算子：把原始课件（及关联视频笔记）编译成结构化双链 Wiki 词条。"""
     started = time.time()
+    if job_id:
+        with _wiki_queue_lock:
+            _active_wiki_jobs.add(job_id)
     try:
         paths = _wiki_paths(course)
         store = paths.store
@@ -406,9 +590,11 @@ def bg_ingest_doc(
                 ),
                 touched_pages=touched,
             )
+            _remove_wiki_queue_item(job_id)
     except _WikiJobCancelled:
         if job_id:
             _update_job(job_id, stage="cancelled", message="已取消摄入")
+            _remove_wiki_queue_item(job_id)
         return
     except Exception as e:
         if job_id:
@@ -419,7 +605,12 @@ def bg_ingest_doc(
                 message=f"摄入失败：{e}",
                 error=str(e),
             )
+            _remove_wiki_queue_item(job_id)
         raise
+    finally:
+        if job_id:
+            with _wiki_queue_lock:
+                _active_wiki_jobs.discard(job_id)
 
 
 class FrameAskReq(BaseModel):
@@ -539,6 +730,19 @@ def ingest_staged_courseware(
     for safe_name, p in resolved_targets:
         job_id = _create_job(req.course, safe_name)
         _update_job(job_id, stage="queued", progress=10, message=f"已加入后台解析与摄入队列《{safe_name}》...")
+        _persist_wiki_queue_item({
+            "id": job_id,
+            "filename": safe_name,
+            "text": "",
+            "provider_id": req.provider_id,
+            "model_name": req.model_name,
+            "video_context": req.video_context,
+            "course": req.course,
+            "source_tags": ["courseware"],
+            "force": req.force,
+            "raw_path": str(p),
+            "stage": "queued",
+        })
         batch_tasks.append((
             (
                 safe_name,
@@ -588,6 +792,19 @@ def upload_courseware(
         _update_job(job_id, stage="queued", progress=10, message=f"已保存课件《{name}》，等待后台解析与摄入...")
         with open(dest, "wb") as out:
             shutil.copyfileobj(f.file, out, length=1024 * 1024)
+        _persist_wiki_queue_item({
+            "id": job_id,
+            "filename": name,
+            "text": "",
+            "provider_id": provider_id,
+            "model_name": model_name,
+            "video_context": video_context,
+            "course": course,
+            "source_tags": ["courseware"],
+            "force": False,
+            "raw_path": str(dest),
+            "stage": "queued",
+        })
         batch_tasks.append((
             (
                 name,
@@ -617,6 +834,19 @@ def ingest_current_note(
     resolve_llm(req.provider_id, req.model_name, role="compile")
     label = f"视频笔记-{req.title}"
     job_id = _create_job(req.course, label)
+    _persist_wiki_queue_item({
+        "id": job_id,
+        "filename": label,
+        "text": req.content,
+        "provider_id": req.provider_id,
+        "model_name": req.model_name,
+        "video_context": "",
+        "course": req.course,
+        "source_tags": ["video-note"],
+        "force": False,
+        "raw_path": "",
+        "stage": "queued",
+    })
     bg.add_task(
         _dispatch_wiki_ingest_batch,
         [(
@@ -661,6 +891,7 @@ def pause_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
         _paused_wiki_jobs.add(job_id)
         _wiki_pause_cond.notify_all()
     _update_job(job_id, stage="paused", message="已暂停摄入，点击「继续」恢复")
+    _update_wiki_queue_stage(job_id, "paused")
     return {"job_id": job_id, "stage": "paused"}
 
 
@@ -680,6 +911,12 @@ def resume_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
         _wiki_pause_cond.notify_all()
     if found["stage"] == "paused":
         _update_job(job_id, stage="compiling", message="已恢复摄入，继续处理...")
+    _update_wiki_queue_stage(job_id, "queued")
+    with _wiki_queue_lock:
+        is_active = job_id in _active_wiki_jobs
+        queued_rec = next((x for x in _load_wiki_queue() if x.get("id") == job_id), None)
+    if not is_active and queued_rec is not None:
+        _submit_wiki_job_from_record(queued_rec)
     return {"job_id": job_id, "stage": "compiling"}
 
 
@@ -701,6 +938,7 @@ def cancel_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
         _paused_wiki_jobs.discard(job_id)
         _wiki_pause_cond.notify_all()
     _update_job(job_id, stage="cancelled", message="已取消摄入")
+    _remove_wiki_queue_item(job_id)
     return {"job_id": job_id, "stage": "cancelled"}
 
 

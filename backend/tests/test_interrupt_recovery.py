@@ -1,0 +1,252 @@
+"""中断恢复策略回归测试（进程崩溃 / Ctrl-C / 服务重启按钮）。
+
+覆盖三件事：
+1. 视频任务：断点元数据落盘 → 重启后自动重新入队；PAUSED 保持暂停；终态清理元数据；
+2. 视频任务：没有元数据的「幽灵状态」要收敛成 FAILED，不能永远显示进行中；
+3. 课件 Wiki：持久化队列重启后自动续跑，paused 保持暂停，原始文件缺失的记录被丢弃。
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from app.enmus.task_status_enums import TaskStatus
+from app.routers import backup as backup_router
+from app.routers import note as note_router
+from app.routers import wiki_ext
+
+_META = {
+    "video_url": "https://www.bilibili.com/video/BV1xx411c7mD",
+    "platform": "bilibili",
+    "model_name": "gpt-4o-mini",
+    "provider_id": "prov-1",
+    "quality": "medium",
+}
+
+
+@pytest.fixture()
+def note_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(note_router, "NOTE_OUTPUT_DIR", str(tmp_path))
+    note_router._active_video_tasks.clear()
+    yield tmp_path
+    note_router._active_video_tasks.clear()
+
+
+def _write_status(directory: Path, task_id: str, status: str, message: str = "") -> None:
+    payload: dict = {"status": status}
+    if message:
+        payload["message"] = message
+    (directory / f"{task_id}.status.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _read_status(directory: Path, task_id: str) -> dict:
+    return json.loads((directory / f"{task_id}.status.json").read_text(encoding="utf-8"))
+
+
+def test_recover_requeues_interrupted_video_task(note_dir, monkeypatch):
+    """崩溃前停在 DOWNLOADING 的任务，重启后要自动重新排队。"""
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        note_router,
+        "_submit_video_task_from_meta",
+        lambda tid, meta: submitted.append(tid) or True,
+    )
+    note_router._save_video_task_meta("t1", dict(_META))
+    _write_status(note_dir, "t1", TaskStatus.DOWNLOADING.value)
+
+    assert note_router.recover_unfinished_video_tasks() == 1
+    assert submitted == ["t1"]
+    assert _read_status(note_dir, "t1")["status"] == TaskStatus.PENDING.value
+
+
+def test_recover_drops_meta_of_finished_task(note_dir):
+    note_router._save_video_task_meta("t2", dict(_META))
+    _write_status(note_dir, "t2", TaskStatus.SUCCESS.value)
+
+    assert note_router.recover_unfinished_video_tasks() == 0
+    assert not (note_dir / "t2.meta.json").exists()
+    assert _read_status(note_dir, "t2")["status"] == TaskStatus.SUCCESS.value
+
+
+def test_recover_keeps_paused_task(note_dir, monkeypatch):
+    """暂停态是用户显式意图，重启后不能偷偷续跑。"""
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        note_router,
+        "_submit_video_task_from_meta",
+        lambda tid, meta: submitted.append(tid) or True,
+    )
+    note_router._save_video_task_meta("t3", dict(_META))
+    _write_status(note_dir, "t3", TaskStatus.PAUSED.value)
+
+    assert note_router.recover_unfinished_video_tasks() == 0
+    assert submitted == []
+    assert note_router.task_control.is_paused("t3")
+    note_router.task_control.clear_task("t3")
+
+
+def test_recover_marks_orphan_status_failed(note_dir):
+    """没有断点元数据的非终态任务收敛成 FAILED，避免任务中心出现僵尸行。"""
+    _write_status(note_dir, "t4", TaskStatus.TRANSCRIBING.value)
+
+    note_router.recover_unfinished_video_tasks()
+
+    payload = _read_status(note_dir, "t4")
+    assert payload["status"] == TaskStatus.FAILED.value
+    assert "断点" in payload["message"]
+
+
+def test_recover_marks_incomplete_meta_failed(note_dir):
+    """断点字段不完整的任务不能无限重试，直接收敛为失败。"""
+    note_router._save_video_task_meta("t7", {"platform": "bilibili"})
+    _write_status(note_dir, "t7", TaskStatus.PENDING.value)
+
+    assert note_router.recover_unfinished_video_tasks() == 0
+    assert not (note_dir / "t7.meta.json").exists()
+    assert _read_status(note_dir, "t7")["status"] == TaskStatus.FAILED.value
+
+
+def test_resume_with_meta_requeues(note_dir, monkeypatch):
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        note_router,
+        "_submit_video_task_from_meta",
+        lambda tid, meta: submitted.append(tid) or True,
+    )
+    note_router._save_video_task_meta("t10", dict(_META))
+    _write_status(note_dir, "t10", TaskStatus.PAUSED.value)
+
+    body = json.loads(note_router.resume_task("t10").body.decode("utf-8"))
+
+    assert body["code"] == 0
+    assert submitted == ["t10"]
+    assert _read_status(note_dir, "t10")["status"] == TaskStatus.PENDING.value
+    note_router.task_control.clear_task("t10")
+
+
+def test_resume_without_meta_marks_failed(note_dir):
+    """重启后残留的 PAUSED 但没有断点：点「恢复」应明确失败，而不是永远排队。"""
+    _write_status(note_dir, "t8", TaskStatus.PAUSED.value)
+
+    resp = note_router.resume_task("t8")
+    body = json.loads(resp.body.decode("utf-8"))
+
+    assert body["code"] != 0
+    assert _read_status(note_dir, "t8")["status"] == TaskStatus.FAILED.value
+    note_router.task_control.clear_task("t8")
+
+
+def test_shutdown_saves_breakpoints(note_dir):
+    note_router._save_video_task_meta("t5", dict(_META))
+    _write_status(note_dir, "t5", TaskStatus.TRANSCRIBING.value)
+    note_router._save_video_task_meta("t6", dict(_META))
+    _write_status(note_dir, "t6", TaskStatus.SUCCESS.value)
+
+    assert note_router.mark_interrupted_video_tasks_on_shutdown() == 1
+    assert _read_status(note_dir, "t5")["status"] == TaskStatus.PENDING.value
+    assert not (note_dir / "t6.meta.json").exists()
+
+
+@pytest.fixture()
+def wiki_queue(tmp_path, monkeypatch):
+    queue_path = tmp_path / "_ingest_queue.json"
+    monkeypatch.setattr(wiki_ext, "_wiki_queue_path", lambda: queue_path)
+    monkeypatch.setattr(wiki_ext, "_ingest_jobs", [])
+    wiki_ext._paused_wiki_jobs.clear()
+    wiki_ext._active_wiki_jobs.clear()
+    yield queue_path
+    wiki_ext._paused_wiki_jobs.clear()
+    wiki_ext._active_wiki_jobs.clear()
+
+
+def test_wiki_recovery_requeues_queued_and_keeps_paused(wiki_queue, tmp_path, monkeypatch):
+    raw = tmp_path / "course.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    items = [
+        {"id": "w1", "filename": "a.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "queued"},
+        {"id": "w2", "filename": "b.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "paused"},
+        {"id": "w3", "filename": "c.pdf", "raw_path": str(tmp_path / "gone.pdf"), "course": "kcsm", "stage": "queued"},
+    ]
+    wiki_queue.write_text(json.dumps(items), encoding="utf-8")
+
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        wiki_ext,
+        "_submit_wiki_job_from_record",
+        lambda rec: submitted.append(rec["id"]) or True,
+    )
+
+    assert wiki_ext.recover_unfinished_wiki_jobs() == 1
+    assert submitted == ["w1"]
+    assert wiki_ext._paused_wiki_jobs == {"w2"}
+
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert {x["id"] for x in saved} == {"w1", "w2"}
+    assert any(j["id"] == "w2" and j["stage"] == "paused" for j in wiki_ext._ingest_jobs)
+
+
+def test_wiki_shutdown_resets_running_jobs_to_queued(wiki_queue, tmp_path):
+    raw = tmp_path / "course.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    items = [
+        {"id": "w1", "filename": "a.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "compiling"},
+        {"id": "w2", "filename": "b.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "done"},
+    ]
+    wiki_queue.write_text(json.dumps(items), encoding="utf-8")
+
+    assert wiki_ext.mark_interrupted_wiki_jobs_on_shutdown() == 1
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert [(x["id"], x["stage"]) for x in saved] == [("w1", "queued")]
+
+
+def test_restart_argv_wraps_python_script(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["main.py"])
+    assert backup_router._restart_argv() == [sys.executable, "main.py"]
+
+
+def test_restart_argv_rejects_unknown_command(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["totally-unknown-cmd-xyz"])
+    monkeypatch.setattr(backup_router.shutil, "which", lambda _name: None)
+    assert backup_router._restart_argv() is None
+
+
+def test_restart_endpoint_saves_breakpoints(note_dir, monkeypatch):
+    """重启接口要先落盘断点再退出进程，并把旧进程的 boot_id 回给前端。"""
+    scheduled: list[tuple] = []
+    monkeypatch.setattr(backup_router, "_perform_process_restart", lambda *a, **k: scheduled.append(a))
+    monkeypatch.setattr(backup_router, "_restart_in_progress", False)
+    monkeypatch.setattr(wiki_ext, "mark_interrupted_wiki_jobs_on_shutdown", lambda: 0)
+
+    note_router._save_video_task_meta("t9", dict(_META))
+    _write_status(note_dir, "t9", TaskStatus.DOWNLOADING.value)
+
+    resp = backup_router.restart_system(_admin={"role": "admin"})
+
+    assert resp["status"] == "restarting"
+    assert resp["boot_id"]
+    assert resp["recovered_saved"]["video"] == 1
+    assert _read_status(note_dir, "t9")["status"] == TaskStatus.PENDING.value
+
+
+def test_restart_endpoint_requires_admin():
+    """重启服务是管理员能力：路由依赖里必须挂着管理员校验。"""
+    found = False
+    for route in backup_router.router.routes:
+        if getattr(route, "path", "") != "/api/admin/system/restart":
+            continue
+        dependant = getattr(route, "dependant", None)
+        calls: list = []
+
+        def collect(dep):
+            calls.append(dep.call)
+            for sub in dep.dependencies:
+                collect(sub)
+
+        if dependant is not None:
+            collect(dependant)
+        assert wiki_ext.require_admin_dep in calls
+        found = True
+    assert found, "未找到 /api/admin/system/restart 路由"

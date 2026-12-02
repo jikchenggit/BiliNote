@@ -1,6 +1,8 @@
 import gzip
 import io
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -17,6 +19,7 @@ from app.exceptions.exception_handlers import register_exception_handlers
 # from app.db.model_dao import init_model_table
 # from app.db.provider_dao import init_provider_table
 from app.utils.logger import get_logger
+from app.utils.boot_info import BOOT_ID
 from app import create_app
 from app.services.transcriber_config_manager import TranscriberConfigManager
 from events import register_handler
@@ -77,12 +80,66 @@ async def lifespan(app: FastAPI):
         if _proxy:
             logger.info(f"           已应用全局代理到环境变量: {_proxy}")
 
-        logger.info("[startup 5/5] 启动完成，等待请求")
+        # 崩溃/Ctrl-C 后启动自动断点恢复
+        if os.getenv("BILINOTE_DISABLE_AUTO_RECOVERY") != "1":
+            try:
+                from app.routers.note import recover_unfinished_video_tasks
+                from app.routers.wiki_ext import recover_unfinished_wiki_jobs
+                v_cnt = recover_unfinished_video_tasks()
+                w_cnt = recover_unfinished_wiki_jobs()
+                if v_cnt or w_cnt:
+                    logger.info(f"[startup] 已自动恢复未完成任务: 视频={v_cnt}, 课件Wiki={w_cnt}")
+            except Exception as rec_exc:
+                logger.warning(f"[startup] 自动恢复未完成任务时出现异常（已忽略）: {rec_exc}")
+
+        logger.info(f"[startup 5/5] 启动完成，等待请求 (boot_id={BOOT_ID})")
     except Exception:
         logger.exception("[startup FAILED] 后端启动期异常，详见堆栈；容器会退出并由 restart 策略决定是否重试")
         raise
 
     yield
+
+    _shutdown_gracefully()
+
+
+def _shutdown_gracefully() -> None:
+    """Ctrl-C (SIGINT) / SIGTERM 优雅停机：保存断点 → 取消排队任务 → 看门狗兜底强杀。
+
+    为什么需要看门狗：视频下载 / Whisper 转写跑在线程池里，Python 无法从外部打断线程；
+    解释器退出时会 `join` 这些非守护线程，于是「按了 Ctrl-C 但进程还在跑十分钟」。
+    这里给一段可配置的宽限期（默认 3s），到点直接 `os._exit`，保证终端和容器都能立刻停下来；
+    真正的续跑交给重启后的 `recover_unfinished_*`。
+    """
+    try:
+        from app.routers.note import mark_interrupted_video_tasks_on_shutdown
+        from app.routers.wiki_ext import mark_interrupted_wiki_jobs_on_shutdown
+        v_saved = mark_interrupted_video_tasks_on_shutdown()
+        w_saved = mark_interrupted_wiki_jobs_on_shutdown()
+        if v_saved or w_saved:
+            logger.info(f"[shutdown] 已保存中断任务断点: 视频={v_saved}, 课件Wiki={w_saved}")
+    except Exception as sd_exc:
+        logger.warning(f"[shutdown] 保存中断任务断点失败: {sd_exc}")
+
+    try:
+        from app.services.task_serial_executor import task_serial_executor
+        from app.routers.wiki_ext import shutdown_wiki_ingest_executor
+        task_serial_executor.shutdown(wait=False, cancel_futures=True)
+        shutdown_wiki_ingest_executor()
+    except Exception as ex_exc:
+        logger.warning(f"[shutdown] 关闭后台线程池失败: {ex_exc}")
+
+    try:
+        grace = float(str(os.getenv("BILINOTE_SHUTDOWN_GRACE_SECONDS", "3")).split("#", 1)[0].strip() or 3)
+    except ValueError:
+        grace = 3.0
+
+    def _watchdog() -> None:
+        time.sleep(max(0.5, grace))
+        logger.warning("[shutdown] 后台任务仍未退出，强制结束进程（断点已落盘，重启后自动恢复）")
+        os._exit(0)
+
+    threading.Thread(target=_watchdog, name="shutdown-watchdog", daemon=True).start()
+
 
 app = create_app(lifespan=lifespan)
 

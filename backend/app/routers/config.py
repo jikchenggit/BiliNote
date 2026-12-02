@@ -8,6 +8,7 @@ from typing import Optional
 from app.utils.response import ResponseWrapper as R
 from app.utils.logger import get_logger
 from app.utils.path_helper import get_model_dir
+from app.utils.boot_info import BOOT_ID, BOOT_TIME_TEXT
 
 from app.services.cookie_manager import CookieConfigManager
 from app.services.transcriber_config_manager import TranscriberConfigManager
@@ -439,6 +440,9 @@ async def sys_health():
         "ffmpeg": ffmpeg_status,
         "db": db_status,
         "whisper_model": whisper_info,
+        # 进程引导标识：前端「重启服务」后靠它确认新进程已就绪（旧进程也可能短暂应答）
+        "boot_id": BOOT_ID,
+        "boot_time": BOOT_TIME_TEXT,
     })
 
 

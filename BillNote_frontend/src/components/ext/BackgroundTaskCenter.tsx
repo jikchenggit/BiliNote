@@ -12,6 +12,7 @@ import {
   Loader2,
   Clock,
   Trash2,
+  Power,
   Video,
   BookOpen,
   Database,
@@ -22,6 +23,7 @@ import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
 import { useNotificationStore } from '@/store/notificationStore'
 import { pause_task, resume_task } from '@/services/note.ts'
+import { restartBackendService } from '@/services/system'
 
 export type CenterTaskKind = 'video' | 'wiki' | 'kb' | 'backup' | 'system'
 export type CenterTaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed' | 'cancelled'
@@ -104,6 +106,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const [activeCount, setActiveCount] = useState(0)
   const [filter, setFilter] = useState<FilterKey>('all')
   const [loading, setLoading] = useState(false)
+  const [restarting, setRestarting] = useState(false)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const prevTaskStatusRef = useRef<Map<string, CenterTaskStatus>>(new Map())
   const initializedRef = useRef(false)
@@ -291,6 +294,31 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     }
   }
 
+  const handleRestartService = async () => {
+    if (restarting) return
+    const ok = window.confirm(
+      '确认重启后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行。',
+    )
+    if (!ok) return
+    setRestarting(true)
+    const loadingId = toast.loading('已保存任务断点，正在重启后端服务...')
+    try {
+      const result = await restartBackendService(apiBase, useAuthStore.getState().getAuthHeaders())
+      const saved = result.videoSaved + result.wikiSaved
+      toast.success(
+        saved > 0
+          ? `后端服务已重启，已自动恢复 ${saved} 个未完成任务`
+          : '后端服务已重启',
+        { id: loadingId },
+      )
+      fetchCenterTasks(true)
+    } catch (e: any) {
+      toast.error(e?.message || '重启服务失败，请稍后重试', { id: loadingId })
+    } finally {
+      setRestarting(false)
+    }
+  }
+
   return (
     <>
       {/* 侧边栏入口按钮 */}
@@ -362,6 +390,18 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 )}
               </div>
               <div className="flex items-center gap-1">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={restarting}
+                    onClick={handleRestartService}
+                    title="保存任务断点并重启后端服务"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50"
+                  >
+                    <Power className="h-3 w-3" />
+                    <span>{restarting ? '重启中' : '重启服务'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => fetchCenterTasks(true)}

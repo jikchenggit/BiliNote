@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import threading
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -84,6 +85,37 @@ class VideoRequest(BaseModel):
 NOTE_OUTPUT_DIR = os.getenv("NOTE_OUTPUT_DIR", "note_results")
 UPLOAD_DIR = "uploads"
 
+_active_video_tasks: set[str] = set()
+_active_video_lock = threading.Lock()
+
+
+def _note_output_dir() -> str:
+    return NOTE_OUTPUT_DIR or os.getenv("NOTE_OUTPUT_DIR", "note_results")
+
+
+def _meta_path(task_id: str) -> str:
+    return os.path.join(_note_output_dir(), f"{task_id}.meta.json")
+
+
+def _save_video_task_meta(task_id: str, meta: dict) -> None:
+    out_dir = _note_output_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    write_json_atomic(os.path.join(out_dir, f"{task_id}.meta.json"), meta)
+
+
+def _load_video_task_meta(task_id: str) -> Optional[dict]:
+    data = read_json_safe(_meta_path(task_id))
+    return data if isinstance(data, dict) else None
+
+
+def _remove_video_task_meta(task_id: str) -> None:
+    try:
+        p = Path(_meta_path(task_id))
+        if p.exists() and p.is_file():
+            p.unlink()
+    except Exception:
+        pass
+
 
 def save_note_to_file(task_id: str, note):
     os.makedirs(NOTE_OUTPUT_DIR, exist_ok=True)
@@ -142,6 +174,9 @@ def _run_note_task_worker(
 ):
     if not model_name or not provider_id:
         _write_task_status(task_id, TaskStatus.FAILED, message="请选择模型和提供者")
+        # 早退也要出活跃集合，否则「恢复」按钮会以为任务还在队列里而拒绝重新投递
+        with _active_video_lock:
+            _active_video_tasks.discard(task_id)
         return
 
     try:
@@ -170,11 +205,170 @@ def _run_note_task_worker(
         logger.info(f"Note generated: {task_id}")
         if not note or not note.markdown:
             logger.warning(f"任务 {task_id} 执行失败，跳过保存")
+            # 不写终态的话，断点会一直被下一次启动当成「未完成」反复重跑
+            _write_task_status(task_id, TaskStatus.FAILED, message="未生成有效笔记内容，请重试")
+            _remove_video_task_meta(task_id)
             return
         save_note_to_file(task_id, note)
+        _remove_video_task_meta(task_id)
     except Exception as exc:
         logger.error(f"视频笔记任务执行异常 (task_id={task_id}): {exc}", exc_info=True)
         _write_task_status(task_id, TaskStatus.FAILED, message=str(exc))
+        _remove_video_task_meta(task_id)
+    finally:
+        with _active_video_lock:
+            _active_video_tasks.discard(task_id)
+
+
+def _submit_video_task_from_meta(task_id: str, meta: dict) -> bool:
+    """将视频任务登记为活跃并投递到并发线程池；若已在队列中则跳过。"""
+    model_name = meta.get("model_name")
+    provider_id = meta.get("provider_id")
+    video_url = meta.get("video_url")
+    platform = meta.get("platform")
+    if not model_name or not provider_id or not video_url or not platform:
+        return False
+
+    with _active_video_lock:
+        if task_id in _active_video_tasks:
+            return False
+        _active_video_tasks.add(task_id)
+
+    quality_val = meta.get("quality", DownloadQuality.medium.value)
+    try:
+        quality = quality_val if isinstance(quality_val, DownloadQuality) else DownloadQuality(str(quality_val))
+    except Exception:
+        quality = DownloadQuality.medium
+
+    task_serial_executor.submit(
+        _run_note_task_worker,
+        task_id,
+        video_url,
+        platform,
+        quality,
+        bool(meta.get("link", False)),
+        bool(meta.get("screenshot", False)),
+        model_name,
+        provider_id,
+        meta.get("format") or [],
+        meta.get("style"),
+        meta.get("extras"),
+        bool(meta.get("video_understanding", False)),
+        meta.get("video_interval", 0) or 0,
+        meta.get("grid_size") or [],
+    )
+    return True
+
+
+def mark_interrupted_video_tasks_on_shutdown() -> int:
+    """优雅停机/Ctrl-C 时保存未完成视频任务的断点状态，等待重启恢复。"""
+    out_dir = _note_output_dir()
+    if not os.path.isdir(out_dir):
+        return 0
+    saved = 0
+    for name in os.listdir(out_dir):
+        if not name.endswith(".meta.json"):
+            continue
+        tid = name[: -len(".meta.json")]
+        status_path = os.path.join(out_dir, f"{tid}.status.json")
+        st_data = read_json_safe(status_path)
+        cur_status = str(st_data.get("status") or "").upper() if isinstance(st_data, dict) else ""
+        if cur_status in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value):
+            _remove_video_task_meta(tid)
+            continue
+        if cur_status == TaskStatus.PAUSED.value:
+            saved += 1
+            continue
+        write_json_atomic(
+            status_path,
+            {"status": TaskStatus.PENDING.value, "message": "服务中断，等待重启后自动恢复"},
+        )
+        saved += 1
+    return saved
+
+
+def recover_unfinished_video_tasks() -> int:
+    """启动时扫描未完成的视频任务元数据并自动重新入队（PAUSED 保持暂停态）。"""
+    out_dir = _note_output_dir()
+    if not os.path.isdir(out_dir):
+        return 0
+
+    meta_files: list[Path] = []
+    for p in Path(out_dir).glob("*.meta.json"):
+        try:
+            if p.is_file():
+                meta_files.append(p)
+        except OSError:
+            continue
+    try:
+        meta_files.sort(key=lambda p: p.stat().st_mtime)
+    except OSError:
+        pass  # 排序失败不影响恢复，最多顺序乱掉
+
+    recovered = 0
+    for mp in meta_files:
+        tid = mp.name[: -len(".meta.json")]
+        meta = read_json_safe(str(mp))
+        if not isinstance(meta, dict):
+            _remove_video_task_meta(tid)
+            continue
+
+        result_path = os.path.join(out_dir, f"{tid}.json")
+        status_path = os.path.join(out_dir, f"{tid}.status.json")
+        st_data = read_json_safe(status_path)
+        cur_status = str(st_data.get("status") or "").upper() if isinstance(st_data, dict) else ""
+
+        if cur_status in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value) or os.path.exists(result_path):
+            _remove_video_task_meta(tid)
+            continue
+
+        if cur_status == TaskStatus.PAUSED.value:
+            task_control.pause_task(tid)
+            continue
+
+        try:
+            task_control.clear_task(tid)
+            # 先写 PENDING 再投递：worker 一旦开跑就会立刻改写状态，反过来会覆盖它的进度
+            write_json_atomic(
+                status_path,
+                {"status": TaskStatus.PENDING.value, "message": "服务重启，正在自动恢复排队..."},
+            )
+            if not _submit_video_task_from_meta(tid, meta):
+                # 断点字段不完整（旧版本写入 / 手工改坏），继续留着只会每次启动重试
+                _remove_video_task_meta(tid)
+                write_json_atomic(
+                    status_path,
+                    {
+                        "status": TaskStatus.FAILED.value,
+                        "message": "任务断点信息不完整，无法自动恢复，请重新发起生成",
+                    },
+                )
+                continue
+            recovered += 1
+        except Exception as exc:  # noqa: BLE001 - 单个任务恢复失败不应中断其余任务
+            logger.warning(f"恢复视频任务失败 (task_id={tid}): {exc}")
+
+    # 2) 没有断点元数据的「幽灵任务」：崩溃前没来得及写 meta（旧版本任务），或 meta 被手工清理过，
+    #    状态文件却停在 DOWNLOADING / TRANSCRIBING 之类的非终态。重启后没有任何线程会再推进它，
+    #    任务中心就会一直显示「进行中」。这里统一标成失败并给出可操作提示，避免僵尸任务堆积。
+    for sp in Path(out_dir).glob("*.status.json"):
+        tid = sp.name[: -len(".status.json")]
+        if not tid or os.path.exists(_meta_path(tid)):
+            continue
+        if os.path.exists(os.path.join(out_dir, f"{tid}.json")):
+            continue
+        st_data = read_json_safe(str(sp))
+        cur_status = str(st_data.get("status") or "").upper() if isinstance(st_data, dict) else ""
+        if cur_status in ("", TaskStatus.SUCCESS.value, TaskStatus.FAILED.value):
+            continue
+        write_json_atomic(
+            str(sp),
+            {
+                "status": TaskStatus.FAILED.value,
+                "message": "服务中断，且该任务的断点信息缺失，无法自动续跑，请重新发起生成",
+            },
+        )
+    return recovered
 
 
 def run_note_task(task_id: str, video_url: str, platform: str, quality: DownloadQuality,
@@ -237,6 +431,7 @@ def _cleanup_task_files(task_id: str, video_id: str) -> None:
         f"{task_id}_transcript.json",
         f"{task_id}_markdown.md",
         f"{task_id}.status.json",
+        f"{task_id}.meta.json",
         f"{task_id}.vtt",
     ]
     for name in cache_names:
@@ -356,23 +551,23 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
             except Exception as e:
                 logger.warning(f"写入预取字幕失败 (task_id={task_id}): {e}")
 
-        task_serial_executor.submit(
-            _run_note_task_worker,
-            task_id,
-            data.video_url,
-            data.platform,
-            data.quality,
-            data.link,
-            data.screenshot,
-            data.model_name,
-            data.provider_id,
-            data.format,
-            data.style,
-            data.extras,
-            data.video_understanding,
-            data.video_interval,
-            data.grid_size,
-        )
+        meta_payload = {
+            "video_url": data.video_url,
+            "platform": data.platform,
+            "quality": data.quality.value if isinstance(data.quality, DownloadQuality) else str(data.quality),
+            "link": bool(data.link),
+            "screenshot": bool(data.screenshot),
+            "model_name": data.model_name,
+            "provider_id": data.provider_id,
+            "format": data.format or [],
+            "style": data.style,
+            "extras": data.extras,
+            "video_understanding": bool(data.video_understanding),
+            "video_interval": data.video_interval or 0,
+            "grid_size": data.grid_size or [],
+        }
+        _save_video_task_meta(task_id, meta_payload)
+        _submit_video_task_from_meta(task_id, meta_payload)
         return R.success({"task_id": task_id})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -474,6 +669,12 @@ def _is_terminal_status(task_id: str) -> bool:
     return content.get("status") in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value)
 
 
+def _is_video_task_active(task_id: str) -> bool:
+    """任务是否已在当前进程的线程池里（排队或执行中）。"""
+    with _active_video_lock:
+        return task_id in _active_video_tasks
+
+
 def _write_task_status(task_id: str, status: TaskStatus, message: str = "") -> None:
     status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
     payload = {"status": status.value}
@@ -494,10 +695,21 @@ def pause_task(task_id: str):
 
 @router.post("/resume_task/{task_id}")
 def resume_task(task_id: str):
-    """继续单个已暂停的视频笔记生成任务"""
+    """继续单个已暂停的视频笔记生成任务（若服务重启过则从断点元数据重新投递）"""
     task_control.resume_task(task_id)
     if not _is_terminal_status(task_id):
         _write_task_status(task_id, TaskStatus.PENDING, message="已恢复执行")
+        meta = _load_video_task_meta(task_id)
+        if meta is not None:
+            _submit_video_task_from_meta(task_id, meta)
+        elif not _is_video_task_active(task_id):
+            # 服务重启后内存里的任务上下文已经没了，又没有断点：继续点「恢复」只会永远排队
+            _write_task_status(
+                task_id,
+                TaskStatus.FAILED,
+                message="任务断点信息已丢失，无法恢复，请重新发起生成",
+            )
+            return R.error(msg="任务断点信息已丢失，请重新发起生成")
     return R.success({"task_id": task_id, "status": TaskStatus.PENDING.value})
 
 
@@ -540,7 +752,18 @@ def resume_all_tasks(req: Optional[BatchTaskControlReq] = None):
     resumed_ids = []
     for tid in tids:
         if not _is_terminal_status(tid):
+            meta = _load_video_task_meta(tid)
+            if meta is None and not _is_video_task_active(tid):
+                # 没有断点的历史任务恢复不了，标失败比让用户对着「排队中」干等更好
+                _write_task_status(
+                    tid,
+                    TaskStatus.FAILED,
+                    message="任务断点信息已丢失，无法恢复，请重新发起生成",
+                )
+                continue
             _write_task_status(tid, TaskStatus.PENDING, message="已一键恢复执行")
+            if meta is not None:
+                _submit_video_task_from_meta(tid, meta)
             resumed_ids.append(tid)
     return R.success({"resumed_count": len(resumed_ids), "resumed_ids": resumed_ids})
 

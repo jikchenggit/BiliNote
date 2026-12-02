@@ -31,6 +31,7 @@ import { useModelStore } from '@/store/modelStore'
 import { useCourseStore } from '@/store/courseStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
+import { restartBackendService } from '@/services/system'
 import toast from 'react-hot-toast'
 
 interface DirStat {
@@ -203,6 +204,7 @@ export default function StorageSettings() {
   const [backupJob, setBackupJob] = useState<TrackedJobState | null>(null)
   const [showInitConfirm, setShowInitConfirm] = useState(false)
   const [initConfirmInput, setInitConfirmInput] = useState('')
+  const [restartingService, setRestartingService] = useState(false)
   const backupRestoreInputRef = useRef<HTMLInputElement | null>(null)
 
   const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
@@ -1188,6 +1190,41 @@ export default function StorageSettings() {
                 >
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
                   系统初始化
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={restartingService}
+                  onClick={async () => {
+                    const ok = window.confirm(
+                      '确认重启后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行。',
+                    )
+                    if (!ok) return
+                    setRestartingService(true)
+                    const lid = toast.loading('已保存任务断点，正在重启后端服务...')
+                    try {
+                      const result = await restartBackendService(apiBase, useAuthStore.getState().getAuthHeaders())
+                      const saved = result.videoSaved + result.wikiSaved
+                      toast.success(
+                        saved > 0
+                          ? `后端服务已重启，已自动恢复 ${saved} 个未完成任务`
+                          : '后端服务已重启',
+                        { id: lid },
+                      )
+                      window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
+                      fetchAll()
+                    } catch (e: any) {
+                      toast.error(e?.message || '重启服务失败，请稍后重试', { id: lid })
+                    } finally {
+                      setRestartingService(false)
+                    }
+                  }}
+                  className="border-amber-300 text-amber-700 hover:bg-amber-50"
+                >
+                  <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${restartingService ? 'animate-spin' : ''}`} />
+                  {restartingService ? '正在重启服务...' : '重启后端服务（含断点恢复）'}
                 </Button>
               </div>
 

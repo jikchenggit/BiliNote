@@ -35,6 +35,16 @@
 - **统一后台任务中心**：`backend/app/services/task_center.py` 与 `GET /api/tasks/center` 统一聚合视频、Wiki、知识库与备份还原任务；所有后台长耗时维护操作均须上报至 `task_center`。
 - **知识库清理与 3 档备份/还原/初始化**：`backend/app/services/backup_service.py` 与 `backend/app/routers/backup.py`（全部 `require_admin_dep`）支持 `config` / `courses` / `all` 三档作用域；所有 ZIP 解压必须做 Zip-Slip 路径校验，清理操作必须真实删除磁盘文件。
 
+## 中断恢复（崩溃 / Ctrl-C / 重启服务）
+- **统一策略：断点落盘 + 启动续跑**。所有长耗时任务在开跑前必须把「重跑所需的全部参数」写盘，进程被 `kill -9` / OOM / Ctrl-C 打断后由启动钩子捞回，不允许只把状态放内存。
+- **视频笔记断点**：`note_results/{task_id}.meta.json`（`note.py::_save_video_task_meta`）在投递线程池**之前**写入；成功保存笔记或任务终态时删除。`recover_unfinished_video_tasks()` 在 lifespan 启动时扫描：终态或已有 `{task_id}.json` → 清理 meta；`PAUSED` → 保持暂停；其余 → 重写 `PENDING` 并重新入队。
+- **幽灵任务收敛**：状态文件停在 `DOWNLOADING/TRANSCRIBING/...` 但**没有 meta** 的历史任务，启动时统一改成 `FAILED` 并提示「断点缺失，请重新发起」，避免任务中心永远显示「进行中」。
+- **课件 Wiki 队列**：`{WIKI_STORE_DIR}/_ingest_queue.json` 持久化 `ingest_staged` / `upload_courseware` / `ingest_current_note` 的摄入参数；成功、失败、取消时移除条目，停机时非终态条目重置为 `queued`（`paused` 保留），启动时 `recover_unfinished_wiki_jobs()` 重新投递，`raw_path` 已不存在的记录直接丢弃。
+- **优雅停机**：`main.py::_shutdown_gracefully()` 顺序固定为「保存断点 → `task_serial_executor.shutdown(cancel_futures=True)` + `shutdown_wiki_ingest_executor()` → 启动停机看门狗」。看门狗在 `BILINOTE_SHUTDOWN_GRACE_SECONDS`（默认 3s）后 `os._exit(0)`，否则解释器会 `join` 卡在下载/转写里的非守护线程，表现为「Ctrl-C 杀不掉」。
+- **重启服务按钮**：`POST /api/admin/system/restart`（`require_admin_dep`）先同步落盘断点，再延迟 0.8s 结束进程。按托管方式分流——supervisord/Docker `os._exit(0)` 交给 `autorestart` / restart policy，systemd `os._exit(1)` 触发 `Restart=on-failure`，standalone 由 `_spawn_replacement()` 拉起替身进程；无法识别启动命令时返回 400 让用户手动重启，绝不静默退出。**禁止在此链路实例化 `NoteGenerator()`**。
+- **就绪判定用 boot_id**：`app/utils/boot_info.py` 每次进程启动生成 `BOOT_ID`，`GET /api/sys_health` 回传 `boot_id`。前端 `restartBackendService()` 必须轮询到 `boot_id` **发生变化**才算重启完成——旧进程退出前仍会正常应答 200，只看状态码会误判。
+- **调试开关**：`BILINOTE_DISABLE_AUTO_RECOVERY=1` 可关闭启动自动恢复（仅在排查恢复逻辑本身时使用）。
+
 ## 后端开发防坑
 - **选择性 GZip 与 HTTP 206 PDF 流式加载**：`backend/main.py` 禁止对 `/api/ext/wiki/raw/`、`/uploads/`、`/api/admin/backup/download/`、`/api/admin/kb/download/` 及 `application/pdf` / `video/` / `audio/` / `application/zip` / `image/` 启用 GZip 压缩；`GET /api/ext/wiki/raw/{filename}` 必须支持 `206 Partial Content` Byte-Range 与 `Accept-Ranges: bytes`，Nginx 对应 location 必须开启 `proxy_buffering off`。
 - **Python 3.10 语法兼容**：`pyproject.toml` 声明 `>=3.10,<3.13`，但 PEP 701（f-string 表达式里允许反斜杠、允许同种引号嵌套）**要到 3.12 才放开**。本地若是 3.11+/3.12+ 能跑，部署机 3.10/3.11 会直接 `SyntaxError: f-string expression part cannot include a backslash`。写 f-string 时先把含 `\n` / 同种引号的表达式算成变量再插值：

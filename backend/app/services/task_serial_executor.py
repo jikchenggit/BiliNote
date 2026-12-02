@@ -17,8 +17,12 @@ class ConcurrentTaskExecutor:
     def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future:
         return self._pool.submit(fn, *args, **kwargs)
 
-    def shutdown(self, wait: bool = True):
-        self._pool.shutdown(wait=wait)
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False):
+        """停机时用 `cancel_futures=True` 丢掉还没开始的排队任务，避免它们拖住进程退出。
+
+        已经在跑的任务无法强杀，交给 `main.py` 的停机看门狗兜底。
+        """
+        self._pool.shutdown(wait=wait, cancel_futures=cancel_futures)
 
 
 # 保持向后兼容的导出名

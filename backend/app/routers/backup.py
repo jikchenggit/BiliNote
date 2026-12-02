@@ -6,7 +6,11 @@
 """
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
+import sys
+import threading
 import uuid
 from typing import Any, Optional
 from urllib.parse import quote
@@ -17,8 +21,11 @@ from pydantic import BaseModel
 
 from app.routers.wiki_ext import require_admin_dep
 from app.services import backup_service, task_center
+from app.utils.boot_info import BOOT_ID
+from app.utils.logger import get_logger
 
 router = APIRouter(prefix="/api/admin", tags=["Admin-KB-And-Backup"])
+logger = get_logger(__name__)
 
 
 class WikiClearReq(BaseModel):
@@ -256,3 +263,138 @@ def init_system(
     )
     bg.add_task(backup_service.run_system_init, job_id, norm_scope)
     return {"job_id": job_id, "scope": norm_scope, "status": "running"}
+
+
+_RESTART_LOCK = threading.Lock()
+_restart_in_progress = False
+
+
+def _detect_restart_mode() -> str:
+    """判断当前进程由谁托管，决定「重启」怎么落地。
+
+    - systemd：必须非 0 退出，`Restart=on-failure` 才会拉起新进程；
+    - supervisord / Docker：容器内由 `autorestart=true` 或 restart policy 拉起；
+    - standalone：`python main.py` / `run.bat` 直跑，自己拉起替身进程再退出。
+    """
+    if os.getenv("INVOCATION_ID"):
+        return "systemd"
+    if (
+        os.getenv("SUPERVISOR_ENABLED") == "1"
+        or os.path.exists("/var/run/supervisord.pid")
+        or os.path.exists("/.dockerenv")
+    ):
+        return "supervisor"
+    return "standalone"
+
+
+def _restart_argv() -> Optional[list[str]]:
+    """还原「当前进程是怎么被启动的」，供 standalone 模式拉起替身。"""
+    argv = list(sys.argv)
+    if not argv:
+        return None
+    first = argv[0]
+    if first.endswith(".py"):
+        return [sys.executable, *argv]
+    # uvicorn / gunicorn 这类 console-script（PATH 里能找到或绝对路径存在）
+    if (os.path.isabs(first) and os.path.exists(first)) or shutil.which(first):
+        return argv
+    return None
+
+
+def _spawn_replacement(argv: list[str], cwd: str) -> bool:
+    """延迟 1.5s 拉起替身进程：等当前进程释放端口，避免 [Errno 10048]。"""
+    launcher = (
+        "import subprocess, sys, time; "
+        "time.sleep(1.5); "
+        "subprocess.Popen(sys.argv[2:], cwd=sys.argv[1])"
+    )
+    kwargs: dict[str, Any] = {"cwd": cwd, "close_fds": os.name != "nt"}
+    if os.name == "nt":
+        # 不弹新窗口，同时让子进程独立于当前控制台进程组
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen([sys.executable, "-c", launcher, cwd, *argv], **kwargs)
+        return True
+    except Exception as exc:  # noqa: BLE001 - 启动失败要让调用方知道，不能静默退出
+        logger.error(f"[restart] 拉起替身进程失败: {exc}")
+        return False
+
+
+def _perform_process_restart(mode: str, argv: Optional[list[str]], cwd: str) -> None:
+    """执行实际进程重启。注意：这里会直接结束进程，lifespan 的停机钩子不会执行。"""
+    global _restart_in_progress
+    if mode == "standalone":
+        if not argv or not _spawn_replacement(argv, cwd):
+            # 拉起失败就保持原进程存活，把错误留给下一次请求
+            logger.error("[restart] standalone 模式无法拉起新进程，已放弃重启")
+            with _RESTART_LOCK:
+                _restart_in_progress = False
+            return
+        os._exit(0)
+    if mode == "systemd":
+        # systemd 的 Restart=on-failure 只认非 0 退出码
+        os._exit(1)
+    # supervisord autorestart / Docker restart policy
+    os._exit(0)
+
+
+@router.post("/system/restart")
+def restart_system(
+    _admin: dict = Depends(require_admin_dep),
+):
+    """保存未完成任务断点并重启后端服务进程（仅管理员）。
+
+    断点保存与进程重启都走同步路径：先落盘（视频 meta / Wiki 队列），再延迟退出进程，
+    重启后由 `main.py` 的 startup 钩子自动恢复。返回的 `boot_id` 是「旧进程」的标识，
+    前端据此判断服务是否真的换了一个进程，而不是旧进程还没断气就先返回 200。
+    """
+    global _restart_in_progress
+    with _RESTART_LOCK:
+        if _restart_in_progress:
+            return {
+                "status": "restarting",
+                "boot_id": BOOT_ID,
+                "recovered_saved": {"video": 0, "wiki": 0},
+                "message": "服务已在重启中，请稍候...",
+            }
+        _restart_in_progress = True
+
+    mode = _detect_restart_mode()
+    argv = _restart_argv() if mode == "standalone" else None
+    if mode == "standalone" and argv is None:
+        with _RESTART_LOCK:
+            _restart_in_progress = False
+        raise HTTPException(
+            status_code=400,
+            detail="无法识别当前启动命令，请在终端或容器管理面板手动重启后端进程",
+        )
+
+    from app.routers.note import mark_interrupted_video_tasks_on_shutdown
+    from app.routers.wiki_ext import mark_interrupted_wiki_jobs_on_shutdown
+
+    v_cnt = 0
+    w_cnt = 0
+    try:
+        v_cnt = mark_interrupted_video_tasks_on_shutdown()
+    except Exception as exc:  # noqa: BLE001 - 断点保存失败也要把重启做完
+        logger.warning(f"[restart] 保存视频任务断点失败: {exc}")
+    try:
+        w_cnt = mark_interrupted_wiki_jobs_on_shutdown()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[restart] 保存课件摄入断点失败: {exc}")
+
+    logger.info(f"[restart] mode={mode} argv={argv} 已保存断点: 视频={v_cnt} Wiki={w_cnt}")
+    # 0.8s 让当前 HTTP 响应先 flush 出去，再结束进程
+    timer = threading.Timer(0.8, _perform_process_restart, args=(mode, argv, os.getcwd()))
+    timer.daemon = True
+    timer.start()
+
+    return {
+        "status": "restarting",
+        "mode": mode,
+        "boot_id": BOOT_ID,
+        "recovered_saved": {"video": v_cnt, "wiki": w_cnt},
+        "message": "已保存任务断点，服务正在重启...",
+    }
