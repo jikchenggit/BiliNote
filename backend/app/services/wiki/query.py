@@ -440,7 +440,8 @@ def query_wiki(
     answer = gateway.chat(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
         temperature=0.2,
-        max_tokens=8000,
+        # 推理模型的思考 token 计入 max_tokens，预留余量避免正文被挤空
+        max_tokens=16000,
     )
     if not include_citations:
         answer = _strip_citations(answer)

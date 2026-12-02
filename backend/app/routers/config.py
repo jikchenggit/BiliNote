@@ -150,6 +150,46 @@ def update_proxy_config(data: ProxyConfigRequest, _user: dict = Depends(require_
     })
 
 
+# ---- MinerU 在线文档转换（PDF→Markdown，Wiki 摄入前置步骤）----
+# token 存 config/mineru.json（已 gitignore），由设置页维护，不进代码/.env/提交历史。
+
+class MineruConfigRequest(BaseModel):
+    enabled: bool
+    api_token: Optional[str] = None
+    model_version: Optional[str] = None
+
+
+@router.get("/mineru_config")
+def get_mineru_config(_user: dict = Depends(require_admin_dep)):
+    from app.services.mineru_config_manager import MineruConfigManager, MODEL_VERSIONS
+    cfg = MineruConfigManager().get_config()
+    return R.success(data={**cfg, "available_versions": list(MODEL_VERSIONS)})
+
+
+@router.post("/mineru_config")
+def update_mineru_config(data: MineruConfigRequest, _user: dict = Depends(require_admin_dep)):
+    from app.services.mineru_config_manager import MineruConfigManager
+    try:
+        cfg = MineruConfigManager().update_config(
+            enabled=data.enabled,
+            api_token=data.api_token,
+            model_version=data.model_version,
+        )
+    except ValueError as e:
+        return R.error(msg=str(e))
+    return R.success(data=cfg)
+
+
+@router.post("/mineru_config/test")
+def test_mineru_connection(_user: dict = Depends(require_admin_dep)):
+    from app.services.wiki import mineru
+    try:
+        result = mineru.test_connection()
+    except mineru.MineruError as e:
+        return R.error(msg=str(e))
+    return R.success(data=result, msg="MinerU 连接成功")
+
+
 # ---- Whisper 模型下载状态 & 下载触发 ----
 # 下载状态（downloading / done / failed + 失败原因）统一交给 model_download_state 维护，
 # 「触发下载」与「查询状态」共享同一份进程内内存态。失败原因会随状态接口透传给前端，

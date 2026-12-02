@@ -321,7 +321,7 @@ def test_wiki_worker_failure_keeps_queue_record(wiki_queue, tmp_path, monkeypatc
         },
     )
 
-    def boom(_path):
+    def boom(_path, progress=None):
         raise RuntimeError("parse boom")
 
     monkeypatch.setattr(wiki_ext, "parse_courseware", boom)

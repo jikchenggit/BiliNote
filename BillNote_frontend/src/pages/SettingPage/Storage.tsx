@@ -28,12 +28,14 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import request from '@/utils/request'
 import { useModelStore } from '@/store/modelStore'
 import { useCourseStore } from '@/store/courseStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
 import { restartBackendService } from '@/services/system'
+import { getMineruConfig, updateMineruConfig, testMineruConnection } from '@/services/mineru'
 import toast from 'react-hot-toast'
 
 interface DirStat {
@@ -267,6 +269,11 @@ export default function StorageSettings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
+  // ---- MinerU 文档转换配置（PDF→Markdown，摄入前置步骤）----
+  const [mineru, setMineru] = useState({ enabled: false, api_token: '', model_version: 'vlm' })
+  const [mineruSaving, setMineruSaving] = useState(false)
+  const [mineruTesting, setMineruTesting] = useState(false)
+
   // ---- 知识库管理状态 ----
   const defaultCourseName =
     courses.find(c => c.id === activeCourseId)?.name || courses[0]?.name || 'KCSM'
@@ -338,6 +345,16 @@ export default function StorageSettings() {
           chat: rolesRes.chat || { provider_id: '', model_name: '' },
         })
       }
+      // MinerU 配置独立加载，失败不影响页面其余部分
+      getMineruConfig()
+        .then(cfg =>
+          setMineru({
+            enabled: cfg.enabled,
+            api_token: cfg.api_token,
+            model_version: cfg.model_version,
+          })
+        )
+        .catch(() => {})
       await fetchBackups()
     } catch {
       toast.error('加载存储与模型分工配置失败')
@@ -349,6 +366,49 @@ export default function StorageSettings() {
   useEffect(() => {
     fetchAll()
   }, [])
+
+  const handleMineruSave = async () => {
+    if (mineru.enabled && !mineru.api_token.trim()) {
+      toast.error('请填写 MinerU API Token，或关闭启用开关')
+      return
+    }
+    setMineruSaving(true)
+    try {
+      const cfg = await updateMineruConfig({
+        enabled: mineru.enabled,
+        api_token: mineru.api_token.trim(),
+        model_version: mineru.model_version,
+      })
+      setMineru({ enabled: cfg.enabled, api_token: cfg.api_token, model_version: cfg.model_version })
+      toast.success('MinerU 配置已保存，摄入 PDF 时立即生效')
+    } catch {
+      /* 拦截器已 toast */
+    } finally {
+      setMineruSaving(false)
+    }
+  }
+
+  const handleMineruTest = async () => {
+    if (!mineru.api_token.trim()) {
+      toast.error('请先填写 API Token')
+      return
+    }
+    setMineruTesting(true)
+    try {
+      // 测试的是输入框里当前 token：先保存再测，避免测到旧值
+      await updateMineruConfig({
+        enabled: mineru.enabled,
+        api_token: mineru.api_token.trim(),
+        model_version: mineru.model_version,
+      })
+      await testMineruConnection()
+      toast.success('MinerU 连接成功，Token 有效')
+    } catch {
+      /* 拦截器已 toast */
+    } finally {
+      setMineruTesting(false)
+    }
+  }
 
   /** 局域网 HTTP 兼容的剪贴板复制 */
   const handleCopy = async (text: string) => {
@@ -879,6 +939,59 @@ export default function StorageSettings() {
                 </div>
               )
             })}
+          </div>
+        </section>
+
+        {/* 区块一·附：MinerU 在线文档转换（PDF→Markdown，Wiki 摄入前置步骤） */}
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-amber-600" />
+            <h2 className="text-base font-semibold text-slate-800">PDF 文档转换（MinerU 在线服务）</h2>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-amber-50/30 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-slate-800">启用 MinerU 转换</span>
+              <Switch
+                checked={mineru.enabled}
+                onCheckedChange={v => setMineru(prev => ({ ...prev, enabled: v }))}
+              />
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              启用后 PDF 课件先经 MinerU 精准解析转成 Markdown 再摄入 Wiki（扫描件、表格、公式更完整）；
+              未启用时回退本地文本提取。转换结果按内容缓存，同一课件重复摄入不重复计费。
+            </p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_180px]">
+              <Input
+                type="password"
+                value={mineru.api_token}
+                onChange={e => setMineru(prev => ({ ...prev, api_token: e.target.value }))}
+                placeholder="API Token（mineru.net → API 管理页创建，有效期约 90 天）"
+                className="bg-white font-mono text-xs"
+              />
+              <select
+                value={mineru.model_version}
+                onChange={e => setMineru(prev => ({ ...prev, model_version: e.target.value }))}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-amber-500"
+              >
+                <option value="vlm">vlm（精准解析，推荐）</option>
+                <option value="pipeline">pipeline（传统管线）</option>
+              </select>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleMineruTest}
+                disabled={mineruTesting || mineruSaving}
+              >
+                {mineruTesting ? '测试中…' : '测试连接'}
+              </Button>
+              <Button size="sm" onClick={handleMineruSave} disabled={mineruSaving || mineruTesting}>
+                <Save className="mr-1.5 h-3.5 w-3.5" />
+                {mineruSaving ? '保存中…' : '保存 MinerU 配置'}
+              </Button>
+              <span className="text-xs text-slate-400">Token 仅存服务器本地配置文件，不进代码仓库</span>
+            </div>
           </div>
         </section>
 

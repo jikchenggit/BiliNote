@@ -26,7 +26,7 @@ from app.services.wiki.frontmatter import (
     parse_frontmatter_with_passthrough,
     serialize_frontmatter,
 )
-from app.services.wiki.llm import LlmGateway, LlmJsonError, parse_json_response, strip_thinking
+from app.services.wiki.llm import LlmError, LlmGateway, LlmJsonError, parse_json_response, strip_thinking
 from app.services.wiki.prompts import (
     ANALYZE_SOURCE_PROMPT,
     ANSWER_WITH_CONTEXT_PROMPT,
@@ -515,6 +515,43 @@ def test_gateway_json_returns_default_on_parse_failure():
     client = _FakeClient(["not json at all"])
     gateway = LlmGateway(client, "m")
     assert gateway.json([{"role": "user", "content": "x"}], default={}) == {}
+
+
+def _resp_with(content, finish=None, reasoning=None):
+    message = type("M", (), {"content": content, "reasoning_content": reasoning})()
+    choice = type("C", (), {"message": message, "finish_reason": finish})()
+    return type("R", (), {"choices": [choice]})()
+
+
+class _FixedClient:
+    def __init__(self, resp):
+        comp = type("Comp", (), {"create": lambda self, **kw: resp})()
+        self.chat = type("Chat", (), {"completions": comp})()
+
+
+def test_gateway_raises_when_reasoning_exhausts_budget():
+    # 推理模型思考吃光 max_tokens：finish_reason=length 且正文空，必须显式报错
+    client = _FixedClient(_resp_with("", finish="length", reasoning="很长的思考过程..."))
+    gateway = LlmGateway(client, "m")
+    with pytest.raises(LlmError, match="思考耗尽"):
+        gateway.chat([{"role": "user", "content": "x"}])
+
+
+def test_gateway_raises_on_empty_content():
+    client = _FixedClient(_resp_with(""))
+    gateway = LlmGateway(client, "m")
+    with pytest.raises(LlmError, match="空正文"):
+        gateway.chat([{"role": "user", "content": "x"}])
+
+
+def test_extract_items_propagates_json_failure():
+    # 主抽取不再设 default={}：解析失败必须上报让任务显式失败，不静默当「无词条」
+    from app.services.wiki import ingest as wingest
+
+    client = _FakeClient(["完全不是 JSON"])
+    gateway = LlmGateway(client, "m")
+    with pytest.raises(LlmJsonError):
+        wingest._extract_items(gateway, "a.pdf", "课件正文内容")
 
 
 # ── Lint 扫描器 ─────────────────────────────────────────────────────────────

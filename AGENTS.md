@@ -9,6 +9,8 @@
 ## LLM Wiki 知识库（对齐 GD4AI/obsidian-llm-wiki）
 - **代码位置**：`backend/app/services/wiki/`（`frontmatter` / `slug` / `terms` / `graph` / `store` / `prompts` / `llm` / `ingest` / `query` / `lint`），路由层 `backend/app/routers/wiki_ext.py` 只做参数解析与鉴权，业务逻辑一律下沉到 service。
 - **零嵌入**：不使用 embedding/向量库；`[[双链]]` 本身就是知识图谱，检索走 BM25F（`terms.py`）+ Monte Carlo PPR（`graph.py`）。
+- **PDF 课件先经 MinerU 转换**（对齐上游 obsidian-llm-wiki）：`parse_courseware` 对 PDF 优先走 MinerU 在线 API（`services/wiki/mineru.py`）转 Markdown 再摄入；启用开关/token/解析版本在设置页「存储与模型分工」配置（`MineruConfigManager` → `config/mineru.json`，已 gitignore，**不进代码/.env/提交历史**）；未启用回退 pypdf；转换失败显式失败可重试，不静默降级；结果按内容哈希缓存 `{store}/pdf_cache/`。
+- **推理模型空响应必须显式报错**：MiniMax-M 等推理模型的思考 token 计入 `max_tokens`，预算耗尽时 `finish_reason=length` 且正文为空；`llm.py::_create` 识别后抛 `LlmError`，主抽取调用（`_extract_items`）不设 `default={}`，JSON 解析失败让任务显式失败，不得静默当成「未提取到词条」；抽取/建页/问答的 `max_tokens` 已预留双倍余量（16000）。
 - **目录结构**：原始课件只读存放在 `raw/`；生成内容分目录存放于 `wiki/{entities,concepts,sources,contradictions,pages}`，另有 `wiki/{index.md,log.md,schema/config.md}`。
 - **旧词条迁移**：历史 `wiki/pages/*.md`（旧版平铺写入）通过 `POST /api/ext/wiki/migrate-pages`（管理员）按类型归位到 `entities/` `concepts/` `sources/`：frontmatter `type` 优先，其次 LLM 批量分类，最后保守归为概念；**只移动不删除**，目标同名已存在则跳过，`[[pages/x]]` 双链自动改写，迁移后重建 index 并写 log。前端在存在 `pages/` 词条时显示「整理旧词条」按钮。
 - **编排规范可编辑**：`GET /api/ext/wiki/schema` 全员可读，`PUT /api/ext/wiki/schema` 与 `POST /api/ext/wiki/schema/reset` 仅管理员；内容原样落盘（上限 256 KB），每次摄入/合并/问答/巡检都会把它注入系统提示词。

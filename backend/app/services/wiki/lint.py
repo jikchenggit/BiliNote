@@ -509,7 +509,7 @@ def _merge_duplicates(
                     },
                 ],
                 temperature=0.2,
-                max_tokens=8000,
+                max_tokens=16000,
                 default={},
             )
         except Exception:

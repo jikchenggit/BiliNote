@@ -53,6 +53,7 @@ from app.services.wiki import ingest as wiki_ingest
 from app.services.wiki import ledger as wiki_ledger
 from app.services.wiki import lint as wiki_lint
 from app.services.wiki import migrate as wiki_migrate
+from app.services.wiki import mineru
 from app.services.wiki import query as wiki_query
 from app.services.wiki import store as wiki_store
 from app.services.wiki.llm import LlmGateway
@@ -477,8 +478,13 @@ def _gateway(provider_id: Optional[str], model_name: Optional[str], role: str) -
     return LlmGateway(client, model), model
 
 
-def parse_courseware(path: Path) -> str:
-    """解析不可变原始课件 (.pptx / .pdf / .md / .txt) 纯文本"""
+def parse_courseware(path: Path, progress=None) -> str:
+    """解析不可变原始课件 (.pptx / .pdf / .md / .txt) 纯文本。
+
+    PDF 优先走 MinerU 在线 API 转 Markdown（对齐上游插件，扫描件/表格/公式更完整）；
+    设置页未启用时回退 pypdf 本地文本提取；MinerU 转换失败显式抛错，
+    让摄入任务可见失败、可重试，不静默降级。
+    """
     ext = path.suffix.lower()
     if ext == ".pptx":
         prs = Presentation(str(path))
@@ -493,6 +499,9 @@ def parse_courseware(path: Path) -> str:
                 out.append(f"[Slide {i}]\n" + "\n".join(filter(None, txt)))
         return "\n\n".join(out)
     if ext == ".pdf":
+        if mineru.is_enabled():
+            return mineru.pdf_to_markdown(path, progress=progress)
+        logger.warning("MinerU 未启用，PDF《%s》回退 pypdf 本地文本提取", path.name)
         return "\n\n".join(
             f"[Page {i + 1}]\n{p.extract_text() or ''}"
             for i, p in enumerate(PdfReader(str(path)).pages)
@@ -527,7 +536,12 @@ def bg_ingest_doc(
             _wait_if_wiki_paused(job_id, "parsing", 20, f"正在解析课件《{filename}》...")
             if job_id:
                 _update_job(job_id, stage="parsing", progress=20, message=f"正在解析课件《{filename}》...")
-            text = parse_courseware(raw_path)
+
+            def _parse_progress(stage: str, pct: int, msg: str) -> None:
+                if job_id:
+                    _update_job(job_id, stage=stage, progress=pct, message=msg)
+
+            text = parse_courseware(raw_path, progress=_parse_progress)
 
         _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...")
         if job_id:

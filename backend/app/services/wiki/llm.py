@@ -191,10 +191,23 @@ class LlmGateway:
                     continue
                 raise LlmError(f"调用大模型失败：{exc}") from exc
             try:
-                content = response.choices[0].message.content
+                choice = response.choices[0]
+                content = choice.message.content
             except Exception as exc:  # noqa: BLE001
                 raise LlmError(f"大模型返回结构异常：{exc}") from exc
-            return content or ""
+            if not content:
+                # 推理模型（如 MiniMax-M 系列）的思考 token 计入 max_tokens：
+                # 预算被思考耗尽时 finish_reason=length 且正文为空。
+                # 必须显式报错，不能返回空串让上层静默当成「无内容」。
+                reasoning = getattr(choice.message, "reasoning_content", None)
+                finish = getattr(choice, "finish_reason", None)
+                if finish == "length" and reasoning:
+                    raise LlmError(
+                        "推理模型思考耗尽输出预算（finish_reason=length），正文为空；"
+                        "请增大 max_tokens 或换用非推理模型"
+                    )
+                raise LlmError("大模型返回空正文")
+            return content
         raise LlmError(f"调用大模型失败：{last_error}")
 
     def chat(

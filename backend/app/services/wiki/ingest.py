@@ -206,11 +206,13 @@ def _extract_items(
         else:
             prompt += "\n\n这是后续轮次，**不要**输出 `source_title` 与 `summary` 字段。"
 
+        # 推理模型（MiniMax-M 等）的思考 token 计入 max_tokens，预留双倍余量；
+        # 不设 default：JSON 解析失败直接报错让任务显式失败（可重试），
+        # 不再静默当成「未提取到词条」。MinerU 转出的 Markdown 同样走这里。
         data = gateway.json(
             [{"role": "user", "content": prompt}],
             temperature=0.2,
-            max_tokens=8000,
-            default={},
+            max_tokens=16000,
         )
         if not isinstance(data, dict):
             continue
@@ -396,7 +398,7 @@ def _create_page(
     raw = gateway.chat(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
         temperature=0.2,
-        max_tokens=8000,
+        max_tokens=16000,
     )
     llm_meta, llm_body = _extract_llm_frontmatter(raw)
     body = _strip_body_fences(llm_body) or _strip_body_fences(raw)
@@ -444,7 +446,7 @@ def _merge_page(
     raw = gateway.chat(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
         temperature=0.2,
-        max_tokens=8000,
+        max_tokens=16000,
     )
     _llm_meta, llm_body = _extract_llm_frontmatter(raw)
     merged_body = _strip_body_fences(llm_body) or _strip_body_fences(raw)
@@ -507,7 +509,7 @@ def _append_to_reviewed_page(
     raw = gateway.chat(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
         temperature=0.2,
-        max_tokens=4000,
+        max_tokens=8000,
     )
     _llm_meta, llm_body = _extract_llm_frontmatter(raw)
     addition = _strip_body_fences(llm_body) or _strip_body_fences(raw)
@@ -576,7 +578,7 @@ def _create_source_page(
     raw = gateway.chat(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
         temperature=0.2,
-        max_tokens=6000,
+        max_tokens=12000,
     )
     llm_meta, llm_body = _extract_llm_frontmatter(raw)
     body = _strip_body_fences(llm_body) or _strip_body_fences(raw)
