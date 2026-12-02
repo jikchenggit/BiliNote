@@ -1,10 +1,12 @@
 import logging
+import os
 import sys
 from pathlib import Path
 
-# 日志目录
-LOG_DIR = Path("logs")
-LOG_DIR.mkdir(exist_ok=True)
+# 日志目录：可用 BILINOTE_LOG_DIR 覆盖（服务器跑 pytest 时指向临时目录，
+# 避免测试 fixture 的报错噪声混进生产 app.log）
+LOG_DIR = Path(os.getenv("BILINOTE_LOG_DIR", "logs"))
+LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 # 日志格式
 formatter = logging.Formatter(

@@ -251,6 +251,8 @@ class UniversalGPT(GPT):
         )
 
         current_partials = list(partials)
+        if not current_partials:
+            raise RuntimeError("没有可合并的笔记分段（转写结果为空），无法生成笔记")
         while len(current_partials) > 1:
             groups = merge_chunker.group_texts_by_budget(current_partials, build_messages)
             new_partials = []
@@ -314,6 +316,11 @@ class UniversalGPT(GPT):
             checkpoint = self._load_checkpoint(checkpoint_key, source_signature)
             if checkpoint and isinstance(checkpoint.get("partials"), list):
                 partials = checkpoint["partials"]
+
+        if not chunks and not partials:
+            # 空转写（静音/损坏音频、字幕为空）旧版会走到 _merge_partials 的
+            # current_partials[0] 抛 IndexError，报错不可读；这里显式给出真因。
+            raise RuntimeError("转写结果为空（无有效字幕/音频内容），无法生成笔记")
 
         if len(partials) > len(chunks):
             partials = []

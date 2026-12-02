@@ -205,3 +205,42 @@ def test_universal_gpt_empty_content_raises():
         UniversalGPT._content_of(resp_none)
     resp_ok = type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": "  # 笔记  "})()})()]})()
     assert UniversalGPT._content_of(resp_ok) == "# 笔记"
+
+
+def test_universal_gpt_empty_transcript_raises():
+    # 空转写旧版抛 IndexError: list index out of range，不可读；必须显式报真因
+    from types import SimpleNamespace
+
+    from app.gpt.universal_gpt import UniversalGPT
+
+    gpt = UniversalGPT(client=None, model="m")
+    source = SimpleNamespace(
+        segment=[], screenshot=False, link=False, checkpoint_key=None,
+        video_img_urls=[], title="t", tags=[], _format=[], style=None, extras=None,
+    )
+    with pytest.raises(RuntimeError, match="转写结果为空"):
+        gpt.summarize(source)
+
+
+def test_universal_gpt_merge_empty_partials_raises():
+    from app.gpt.universal_gpt import UniversalGPT
+
+    gpt = UniversalGPT(client=None, model="m")
+    with pytest.raises(RuntimeError, match="没有可合并"):
+        gpt._merge_partials([], None, None)
+
+
+def test_log_dir_env_override(tmp_path, monkeypatch):
+    # 服务器跑 pytest 时用 BILINOTE_LOG_DIR 隔离测试日志噪声
+    import importlib
+
+    from app.utils import logger as logger_mod
+
+    monkeypatch.setenv("BILINOTE_LOG_DIR", str(tmp_path / "logs"))
+    reloaded = importlib.reload(logger_mod)
+    try:
+        assert reloaded.LOG_DIR == tmp_path / "logs"
+        assert (tmp_path / "logs").exists()
+    finally:
+        monkeypatch.delenv("BILINOTE_LOG_DIR")
+        importlib.reload(logger_mod)
