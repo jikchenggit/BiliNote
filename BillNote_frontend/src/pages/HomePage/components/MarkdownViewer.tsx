@@ -89,6 +89,27 @@ const remarkPlugins = [gfm, remarkMath]
 const rehypePlugins = [rehypeKatex, rehypeSlug]
 
 /**
+ * 复制到剪贴板。局域网 HTTP（如 http://192.168.x.x）下 navigator.clipboard 不可用，
+ * 降级用 textarea + execCommand('copy') 兜底（AGENTS.md 约定）。失败时抛错由调用方提示。
+ */
+async function copyTextWithFallback(text: string): Promise<void> {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.style.position = 'fixed'
+  textarea.style.left = '-9999px'
+  document.body.appendChild(textarea)
+  textarea.focus()
+  textarea.select()
+  const ok = document.execCommand('copy')
+  document.body.removeChild(textarea)
+  if (!ok) throw new Error('execCommand failed')
+}
+
+/**
  * 构建 ReactMarkdown components 对象，baseURL 用于修正图片路径。
  * 使用函数 + useMemo 避免每次渲染都创建新的函数实例。
  */
@@ -163,7 +184,7 @@ function createMarkdownComponents(baseURL: string) {
                   if (!isExternalHttp) e.preventDefault()
                 }
               }}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-100"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-primary-light px-3 py-1 text-sm font-medium text-primary transition-colors hover:bg-primary/10"
               {...props}
             >
               <Play className="h-3.5 w-3.5" />
@@ -257,7 +278,8 @@ function createMarkdownComponents(baseURL: string) {
         {children}
       </strong>
     ),
-    li: ({ children, ...props }: any) => {
+    // ordered/index/checked 是 react-markdown 注入的元信息，不能透传给 DOM（React 非布尔属性告警）
+    li: ({ children, ordered: _ordered, index: _index, checked: _checked, ...props }: any) => {
       const rawText = String(children)
       const isFakeHeading = /^(\*\*.+\*\*)$/.test(rawText.trim())
 
@@ -273,12 +295,12 @@ function createMarkdownComponents(baseURL: string) {
         </li>
       )
     },
-    ul: ({ children, ...props }: any) => (
+    ul: ({ children, ordered: _ordered, depth: _depth, ...props }: any) => (
       <ul className="my-6 ml-6 list-disc [&>li]:mt-2" {...props}>
         {children}
       </ul>
     ),
-    ol: ({ children, ...props }: any) => (
+    ol: ({ children, ordered: _ordered, depth: _depth, ...props }: any) => (
       <ol className="my-6 ml-6 list-decimal [&>li]:mt-2" {...props}>
         {children}
       </ol>
@@ -301,11 +323,15 @@ function createMarkdownComponents(baseURL: string) {
             <div className="bg-muted text-muted-foreground flex items-center justify-between px-4 py-1.5 text-sm font-medium">
               <div>{match[1].toUpperCase()}</div>
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(codeContent)
-                  toast.success('代码已复制')
+                onClick={async () => {
+                  try {
+                    await copyTextWithFallback(codeContent)
+                    toast.success('代码已复制')
+                  } catch {
+                    toast.error('复制失败')
+                  }
                 }}
-                className="bg-background/80 hover:bg-background flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors"
+                className="bg-background/80 hover:bg-background flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 <Copy className="h-3.5 w-3.5" />
                 复制
@@ -534,21 +560,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   }, [currentVerId, currentTask?.id])
   const handleCopy = async () => {
     try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(selectedContent)
-      } else {
-        // 局域网 HTTP (如 http://192.168.x.x) 下 navigator.clipboard 不可用，降级用 textarea + execCommand
-        const textarea = document.createElement('textarea')
-        textarea.value = selectedContent
-        textarea.style.position = 'fixed'
-        textarea.style.left = '-9999px'
-        document.body.appendChild(textarea)
-        textarea.focus()
-        textarea.select()
-        const ok = document.execCommand('copy')
-        document.body.removeChild(textarea)
-        if (!ok) throw new Error('execCommand failed')
-      }
+      await copyTextWithFallback(selectedContent)
       setCopied(true)
       toast.success('已复制当前章节笔记 Markdown')
       setTimeout(() => setCopied(false), 2000)
@@ -1027,7 +1039,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   />
                 )}
                 {rightTab === 'note' && (
-                  <ScrollArea className="h-full w-full">
+                  // Radix Viewport 内层默认 display:table 会按内容最大宽度撑开，窄面板下正文不换行被裁切；改为 block 让文本按面板宽度换行
+                  <ScrollArea className="h-full w-full [&>div>div]:!block">
                     <div className="p-4">
                       <VideoBanner
                         audioMeta={currentTask?.audioMeta}
