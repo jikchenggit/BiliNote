@@ -455,9 +455,24 @@ def resolve_llm(
         )
 
     provider_id_value = _field(provider, "id")
+    all_models = get_all_models()
+    provider_models = [
+        str(_field(m, "model_name") or "").strip()
+        for m in all_models
+        if _field(m, "provider_id") == provider_id_value
+    ]
+    provider_models = [m for m in provider_models if m]
     resolved_model = (eff_model_name or "").strip()
+    # 角色分工/请求指定的模型可能已不在该供应商的启用列表里（用户在「AI 模型设置」
+    # 里删旧模型、换新模型后，ai_roles 仍记着旧名字）。此时不能盲用失效模型，
+    # 回退到该供应商首个启用模型，让 Wiki 摄入/问答跟随最新的模型配置。
+    if resolved_model and provider_models and resolved_model not in provider_models:
+        logger.warning(
+            "模型「%s」已不在供应商「%s」启用列表，回退到「%s」",
+            resolved_model, provider_id_value, provider_models[0],
+        )
+        resolved_model = provider_models[0]
     if not resolved_model:
-        all_models = get_all_models()
         matched = [m for m in all_models if _field(m, "provider_id") == provider_id_value]
         if matched:
             resolved_model = str(_field(matched[0], "model_name") or "").strip()

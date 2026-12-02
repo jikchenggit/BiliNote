@@ -42,8 +42,8 @@ export function ModelSelector({ providerId }: ModelSelectorProps) {
       setSubmitting(true)
       await addNewModel(providerId, selectedModel)
       toast.success('保存模型成功 🎉')
-    } catch (error) {
-      toast.error('保存失败')
+    } catch {
+      // 响应拦截器已 toast 后端真实错误（如「模型已存在」），这里不再叠加提示
     } finally {
       setSubmitting(false)
     }

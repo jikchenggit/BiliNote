@@ -80,6 +80,46 @@ def test_resolve_llm_raises_when_no_models(stub_llm, monkeypatch):
     assert "未配置模型" in str(exc.value.detail)
 
 
+def test_resolve_llm_falls_back_when_role_model_stale(stub_llm, monkeypatch):
+    """角色分工记的模型已被用户从启用列表删除 → 回退到该供应商首个启用模型，
+    保证「AI 模型设置」换模型后 Wiki 摄入跟随，而不是盲用失效模型。"""
+    monkeypatch.setattr(
+        wiki_ext,
+        "_roles_mgr",
+        type("R", (), {"get_roles": staticmethod(lambda: {
+            "compile": {"provider_id": "prov-1", "model_name": "old-removed-model"},
+        })})(),
+    )
+    monkeypatch.setattr(
+        wiki_ext,
+        "get_all_models",
+        lambda: [{"id": 9, "provider_id": "prov-1", "model_name": "new-enabled-model"}],
+    )
+    _client, model = wiki_ext.resolve_llm(role="compile")
+    assert model == "new-enabled-model"
+
+
+def test_resolve_llm_honors_valid_role_model(stub_llm, monkeypatch):
+    """角色分工的模型仍在启用列表里 → 优先用角色配置，不被列表顺序覆盖。"""
+    monkeypatch.setattr(
+        wiki_ext,
+        "_roles_mgr",
+        type("R", (), {"get_roles": staticmethod(lambda: {
+            "compile": {"provider_id": "prov-1", "model_name": "role-picked"},
+        })})(),
+    )
+    monkeypatch.setattr(
+        wiki_ext,
+        "get_all_models",
+        lambda: [
+            {"id": 1, "provider_id": "prov-1", "model_name": "first-in-list"},
+            {"id": 2, "provider_id": "prov-1", "model_name": "role-picked"},
+        ],
+    )
+    _client, model = wiki_ext.resolve_llm(role="compile")
+    assert model == "role-picked"
+
+
 # ── 2. 状态文件：原子写 + 容错读 ────────────────────────────────────────────
 
 @pytest.fixture()

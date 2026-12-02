@@ -857,8 +857,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
               </button>
             </div>
           </header>
-          <ScrollArea className="flex-1 overflow-auto">
-            <div className={activeDrawer === 'form' ? 'p-3' : ''}>
+          {/* Radix Viewport 内层默认 display:table 会按内容最大宽度撑开，抽屉拖窄时表单被裁切；改 block 让内容随抽屉宽度换行 */}
+          <ScrollArea className="flex-1 overflow-auto [&>div>div]:!block">
+            <div className={activeDrawer === 'form' ? 'min-w-0 p-3' : 'min-w-0'}>
               {activeDrawer === 'form' ? NoteForm : History}
             </div>
           </ScrollArea>

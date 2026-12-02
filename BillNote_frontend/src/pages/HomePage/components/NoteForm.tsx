@@ -861,18 +861,18 @@ const NoteForm = () => {
         <div className="flex gap-2">
           <Button
             type="submit"
-            className={!editing ? 'w-full' : 'w-2/3' + ' bg-primary'}
+            className={(!editing ? 'w-full' : 'w-2/3' + ' bg-primary') + ' min-w-0'}
             disabled={generating || isUploading || !!pdfProgress || !!genProgress}
           >
             {(generating || genProgress) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {!generating && !genProgress && <Sparkles className="mr-1.5 h-4 w-4" />}
-            {label}
+            <span className="truncate">{label}</span>
           </Button>
 
           {editing && (
-            <Button type="button" variant="outline" className="w-1/3" onClick={handleCreateNew}>
+            <Button type="button" variant="outline" className="w-1/3 min-w-0" onClick={handleCreateNew}>
               <Plus className="mr-1 h-4 w-4" />
-              新建章节
+              <span className="truncate">新建章节</span>
             </Button>
           )}
         </div>
@@ -986,7 +986,7 @@ const NoteForm = () => {
                 control={form.control}
                 name="video_url"
                 render={({ field }) => (
-                  <FormItem className="flex-1">
+                  <FormItem className="min-w-0 flex-1">
                     {platform === 'local' ? (
                       <Input disabled={editing} placeholder="本地视频路径（可下方拖拽上传）" {...field} />
                     ) : (
@@ -1002,7 +1002,7 @@ const NoteForm = () => {
               control={form.control}
               name="video_url"
               render={({ field }) => (
-                <FormItem className="flex-1">
+                <FormItem className="min-w-0 flex-1">
                   {platform === 'local' && (
                     <>
                       <input

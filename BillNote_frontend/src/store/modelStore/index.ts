@@ -98,30 +98,22 @@ export const useModelStore = create<ModelStore>()(
 
     //  新增模型逻辑
     addNewModel: async (providerId: string, modelId: string) => {
-      try {
-        const res = await addModel({ provider_id: providerId, model_name: modelId })
-
-        if (res.code === 0) {
-          console.log('新增模型成功:', modelId)
-          set((state) => ({
-            models: [
-              ...state.models,
-              {
-                id: modelId,
-                created: Date.now(),
-                object: 'model',
-                owned_by: '',
-                permission: '',
-                root: '',
-              },
-            ],
-          }))
-        } else {
-          console.error('新增模型失败', res.msg)
-        }
-      } catch (error) {
-        console.error('添加模型出错', error)
-      }
+      // 响应拦截器在业务失败（code!=0）时已 toast 后端消息并 reject；
+      // 这里不再 try/catch 吞错，否则调用方会误以为成功再弹「保存成功」造成双重提示。
+      await addModel({ provider_id: providerId, model_name: modelId })
+      set((state) => ({
+        models: [
+          ...state.models,
+          {
+            id: modelId,
+            created: Date.now(),
+            object: 'model',
+            owned_by: '',
+            permission: '',
+            root: '',
+          },
+        ],
+      }))
     },
 
     //  删除模型
