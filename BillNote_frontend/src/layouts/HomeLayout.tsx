@@ -102,8 +102,8 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     }
   }
 
-  // 单击 / 双击互斥：单击延迟一小段时间再执行，若期间来了第二次点击就按双击处理（折叠分组）。
-  const courseNavClickTimerRef = useRef<number | null>(null)
+  // 单击 / 双击互斥的定时器（key 记录点的是哪个菜单项，action 用于快速换菜单时补执行）
+  const navClickRef = useRef<{ key: string; timer: number; action: () => void } | null>(null)
 
   const defaultCourseId = courses[0]?.id || 'kcsm'
   const sortedCourses = useMemo(
@@ -287,20 +287,31 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     setActiveDrawer(prev => (prev === drawer ? 'none' : drawer))
   }
 
-  // 「课程与章节」菜单：单击开/关右侧抽屉，双击折叠下方课程分组。
-  // 用 200ms 定时器区分单双击，避免双击时抽屉被打开又立刻关掉造成的闪动。
-  const handleCourseNavClick = () => {
-    if (courseNavClickTimerRef.current !== null) {
-      window.clearTimeout(courseNavClickTimerRef.current)
-      courseNavClickTimerRef.current = null
-      // 已折叠时双击则展开，保证这个手势不会变成「死操作」
-      applyCourseGroupCollapsed(!courseGroupCollapsed)
+  // 侧边栏菜单项：单击执行常规动作，双击把整个左侧导航收成图标栏。
+  // 用 200ms 定时器区分单双击，避免双击时「先打开再关掉」的闪动；
+  // 定时器带 key，连续点两个不同菜单不会被误判成双击。
+  const handleNavItemClick = (key: string, action: () => void) => {
+    const pending = navClickRef.current
+    if (pending && pending.key === key) {
+      window.clearTimeout(pending.timer)
+      navClickRef.current = null
+      toggleNav()
       return
     }
-    courseNavClickTimerRef.current = window.setTimeout(() => {
-      courseNavClickTimerRef.current = null
-      toggleDrawer('history')
-    }, 200)
+    if (pending) {
+      // 迅速换到另一个菜单：先把上一个动作补执行，避免这一下点击被吞掉
+      window.clearTimeout(pending.timer)
+      navClickRef.current = null
+      pending.action()
+    }
+    navClickRef.current = {
+      key,
+      action,
+      timer: window.setTimeout(() => {
+        navClickRef.current = null
+        action()
+      }, 200),
+    }
   }
 
   // 章节列表抽屉折叠状态（持久化到 localStorage）
@@ -373,7 +384,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  onClick={() => setActiveDrawer('none')}
+                  onClick={() => handleNavItemClick('workspace', () => setActiveDrawer('none'))}
                   className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
                     activeDrawer === 'none'
                       ? 'bg-primary-light text-primary'
@@ -406,7 +417,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   )}
                   <button
                     type="button"
-                    onClick={handleCourseNavClick}
+                    onClick={() => handleNavItemClick('courses', () => toggleDrawer('history'))}
                     className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium"
                   >
                     <Library className="h-[18px] w-[18px] shrink-0" />
@@ -419,7 +430,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         e.stopPropagation()
                         applyCourseGroupCollapsed(!courseGroupCollapsed)
                       }}
-                      title={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组（双击菜单项也可折叠）'}
+                      title={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组'}
                       aria-label={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组'}
                       aria-expanded={!courseGroupCollapsed}
                       className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-black/5 hover:text-foreground"
@@ -433,7 +444,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   )}
                 </div>
               </TooltipTrigger>
-              <TooltipContent side="right">课程与章节列表（双击折叠分组）</TooltipContent>
+              <TooltipContent side="right">课程与章节列表（双击菜单项折叠 / 展开导航栏）</TooltipContent>
             </Tooltip>
           </TooltipProvider>
 

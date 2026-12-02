@@ -68,7 +68,7 @@
 - **分屏拖动与 PDF 适应宽度**：拖动 `ResizableHandle` 时给左右面板加 `pointer-events-none select-none` 防止 PDF `<iframe>` 吞掉鼠标事件；内嵌 PDF 统一附加 `#view=FitH&navpanes=0` 以自适应宽度。
 - **全屏视频叠加层**：不要使用 `controlsList="nofullscreen"`（Chrome 会显示置灰坏按钮）；改用 CSS 隐藏原生全屏图标并通过容器 `requestFullscreen()` 进入全屏，确保悬浮思维导图正常显示。
 - **设置以弹窗呈现**：`Index.tsx` 保持 `HomePage` 挂载，`/settings/*` 以居中弹窗覆盖显示并提供明确返回键，切换设置不打断底层视频播放与后台队列。
-- **侧边栏课程分组折叠**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`；双击菜单项或点右侧箭头切换。单击/双击用 200ms 定时器区分，那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节 / 新建课程」必须并排同一行（管理员快捷操作），不要拆回上下两行。
+- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节 / 新建课程」必须并排同一行（管理员快捷操作），不要拆回上下两行。
 
 ## 构建、CI 与部署约定
 - **本地验证环境说明**：本机未安装 `pnpm` 且无 `BillNote_frontend/node_modules`，前端构建在 CI 或目标服务器执行；后端测试使用 `uv run --frozen`。
