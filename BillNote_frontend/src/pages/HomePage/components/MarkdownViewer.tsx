@@ -279,7 +279,10 @@ function createMarkdownComponents(baseURL: string) {
       </strong>
     ),
     // ordered/index/checked 是 react-markdown 注入的元信息，不能透传给 DOM（React 非布尔属性告警）
-    li: ({ children, ordered: _ordered, index: _index, checked: _checked, ...props }: any) => {
+    li: ({ children, ...props }: any) => {
+      delete props.ordered
+      delete props.index
+      delete props.checked
       const rawText = String(children)
       const isFakeHeading = /^(\*\*.+\*\*)$/.test(rawText.trim())
 
@@ -295,16 +298,24 @@ function createMarkdownComponents(baseURL: string) {
         </li>
       )
     },
-    ul: ({ children, ordered: _ordered, depth: _depth, ...props }: any) => (
-      <ul className="my-6 ml-6 list-disc [&>li]:mt-2" {...props}>
-        {children}
-      </ul>
-    ),
-    ol: ({ children, ordered: _ordered, depth: _depth, ...props }: any) => (
-      <ol className="my-6 ml-6 list-decimal [&>li]:mt-2" {...props}>
-        {children}
-      </ol>
-    ),
+    ul: ({ children, ...props }: any) => {
+      delete props.ordered
+      delete props.depth
+      return (
+        <ul className="my-6 ml-6 list-disc [&>li]:mt-2" {...props}>
+          {children}
+        </ul>
+      )
+    },
+    ol: ({ children, ...props }: any) => {
+      delete props.ordered
+      delete props.depth
+      return (
+        <ol className="my-6 ml-6 list-decimal [&>li]:mt-2" {...props}>
+          {children}
+        </ol>
+      )
+    },
     blockquote: ({ children, ...props }: any) => (
       <blockquote
         className="border-primary/20 text-muted-foreground mt-6 border-l-4 pl-4 italic"
