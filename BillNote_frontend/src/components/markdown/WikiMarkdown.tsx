@@ -101,16 +101,25 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
           {children}
         </p>
       ),
-      ul: ({ children, ...props }: any) => (
-        <ul className="my-2.5 ml-5 list-disc space-y-1.5 text-slate-700" {...props}>
-          {children}
-        </ul>
-      ),
-      ol: ({ children, ...props }: any) => (
-        <ol className="my-2.5 ml-5 list-decimal space-y-1.5 text-slate-700" {...props}>
-          {children}
-        </ol>
-      ),
+      // ordered/depth 是 react-markdown 注入的元信息，不能透传给 DOM（React 非布尔属性告警）
+      ul: ({ children, ...props }: any) => {
+        delete props.ordered
+        delete props.depth
+        return (
+          <ul className="my-2.5 ml-5 list-disc space-y-1.5 text-slate-700" {...props}>
+            {children}
+          </ul>
+        )
+      },
+      ol: ({ children, ...props }: any) => {
+        delete props.ordered
+        delete props.depth
+        return (
+          <ol className="my-2.5 ml-5 list-decimal space-y-1.5 text-slate-700" {...props}>
+            {children}
+          </ol>
+        )
+      },
       blockquote: ({ children, ...props }: any) => (
         <blockquote
           className="my-2.5 rounded-r-md border-l-4 border-violet-400 bg-violet-50/60 px-3 py-2 text-xs text-slate-700"

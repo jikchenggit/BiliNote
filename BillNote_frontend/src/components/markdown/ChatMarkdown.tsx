@@ -48,21 +48,35 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className =
           {children}
         </p>
       ),
-      ul: ({ children, ...props }: any) => (
-        <ul className="my-2 ml-5 list-disc space-y-1.5 text-foreground/90 [&_li]:pl-1 marker:text-primary" {...props}>
-          {children}
-        </ul>
-      ),
-      ol: ({ children, ...props }: any) => (
-        <ol className="my-2 ml-5 list-decimal space-y-1.5 text-foreground/90 [&_li]:pl-1 marker:text-primary" {...props}>
-          {children}
-        </ol>
-      ),
-      li: ({ children, ...props }: any) => (
-        <li className="leading-6" {...props}>
-          {children}
-        </li>
-      ),
+      // ordered/depth/index/checked 是 react-markdown 注入的元信息，不能透传给 DOM（React 非布尔属性告警）
+      ul: ({ children, ...props }: any) => {
+        delete props.ordered
+        delete props.depth
+        return (
+          <ul className="my-2 ml-5 list-disc space-y-1.5 text-foreground/90 [&_li]:pl-1 marker:text-primary" {...props}>
+            {children}
+          </ul>
+        )
+      },
+      ol: ({ children, ...props }: any) => {
+        delete props.ordered
+        delete props.depth
+        return (
+          <ol className="my-2 ml-5 list-decimal space-y-1.5 text-foreground/90 [&_li]:pl-1 marker:text-primary" {...props}>
+            {children}
+          </ol>
+        )
+      },
+      li: ({ children, ...props }: any) => {
+        delete props.ordered
+        delete props.index
+        delete props.checked
+        return (
+          <li className="leading-6" {...props}>
+            {children}
+          </li>
+        )
+      },
       blockquote: ({ children, ...props }: any) => (
         <blockquote
           className="my-2.5 rounded-r-md border-l-4 border-primary/40 bg-primary-light/50 px-3 py-2 text-[13px] text-foreground/80"
