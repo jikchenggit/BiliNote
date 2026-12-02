@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 import re
+import threading
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
@@ -668,6 +670,7 @@ def ingest_source(
     should_continue: Callable[[], bool] | None = None,
     detect_contradictions: bool = True,
     force: bool = False,
+    write_lock: Optional[threading.Lock] = None,
 ) -> IngestResult:
     """
     把一份原始课件摄入 Wiki。
@@ -704,88 +707,91 @@ def ingest_source(
         result.reason = "未从课件中提取到值得沉淀的词条"
         return result
 
-    # 来源页 slug 先定下来：词条的 `sources:` 字段要在写入时就指向它，
-    # 否则只能事后回填（插件也是先算 sourceSlug 再写词条）。
-    # slug 用的是**去掉扩展名的文件名**（`lesson.md` → `lesson`），
-    # 否则双链里会出现 `[[sources/lesson-md]]` 这种噪音。
-    source_slug = unique_slug(
-        compute_slug(Path(source_name).stem or source_name) or "source",
-        [p.stem for p in (store / "wiki" / "sources").glob("*.md")],
-    )
-    source_rel = f"sources/{source_slug}"
+    # 写入阶段加课程写锁，避免并发摄入同一课程时写入/合并词条或重命名 slug 冲突；
+    # 前面的解析与大模型抽取阶段在锁外并行执行。
+    with (write_lock if write_lock is not None else nullcontext()):
+        # 来源页 slug 先定下来：词条的 `sources:` 字段要在写入时就指向它，
+        # 否则只能事后回填（插件也是先算 sourceSlug 再写词条）。
+        # slug 用的是**去掉扩展名的文件名**（`lesson.md` → `lesson`），
+        # 否则双链里会出现 `[[sources/lesson-md]]` 这种噪音。
+        source_slug = unique_slug(
+            compute_slug(Path(source_name).stem or source_name) or "source",
+            [p.stem for p in (store / "wiki" / "sources").glob("*.md")],
+        )
+        source_rel = f"sources/{source_slug}"
 
-    pages = list_all_pages(store)
-    created: list[str] = []
-    updated: list[str] = []
-
-    for index, item in enumerate(items):
-        if should_continue is not None and not should_continue():
-            result.reason = "摄入被中止"
-            break
-        if progress:
-            progress("writing", 45 + int(30 * index / max(len(items), 1)),
-                     f"正在写入词条 {index + 1}/{len(items)}：{item.name}")
         pages = list_all_pages(store)
-        existing = _resolve_existing_page(item, pages, gateway, system_prompt)
+        created: list[str] = []
+        updated: list[str] = []
 
-        if existing is None:
-            folder = CATEGORY_TO_FOLDER.get(item.kind, "concepts")
-            file_path = _create_page(
-                store,
-                item,
-                folder,
-                source_rel,
-                gateway,
-                system_prompt,
-                pages,
-                today,
-            )
-            if file_path is not None:
-                rec = load_page_record(file_path, folder)
-                created.append(rec.rel_path)
-        else:
-            if existing.reviewed:
-                file_path = _append_to_reviewed_page(existing, item, source_rel, gateway, system_prompt)
+        for index, item in enumerate(items):
+            if should_continue is not None and not should_continue():
+                result.reason = "摄入被中止"
+                break
+            if progress:
+                progress("writing", 45 + int(30 * index / max(len(items), 1)),
+                         f"正在写入词条 {index + 1}/{len(items)}：{item.name}")
+            pages = list_all_pages(store)
+            existing = _resolve_existing_page(item, pages, gateway, system_prompt)
+
+            if existing is None:
+                folder = CATEGORY_TO_FOLDER.get(item.kind, "concepts")
+                file_path = _create_page(
+                    store,
+                    item,
+                    folder,
+                    source_rel,
+                    gateway,
+                    system_prompt,
+                    pages,
+                    today,
+                )
                 if file_path is not None:
-                    updated.append(existing.rel_path)
+                    rec = load_page_record(file_path, folder)
+                    created.append(rec.rel_path)
             else:
-                file_path = _merge_page(store, existing, item, source_rel, gateway, system_prompt)
-                if file_path is not None:
-                    updated.append(existing.rel_path)
-                    if detect_contradictions:
-                        conflict = _detect_contradiction(item, existing, gateway, system_prompt)
-                        if conflict:
-                            claim, existing_view = conflict
-                            rel = _record_contradiction(
-                                store, existing.rel_path, claim, existing_view, source_rel, today
-                            )
-                            if rel:
-                                result.contradictions.append(rel)
-                                _stamp_contradiction_on_page(store, existing.rel_path, rel)
+                if existing.reviewed:
+                    file_path = _append_to_reviewed_page(existing, item, source_rel, gateway, system_prompt)
+                    if file_path is not None:
+                        updated.append(existing.rel_path)
+                else:
+                    file_path = _merge_page(store, existing, item, source_rel, gateway, system_prompt)
+                    if file_path is not None:
+                        updated.append(existing.rel_path)
+                        if detect_contradictions:
+                            conflict = _detect_contradiction(item, existing, gateway, system_prompt)
+                            if conflict:
+                                claim, existing_view = conflict
+                                rel = _record_contradiction(
+                                    store, existing.rel_path, claim, existing_view, source_rel, today
+                                )
+                                if rel:
+                                    result.contradictions.append(rel)
+                                    _stamp_contradiction_on_page(store, existing.rel_path, rel)
 
-    # 来源页：正文里回填本次创建/更新的词条路径
-    if progress:
-        progress("source", 80, "正在生成来源摘要页...")
-    source_file = _create_source_page(
-        store,
-        source_slug,
-        source_name,
-        source_title,
-        source_summary,
-        items,
-        [*created, *updated],
-        gateway,
-        system_prompt,
-        raw_rel_path or source_name,
-        content_hash,
-        source_tags,
-    )
-    if source_file is not None:
-        result.source_page = source_rel
+        # 来源页：正文里回填本次创建/更新的词条路径
+        if progress:
+            progress("source", 80, "正在生成来源摘要页...")
+        source_file = _create_source_page(
+            store,
+            source_slug,
+            source_name,
+            source_title,
+            source_summary,
+            items,
+            [*created, *updated],
+            gateway,
+            system_prompt,
+            raw_rel_path or source_name,
+            content_hash,
+            source_tags,
+        )
+        if source_file is not None:
+            result.source_page = source_rel
 
-    result.created = created
-    result.updated = updated
-    return result
+        result.created = created
+        result.updated = updated
+        return result
 
 
 def _stamp_contradiction_on_page(store: Path, page_rel_path: str, contradiction_rel: str) -> None:

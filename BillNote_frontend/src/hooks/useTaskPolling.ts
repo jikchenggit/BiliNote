@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
+import { useNotificationStore } from '@/store/notificationStore'
 import { get_task_status } from '@/services/note.ts'
-import toast from 'react-hot-toast'
 
 const AUTO_INGESTED_KEY = 'bilinote-auto-ingested-tasks'
 
@@ -63,7 +63,23 @@ export const useTaskPolling = (interval = 3000) => {
             if (status && status !== task.status) {
               if (status === 'SUCCESS') {
                 const { markdown, transcript, audio_meta } = res.result
-                toast.success(`笔记生成成功：${audio_meta?.title || ''}`)
+                const courseState = useCourseStore.getState()
+                const cid = courseState.taskCourseMap[task.id] || courseState.activeCourseId
+                const courseName =
+                  courseState.courses.find(c => c.id === cid)?.name ||
+                  courseState.courses[0]?.name ||
+                  'KCSM'
+                const videoTitle = audio_meta?.title || '未命名视频'
+
+                useNotificationStore.getState().addNotification({
+                  kind: 'video',
+                  title: `笔记生成成功：${videoTitle}`,
+                  detail: '已完成音视频转写与 AI 笔记总结，点击可查看章节',
+                  course: courseName,
+                  taskId: task.id,
+                  dedupeKey: `video:${task.id}`,
+                })
+
                 updateTaskContent(task.id, {
                   status,
                   markdown,
@@ -72,7 +88,6 @@ export const useTaskPolling = (interval = 3000) => {
                 })
 
                 // 视频笔记生成完成后自动入库到所属课程的演进 Wiki
-                const courseState = useCourseStore.getState()
                 const mdText = typeof markdown === 'string' ? markdown.trim() : ''
                 if (
                   courseState.autoIngestToWiki &&
@@ -80,11 +95,6 @@ export const useTaskPolling = (interval = 3000) => {
                   !hasBeenAutoIngested(task.id)
                 ) {
                   markAutoIngested(task.id)
-                  const cid = courseState.taskCourseMap[task.id] || courseState.activeCourseId
-                  const courseName =
-                    courseState.courses.find(c => c.id === cid)?.name ||
-                    courseState.courses[0]?.name ||
-                    'KCSM'
                   fetch('/api/ext/wiki/ingest-note', {
                     method: 'POST',
                     headers: {
@@ -101,8 +111,13 @@ export const useTaskPolling = (interval = 3000) => {
                   })
                     .then(r => {
                       if (r.ok) {
-                        toast.success(`已自动入库「${courseName}」Wiki：${audio_meta?.title || ''}`, {
-                          duration: 2500,
+                        useNotificationStore.getState().addNotification({
+                          kind: 'wiki',
+                          title: `已提交自动入库「${courseName}」Wiki：${videoTitle}`,
+                          detail: '视频笔记已加入课件 Wiki 后台编译队列',
+                          course: courseName,
+                          taskId: task.id,
+                          dedupeKey: `wiki-auto:${task.id}`,
                         })
                       }
                     })

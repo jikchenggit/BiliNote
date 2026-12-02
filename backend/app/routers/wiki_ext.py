@@ -12,12 +12,14 @@ BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级�
 （VLM / Wiki 编译 / Wiki 对话），按课程隔离知识库。
 """
 import io
+import os
 import re
 import shutil
 import zipfile
 import mimetypes
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -71,6 +73,23 @@ _jobs_lock = threading.Lock()
 _paused_wiki_jobs: set[str] = set()
 _cancelled_wiki_jobs: set[str] = set()
 _wiki_pause_cond = threading.Condition()
+
+# 课件 Wiki 全局并行摄入线程池（默认最多同时摄入 2 份课件，防止大模型限流）
+_WIKI_INGEST_MAX_WORKERS = max(1, int(os.getenv("WIKI_INGEST_MAX_WORKERS", "2")))
+_wiki_ingest_executor = ThreadPoolExecutor(
+    max_workers=_WIKI_INGEST_MAX_WORKERS,
+    thread_name_prefix="wiki-ingest",
+)
+
+
+def _dispatch_wiki_ingest_batch(tasks: list[tuple[tuple, dict]]) -> None:
+    """将一批 Wiki 摄入任务提交到全局 2 并发线程池并等待该批执行完毕。"""
+    futures = [_wiki_ingest_executor.submit(bg_ingest_doc, *args, **kwargs) for args, kwargs in tasks]
+    for fut in futures:
+        try:
+            fut.result()
+        except Exception:
+            pass
 
 
 def _get_course_lock(course: str = "kcsm") -> threading.Lock:
@@ -347,22 +366,24 @@ def bg_ingest_doc(
         # 视频笔记没有对应的 raw 文件，来源页的「原始文件」不应指向不存在的路径；
         # 只有真正上传的课件才回填 `raw/<文件名>`。
         raw_rel_path = f"raw/{filename}" if "courseware" in source_tags else ""
-        with _get_course_lock(course):
-            result = wiki_ingest.ingest_source(
-                store,
-                filename,
-                content,
-                gateway,
-                schema_text=schema_text,
-                raw_rel_path=raw_rel_path,
-                source_tags=source_tags,
-                progress=_progress,
-                should_continue=_should_continue,
-                force=force,
-            )
-            _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...")
-            if job_id:
-                _update_job(job_id, stage="organizing", progress=80, message="正在整理 index.md 与 log.md...")
+        course_lock = _get_course_lock(course)
+        result = wiki_ingest.ingest_source(
+            store,
+            filename,
+            content,
+            gateway,
+            schema_text=schema_text,
+            raw_rel_path=raw_rel_path,
+            source_tags=source_tags,
+            progress=_progress,
+            should_continue=_should_continue,
+            force=force,
+            write_lock=course_lock,
+        )
+        _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...")
+        if job_id:
+            _update_job(job_id, stage="organizing", progress=80, message="正在整理 index.md 与 log.md...")
+        with course_lock:
             wiki_ingest.finalize_ingest(
                 store,
                 course,
@@ -514,24 +535,29 @@ def ingest_staged_courseware(
 
     ingesting: list[str] = []
     job_ids: list[str] = []
+    batch_tasks: list[tuple[tuple, dict]] = []
     for safe_name, p in resolved_targets:
         job_id = _create_job(req.course, safe_name)
         _update_job(job_id, stage="queued", progress=10, message=f"已加入后台解析与摄入队列《{safe_name}》...")
-        bg.add_task(
-            bg_ingest_doc,
-            safe_name,
-            "",
-            req.provider_id,
-            req.model_name,
-            req.video_context,
-            req.course,
-            job_id,
-            ("courseware",),
-            req.force,
-            raw_path=p,
-        )
+        batch_tasks.append((
+            (
+                safe_name,
+                "",
+                req.provider_id,
+                req.model_name,
+                req.video_context,
+                req.course,
+                job_id,
+                ("courseware",),
+                req.force,
+            ),
+            {"raw_path": p},
+        ))
         ingesting.append(safe_name)
         job_ids.append(job_id)
+
+    if batch_tasks:
+        bg.add_task(_dispatch_wiki_ingest_batch, batch_tasks)
 
     return {"course": req.course, "job_ids": job_ids, "ingesting": ingesting}
 
@@ -550,6 +576,7 @@ def upload_courseware(
     paths = _wiki_paths(course)
     names = []
     job_ids = []
+    batch_tasks: list[tuple[tuple, dict]] = []
     for f in files:
         name = Path(f.filename or "").name
         if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
@@ -561,19 +588,22 @@ def upload_courseware(
         _update_job(job_id, stage="queued", progress=10, message=f"已保存课件《{name}》，等待后台解析与摄入...")
         with open(dest, "wb") as out:
             shutil.copyfileobj(f.file, out, length=1024 * 1024)
-        bg.add_task(
-            bg_ingest_doc,
-            name,
-            "",
-            provider_id,
-            model_name,
-            video_context,
-            course,
-            job_id,
-            raw_path=dest,
-        )
+        batch_tasks.append((
+            (
+                name,
+                "",
+                provider_id,
+                model_name,
+                video_context,
+                course,
+                job_id,
+            ),
+            {"raw_path": dest},
+        ))
         names.append(name)
         job_ids.append(job_id)
+    if batch_tasks:
+        bg.add_task(_dispatch_wiki_ingest_batch, batch_tasks)
     return {"ingesting": names, "course": course, "job_ids": job_ids}
 
 
@@ -588,15 +618,20 @@ def ingest_current_note(
     label = f"视频笔记-{req.title}"
     job_id = _create_job(req.course, label)
     bg.add_task(
-        bg_ingest_doc,
-        label,
-        req.content,
-        req.provider_id,
-        req.model_name,
-        "",
-        req.course,
-        job_id,
-        ("video-note",),
+        _dispatch_wiki_ingest_batch,
+        [(
+            (
+                label,
+                req.content,
+                req.provider_id,
+                req.model_name,
+                "",
+                req.course,
+                job_id,
+                ("video-note",),
+            ),
+            {},
+        )],
     )
     return {"ingesting": req.title, "course": req.course, "job_id": job_id}
 

@@ -206,39 +206,47 @@ def run_wiki_clear(
         task_center.update_job(job_id, stage="failed", status="failed", progress=100, message=f"Wiki 清理失败: {exc}")
 
 
+def clear_all_kb_sync() -> dict:
+    """同步清空全部知识库磁盘产物（wiki_store / uploads / note_results / screenshots）与 video_tasks 表。"""
+    dirs = _storage_dirs()
+    removed = 0
+    for dpath in (
+        dirs["wiki_store_dir"],
+        dirs["uploads_dir"],
+        dirs["note_output_dir"],
+        dirs["screenshots_dir"],
+    ):
+        removed += _clear_dir_contents(dpath)
+
+    # 重建默认空 Wiki 骨架
+    get_wiki_store(dirs["wiki_store_dir"], "kcsm")
+
+    # 清理 video_tasks 数据库记录
+    db_file = _db_path()
+    if db_file.exists():
+        with sqlite3.connect(str(db_file)) as conn:
+            exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='video_tasks'"
+            ).fetchone()
+            if exists:
+                conn.execute("DELETE FROM video_tasks")
+                conn.commit()
+
+    # 清理内存中可能残留的视频任务暂停状态
+    try:
+        from app.services.task_control import task_control
+        task_control.resume_all()
+    except Exception:
+        pass
+
+    return {"removed_files": removed}
+
+
 def run_kb_clear(job_id: str) -> None:
     try:
         task_center.update_job(job_id, stage="clearing", progress=10, message="正在清理全部知识库与音视频产物...")
-        dirs = _storage_dirs()
-        removed = 0
-        for idx, (label, dpath) in enumerate(
-            [
-                ("Wiki 知识库", dirs["wiki_store_dir"]),
-                ("上传视频与文件", dirs["uploads_dir"]),
-                ("笔记与转写缓存", dirs["note_output_dir"]),
-                ("视频截图", dirs["screenshots_dir"]),
-            ],
-            1,
-        ):
-            pct = 15 + idx * 18
-            task_center.update_job(job_id, stage="clearing", progress=pct, message=f"正在清理 {label}...")
-            removed += _clear_dir_contents(dpath)
-
-        # 重建默认空 Wiki 骨架
-        get_wiki_store(dirs["wiki_store_dir"], "kcsm")
-
-        # 清理 video_tasks 数据库记录
-        task_center.update_job(job_id, stage="clearing_db", progress=90, message="正在清理视频任务数据库记录...")
-        db_file = _db_path()
-        if db_file.exists():
-            with sqlite3.connect(str(db_file)) as conn:
-                exists = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='video_tasks'"
-                ).fetchone()
-                if exists:
-                    conn.execute("DELETE FROM video_tasks")
-                    conn.commit()
-
+        res = clear_all_kb_sync()
+        removed = res["removed_files"]
         task_center.update_job(
             job_id,
             stage="done",

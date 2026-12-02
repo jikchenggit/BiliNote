@@ -192,6 +192,7 @@ export default function StorageSettings() {
   const [clearIncludeRaw, setClearIncludeRaw] = useState(false)
   const [showClearAllKbConfirm, setShowClearAllKbConfirm] = useState(false)
   const [clearAllKbInput, setClearAllKbInput] = useState('')
+  const [clearingAllKb, setClearingAllKb] = useState(false)
   const [kbJob, setKbJob] = useState<TrackedJobState | null>(null)
   const kbImportInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -422,6 +423,7 @@ export default function StorageSettings() {
       toast.error('请输入确认词 CLEAR_ALL_KB')
       return
     }
+    setClearingAllKb(true)
     try {
       const res = await fetch(`${apiBase}/api/admin/kb/clear`, {
         method: 'POST',
@@ -438,21 +440,16 @@ export default function StorageSettings() {
       }
       setShowClearAllKbConfirm(false)
       setClearAllKbInput('')
-
-      const finishClearLocal = () => {
-        useTaskStore.getState().clearTasks()
-        useCourseStore.getState().resetAllCourseData()
-        toast.success('已一键清空整个知识库并同步重置本地课程列表')
-        fetchAll()
-      }
-
-      if (data?.job_id) {
-        await pollCenterJob(data.job_id, '清空整个知识库', setKbJob, finishClearLocal)
-      } else {
-        finishClearLocal()
-      }
+      setKbJob(null)
+      useTaskStore.getState().clearTasks()
+      useCourseStore.getState().resetAllCourseData()
+      toast.success('已一键清空整个知识库并同步重置本地课程列表')
+      window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
+      fetchAll()
     } catch {
       toast.error('网络错误，清空知识库失败')
+    } finally {
+      setClearingAllKb(false)
     }
   }
 
@@ -1069,9 +1066,9 @@ export default function StorageSettings() {
                       size="sm"
                       variant="destructive"
                       onClick={handleClearAllKb}
-                      disabled={clearAllKbInput.trim() !== 'CLEAR_ALL_KB'}
+                      disabled={clearingAllKb || clearAllKbInput.trim() !== 'CLEAR_ALL_KB'}
                     >
-                      确认彻底清空
+                      {clearingAllKb ? '清空中...' : '确认彻底清空'}
                     </Button>
                     <Button
                       type="button"

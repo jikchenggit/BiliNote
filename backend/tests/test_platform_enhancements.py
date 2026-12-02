@@ -771,3 +771,50 @@ def test_subtitle_endpoints_removed(isolated_env, monkeypatch):
     assert r_vtt.status_code == 404
     r_rep = client.post("/api/task_subtitle/any/repair", json={}, headers={"Authorization": "Bearer tok"})
     assert r_rep.status_code == 404
+
+
+def test_task_control_pause_all_does_not_affect_new_tasks():
+    from app.services.task_control import TaskControlManager
+
+    mgr = TaskControlManager()
+    mgr.pause_all(["old-1", "old-2"])
+    assert mgr.is_paused("old-1") is True
+    assert mgr.is_paused("old-2") is True
+    # 新提交的任务绝不应该被过去的「一键暂停全部」连带暂停
+    assert mgr.is_paused("new-3") is False
+
+    mgr.resume_task("old-1")
+    assert mgr.is_paused("old-1") is False
+    assert mgr.is_paused("old-2") is True
+
+    mgr.resume_all()
+    assert mgr.is_paused("old-2") is False
+
+
+def test_default_concurrency_limits(monkeypatch):
+    monkeypatch.delenv("TASK_MAX_WORKERS", raising=False)
+    from app.services.task_serial_executor import ConcurrentTaskExecutor
+
+    executor = ConcurrentTaskExecutor()
+    try:
+        assert executor._max_workers == 2
+    finally:
+        executor.shutdown(wait=False)
+
+    assert wiki_ext._WIKI_INGEST_MAX_WORKERS == 2
+
+
+def test_kb_clear_is_sync_without_task_center_job(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer admin-tok"}
+    before_ids = {t["id"] for t in task_center.list_jobs()["tasks"]}
+
+    res = client.post("/api/admin/kb/clear", json={"confirm": "CLEAR_ALL_KB"}, headers=auth)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "done"
+    assert "job_id" not in body
+
+    after_tasks = task_center.list_jobs()["tasks"]
+    new_kb_jobs = [t for t in after_tasks if t["id"] not in before_ids and t["kind"] == "kb"]
+    assert new_kb_jobs == []

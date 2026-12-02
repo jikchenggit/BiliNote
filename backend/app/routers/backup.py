@@ -85,22 +85,13 @@ def clear_wiki(
 @router.post("/kb/clear")
 def clear_all_kb(
     req: KbClearReq,
-    bg: BackgroundTasks,
     _admin: dict = Depends(require_admin_dep),
 ):
-    """清空全部知识库磁盘产物（wiki_store / uploads / note_results / screenshots）与 video_tasks 表。"""
+    """清空全部知识库磁盘产物（wiki_store / uploads / note_results / screenshots）与 video_tasks 表（同步执行，无进度条）。"""
     if req.confirm != "CLEAR_ALL_KB":
         raise HTTPException(status_code=400, detail="确认口令错误，请输入 CLEAR_ALL_KB")
-    job_id = task_center.create_job(
-        kind="kb",
-        title="清空全部知识库",
-        stage="queued",
-        status="running",
-        progress=0,
-        message="已提交知识库全量清理任务...",
-    )
-    bg.add_task(backup_service.run_kb_clear, job_id)
-    return {"job_id": job_id, "status": "running"}
+    result = backup_service.clear_all_kb_sync()
+    return {"status": "done", "removed_files": result["removed_files"]}
 
 
 @router.post("/kb/export")

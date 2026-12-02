@@ -29,6 +29,7 @@ import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore, sortCourses, type SortMode } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 import { BackgroundTaskCenterButton } from '@/components/ext/BackgroundTaskCenter'
+import { NotificationCenterButton } from '@/components/ext/NotificationCenter'
 import toast from 'react-hot-toast'
 import logo from '@/assets/icon.svg'
 
@@ -263,6 +264,27 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     setActiveDrawer(prev => (prev === drawer ? 'none' : drawer))
   }
 
+  // 章节列表抽屉折叠状态（持久化到 localStorage）
+  const [historyCollapsed, setHistoryCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('bilinote-history-collapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  const toggleHistoryCollapsed = () => {
+    setHistoryCollapsed(prev => {
+      const next = !prev
+      try {
+        localStorage.setItem('bilinote-history-collapsed', next ? '1' : '0')
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background">
       {/* 左侧分组导航栏：工作台 / 管理 分组 + 图标文字 + 柔和选中态，可折叠可拖动 */}
@@ -368,12 +390,14 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     onClick={() => {
                       setActiveCourse(course.id)
                       setActiveDrawer('history')
+                      setHistoryCollapsed(false)
                     }}
                     onKeyDown={e => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
                         setActiveCourse(course.id)
                         setActiveDrawer('history')
+                        setHistoryCollapsed(false)
                       }
                     }}
                     title={`${course.name}（共 ${chapters.length} 节章节）`}
@@ -514,6 +538,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                           onClick={() => {
                             setActiveCourse(course.id)
                             setActiveDrawer('history')
+                            setHistoryCollapsed(false)
                           }}
                           className={`flex h-7 w-7 items-center justify-center rounded-md transition-all ${badgeStyle} ${
                             isActiveCourse ? 'ring-2 ring-primary/40 ring-offset-1' : 'opacity-80 hover:opacity-100'
@@ -581,10 +606,13 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           )}
         </div>
 
-        {/* 底部：后台任务中心 + 用户信息 + 退出 */}
+        {/* 底部：消息中心 + 后台任务中心 + 用户信息 + 退出 */}
         <div className={`mt-2 flex flex-col gap-1 border-t border-border pt-2 ${navCollapsed ? 'w-full items-center px-0' : 'px-2.5'}`}>
-          <div className={navCollapsed ? 'w-9 overflow-hidden' : 'w-full'}>
-            <BackgroundTaskCenterButton />
+          <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
+            <NotificationCenterButton collapsed={navCollapsed} />
+          </div>
+          <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
+            <BackgroundTaskCenterButton collapsed={navCollapsed} />
           </div>
           {!navCollapsed && (
             <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
@@ -623,8 +651,40 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
         )}
       </nav>
 
-      {/* 按需展开的左侧抽屉（前端表单 或 课程与章节），右侧边支持鼠标拖拽调宽 */}
-      {activeDrawer !== 'none' && (
+      {/* 按需展开的左侧抽屉（前端表单 或 课程与章节），章节列表支持折叠与拖拽调宽 */}
+      {activeDrawer === 'history' && historyCollapsed ? (
+        <aside className="flex w-11 shrink-0 flex-col items-center border-r border-border bg-card py-2.5 shadow-sm">
+          <button
+            type="button"
+            onClick={toggleHistoryCollapsed}
+            title="展开章节列表"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={toggleHistoryCollapsed}
+            title="点击展开章节列表"
+            className="mt-3 flex flex-1 flex-col items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <span className="tracking-widest [writing-mode:vertical-rl]">章节列表</span>
+            {activeCourse && (
+              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                {(tasksByCourse[activeCourse.id] || []).length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveDrawer('none')}
+            title="收起侧栏"
+            className="mt-2 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </aside>
+      ) : activeDrawer !== 'none' ? (
         <aside
           style={{ width: `${drawerWidth}px` }}
           className="relative flex shrink-0 flex-col border-r border-border bg-card shadow-sm"
@@ -637,14 +697,26 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   ? `${activeCourse.name} · 章节列表`
                   : '课程与章节'}
             </span>
-            <button
-              type="button"
-              onClick={() => setActiveDrawer('none')}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-              title="收起侧栏"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              {activeDrawer === 'history' && (
+                <button
+                  type="button"
+                  onClick={toggleHistoryCollapsed}
+                  className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  title="折叠章节列表"
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveDrawer('none')}
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                title="收起侧栏"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </header>
           <ScrollArea className="flex-1 overflow-auto">
             <div className={activeDrawer === 'form' ? 'p-3' : ''}>
@@ -661,7 +733,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             <div className="h-8 w-0.5 rounded-full bg-border group-hover:bg-white" />
           </div>
         </aside>
-      )}
+      ) : null}
 
       {/* 主工作区：占据全部剩余空间，聚焦「视频播放 + Wiki + AI 对话」 */}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">

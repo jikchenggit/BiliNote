@@ -343,6 +343,9 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
             # 正常新建任务
             task_id = str(uuid.uuid4())
 
+        # 确保新任务或重试任务不会被遗留暂停状态拦截
+        task_control.clear_task(task_id)
+
         # 统一先写入 PENDING，表示已进入队列等待执行（直接写状态文件，避免触发 NoteGenerator/Whisper 加载）
         _write_task_status(task_id, TaskStatus.PENDING, message="任务排队中")
 

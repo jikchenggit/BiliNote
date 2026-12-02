@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   X,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
+import { useNotificationStore } from '@/store/notificationStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 
 export type CenterTaskKind = 'video' | 'wiki' | 'kb' | 'backup' | 'system'
@@ -89,13 +90,17 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
     },
   }
 
-export const BackgroundTaskCenterButton: React.FC = () => {
+export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
+  collapsed = false,
+}) => {
   const [open, setOpen] = useState(false)
   const [tasks, setTasks] = useState<CenterTaskItem[]>([])
   const [activeCount, setActiveCount] = useState(0)
   const [filter, setFilter] = useState<FilterKey>('all')
   const [loading, setLoading] = useState(false)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+  const prevTaskStatusRef = useRef<Map<string, CenterTaskStatus>>(new Map())
+  const initializedRef = useRef(false)
 
   const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
@@ -109,6 +114,30 @@ export const BackgroundTaskCenterButton: React.FC = () => {
         if (!res.ok) return
         const data = await res.json()
         const list: CenterTaskItem[] = Array.isArray(data?.tasks) ? data.tasks : []
+
+        // 首次加载只建立状态快照，避免历史已完成任务重复弹窗/入消息中心
+        if (initializedRef.current) {
+          const prevMap = prevTaskStatusRef.current
+          const notifyStore = useNotificationStore.getState()
+          for (const t of list) {
+            const prevStatus = prevMap.get(t.id)
+            if (t.kind === 'wiki' && t.status === 'done' && prevStatus !== 'done') {
+              notifyStore.addNotification({
+                kind: 'wiki',
+                title: `课件摄入完成：${t.title}`,
+                detail: t.message || '已完成 Wiki 词条编译与更新',
+                course: t.course,
+                dedupeKey: `wiki-done:${t.id}`,
+              })
+            }
+          }
+        } else {
+          initializedRef.current = true
+        }
+        const nextMap = new Map<string, CenterTaskStatus>()
+        for (const t of list) nextMap.set(t.id, t.status)
+        prevTaskStatusRef.current = nextMap
+
         setTasks(list)
         const count =
           typeof data?.active_count === 'number'
@@ -257,31 +286,56 @@ export const BackgroundTaskCenterButton: React.FC = () => {
   return (
     <>
       {/* 侧边栏入口按钮 */}
-      <button
-        type="button"
-        onClick={() => {
-          setOpen(true)
-          fetchCenterTasks(true)
-        }}
-        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
-        title="查看视频生成、课件入库与备份还原的实时后台进度"
-      >
-        <span className="flex items-center gap-2">
+      {collapsed ? (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true)
+            fetchCenterTasks(true)
+          }}
+          className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          title="后台任务中心"
+        >
           <Activity
-            className={`h-4 w-4 ${activeCount > 0 ? 'animate-pulse text-blue-600' : 'text-slate-500'}`}
+            className={`h-[18px] w-[18px] ${activeCount > 0 ? 'animate-pulse text-blue-600' : 'text-slate-500'}`}
           />
-          <span>后台任务中心</span>
-        </span>
-        {activeCount > 0 ? (
-          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-            {activeCount}
+          {activeCount > 0 ? (
+            <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-blue-600 px-1 py-0 text-[9px] leading-4 font-semibold text-white">
+              {activeCount > 99 ? '99+' : activeCount}
+            </span>
+          ) : tasks.length > 0 ? (
+            <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-slate-200 px-1 py-0 text-[9px] leading-4 font-medium text-slate-700">
+              {tasks.length > 99 ? '99+' : tasks.length}
+            </span>
+          ) : null}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true)
+            fetchCenterTasks(true)
+          }}
+          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+          title="查看视频生成、课件入库与备份还原的实时后台进度"
+        >
+          <span className="flex items-center gap-2">
+            <Activity
+              className={`h-4 w-4 ${activeCount > 0 ? 'animate-pulse text-blue-600' : 'text-slate-500'}`}
+            />
+            <span>后台任务中心</span>
           </span>
-        ) : tasks.length > 0 ? (
-          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-            {tasks.length}
-          </span>
-        ) : null}
-      </button>
+          {activeCount > 0 ? (
+            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+              {activeCount}
+            </span>
+          ) : tasks.length > 0 ? (
+            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+              {tasks.length}
+            </span>
+          ) : null}
+        </button>
+      )}
 
       {/* 右侧滑出抽屉 */}
       {open && (
