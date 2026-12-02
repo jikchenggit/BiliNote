@@ -179,6 +179,37 @@ def _submit_wiki_job_from_record(rec: dict) -> bool:
     return True
 
 
+def _rebuild_queue_record_from_raw(job: dict) -> Optional[dict]:
+    """队列记录丢失时按文件名从 raw/ 找回原始课件，重建摄入参数。
+
+    历史失败任务的断点可能因早期版本清理或知识库整理而丢失；只要原始课件
+    还在 raw/ 里，就能按当前角色分工重新摄入，不必让用户重新上传。
+    视频笔记没有 raw 文件，正文无法找回，返回 None 走原有提示。
+    """
+    filename = Path(job.get("filename") or "").name
+    if not filename or filename.startswith("视频笔记-"):
+        return None
+    paths = _wiki_paths(job.get("course") or "kcsm")
+    p = (paths.raw_dir / filename).resolve()
+    if p.parent != paths.raw_dir.resolve() or not p.exists() or not p.is_file():
+        return None
+    rec = {
+        "id": job["id"],
+        "filename": filename,
+        "text": "",
+        "provider_id": None,
+        "model_name": None,
+        "video_context": "",
+        "course": job.get("course") or "kcsm",
+        "source_tags": ["courseware"],
+        "force": False,
+        "raw_path": str(p),
+        "stage": "queued",
+    }
+    _persist_wiki_queue_item(rec)
+    return rec
+
+
 def mark_interrupted_wiki_jobs_on_shutdown() -> int:
     """优雅停机/Ctrl-C 时同步未完成 Wiki 摄入队列状态到磁盘。"""
     with _jobs_lock:
@@ -1013,6 +1044,9 @@ def retry_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
         raise HTTPException(400, "仅失败的摄入任务支持重试")
     with _wiki_queue_lock:
         rec = next((x for x in _load_wiki_queue() if x.get("id") == job_id), None)
+    if rec is None:
+        # 断点丢失但原始课件还在 raw/ → 重建参数直接重试，免去重新上传
+        rec = _rebuild_queue_record_from_raw(found)
     if rec is None:
         raise HTTPException(400, "重试参数缺失，请重新上传课件后再摄入")
     raw_path_str = rec.get("raw_path") or ""

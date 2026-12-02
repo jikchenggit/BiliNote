@@ -444,6 +444,42 @@ def test_wiki_ingest_retry_requires_breakpoint(isolated_env, monkeypatch):
     assert client.post("/api/ext/wiki/jobs/nope/retry", headers=auth).status_code == 404
 
 
+def test_wiki_ingest_retry_rebuilds_from_raw(isolated_env, monkeypatch):
+    """队列断点丢失但原始课件还在 raw/ → 重建参数直接重试，不必重新上传。"""
+    client = _build_client(monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer tok"}
+    paths = wiki_ext._wiki_paths("kcsm")
+    raw = paths.raw_dir / "lost.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+
+    jid = wiki_ext._create_job("kcsm", "lost.pdf")
+    wiki_ext._update_job(jid, stage="failed", progress=100, message="摄入失败", error="429")
+
+    submitted: list[dict] = []
+    monkeypatch.setattr(
+        wiki_ext,
+        "_submit_wiki_job_from_record",
+        lambda rec: submitted.append(rec) or True,
+    )
+    res = client.post(f"/api/ext/wiki/jobs/{jid}/retry", headers=auth)
+    assert res.status_code == 200
+    assert res.json()["stage"] == "queued"
+    assert len(submitted) == 1
+    rec = submitted[0]
+    assert rec["raw_path"] == str(raw)
+    # 不写死模型，跟随当前角色分工解析
+    assert rec["provider_id"] is None and rec["model_name"] is None
+    saved = json.loads((isolated_env["wiki_dir"] / "_ingest_queue.json").read_text(encoding="utf-8"))
+    assert next(x for x in saved if x["id"] == jid)["stage"] == "queued"
+
+    # 视频笔记没有 raw 文件，断点丢失仍提示重新上传
+    vid = wiki_ext._create_job("kcsm", "视频笔记-章节A")
+    wiki_ext._update_job(vid, stage="failed", progress=100, message="摄入失败", error="x")
+    res2 = client.post(f"/api/ext/wiki/jobs/{vid}/retry", headers=auth)
+    assert res2.status_code == 400
+    assert "重试参数缺失" in res2.json()["detail"]
+
+
 # ==================== 4. 统一任务进度中心聚合与 dismiss ====================
 
 
