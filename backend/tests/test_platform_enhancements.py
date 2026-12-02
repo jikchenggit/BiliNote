@@ -360,6 +360,90 @@ def test_upload_raw_and_ingest_staged(isolated_env, monkeypatch):
     assert len(wiki_ext.list_all_ingest_jobs()) == 1
 
 
+# ==================== 3b. 课件摄入失败重试 ====================
+
+
+def test_wiki_ingest_retry(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer tok"}
+    paths = wiki_ext._wiki_paths("kcsm")
+    raw = paths.raw_dir / "fail.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+
+    # 构造一个失败任务：队列记录保留全部摄入参数
+    jid = wiki_ext._create_job("kcsm", "fail.pdf")
+    wiki_ext._update_job(jid, stage="failed", progress=100, message="摄入失败：boom", error="boom")
+    wiki_ext._persist_wiki_queue_item(
+        {
+            "id": jid,
+            "filename": "fail.pdf",
+            "raw_path": str(raw),
+            "course": "kcsm",
+            "text": "",
+            "provider_id": None,
+            "model_name": None,
+            "video_context": "",
+            "source_tags": ["courseware"],
+            "force": False,
+            "stage": "failed",
+        }
+    )
+
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        wiki_ext,
+        "_submit_wiki_job_from_record",
+        lambda rec: submitted.append(rec["id"]) or True,
+    )
+
+    res = client.post(f"/api/ext/wiki/jobs/{jid}/retry", headers=auth)
+    assert res.status_code == 200
+    assert res.json()["stage"] == "queued"
+    assert submitted == [jid]
+    job = next(j for j in wiki_ext.list_all_ingest_jobs() if j["id"] == jid)
+    assert job["stage"] == "queued"
+    assert job["error"] == ""
+    assert job["progress"] == 10
+    saved = json.loads((isolated_env["wiki_dir"] / "_ingest_queue.json").read_text(encoding="utf-8"))
+    assert next(x for x in saved if x["id"] == jid)["stage"] == "queued"
+
+    # 非失败态不允许重试
+    assert client.post(f"/api/ext/wiki/jobs/{jid}/retry", headers=auth).status_code == 400
+
+    # 学员无权重试
+    student = _build_client(monkeypatch, role="student")
+    assert student.post(f"/api/ext/wiki/jobs/{jid}/retry", headers=auth).status_code == 403
+
+
+def test_wiki_ingest_retry_requires_breakpoint(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer tok"}
+    jid = wiki_ext._create_job("kcsm", "gone.pdf")
+    wiki_ext._update_job(jid, stage="failed", progress=100, message="摄入失败", error="x")
+
+    # 队列记录缺失 → 明确提示重新上传
+    res = client.post(f"/api/ext/wiki/jobs/{jid}/retry", headers=auth)
+    assert res.status_code == 400
+    assert "重试参数缺失" in res.json()["detail"]
+
+    # 原始课件已被删除 → 同样拒绝重试
+    wiki_ext._persist_wiki_queue_item(
+        {
+            "id": jid,
+            "filename": "gone.pdf",
+            "raw_path": str(isolated_env["wiki_dir"] / "nope.pdf"),
+            "course": "kcsm",
+            "stage": "failed",
+        }
+    )
+    res2 = client.post(f"/api/ext/wiki/jobs/{jid}/retry", headers=auth)
+    assert res2.status_code == 400
+    assert "已不存在" in res2.json()["detail"]
+
+    # 任务不存在 → 404
+    assert client.post("/api/ext/wiki/jobs/nope/retry", headers=auth).status_code == 404
+
+
 # ==================== 4. 统一任务进度中心聚合与 dismiss ====================
 
 
@@ -375,7 +459,7 @@ def test_task_center_aggregation_and_dismiss(isolated_env, monkeypatch):
     wiki_jid = wiki_ext._create_job("kcsm", "chap1.pdf")
     sys_jid = task_center.create_job(kind="kb", title="导出完成", status="done", progress=100, message="OK")
 
-    res = client.get("/api/tasks/center")
+    res = client.get("/api/tasks/center", headers={"Authorization": "Bearer tok"})
     assert res.status_code == 200
     data = res.json()
     ids = {t["id"] for t in data["tasks"]}
@@ -387,9 +471,9 @@ def test_task_center_aggregation_and_dismiss(isolated_env, monkeypatch):
     assert data["active_count"] == 2
 
     # dismiss 已完成任务后不再出现
-    d_res = client.post(f"/api/tasks/center/{sys_jid}/dismiss")
+    d_res = client.post(f"/api/tasks/center/{sys_jid}/dismiss", headers={"Authorization": "Bearer tok"})
     assert d_res.status_code == 200
-    res_after = client.get("/api/tasks/center").json()
+    res_after = client.get("/api/tasks/center", headers={"Authorization": "Bearer tok"}).json()
     assert sys_jid not in {t["id"] for t in res_after["tasks"]}
 
 
@@ -712,6 +796,7 @@ def test_upload_sanitizes_filename_and_streams(isolated_env, monkeypatch):
     res = client.post(
         "/api/upload",
         files={"file": ("../../evil_dir/demo_video.mp4", b"video-bytes-123", "video/mp4")},
+        headers={"Authorization": "Bearer tok"},
     )
     assert res.status_code == 200
     body = res.json()
@@ -836,7 +921,7 @@ def test_task_center_queued_status_and_ordering(isolated_env, monkeypatch):
     wiki_ext._update_job(wiki_running, stage="compiling", progress=40, message="正在编译")
     wiki_queued = wiki_ext._create_job("kcsm", "queued_doc.pdf")
 
-    res = client.get("/api/tasks/center")
+    res = client.get("/api/tasks/center", headers={"Authorization": "Bearer tok"})
     assert res.status_code == 200
     tasks = res.json()["tasks"]
     by_id = {t["id"]: t for t in tasks}

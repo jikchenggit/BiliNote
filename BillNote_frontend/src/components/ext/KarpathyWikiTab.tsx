@@ -4,6 +4,7 @@ import { useCourseStore } from '@/store/courseStore'
 import toast from 'react-hot-toast'
 import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
+import { wikiStageLabel } from '@/utils/taskProgress'
 import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
@@ -36,6 +37,7 @@ import {
   Pause,
   Play,
   XCircle,
+  ClipboardList,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -120,6 +122,25 @@ interface IngestJob {
   error: string
   created_at: string
   updated_at: string
+}
+
+/** 摄入台账条目：一份课件或视频笔记的摄入结果（来自 GET /wiki/ingest-ledger） */
+interface LedgerItem {
+  kind: 'courseware' | 'video-note'
+  name: string
+  status: string
+  source_page: string
+  error: string
+  touched_pages: string[]
+  updated: string
+}
+
+/** 台账状态 → 中文标签与配色（running 阶段复用 wikiStageLabel） */
+const LEDGER_STATUS_META: Record<string, { label: string; cls: string }> = {
+  done: { label: '已摄入', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
+  failed: { label: '失败', cls: 'border-red-200 bg-red-50 text-red-600' },
+  not_ingested: { label: '未摄入', cls: 'border-slate-200 bg-slate-50 text-slate-500' },
+  paused: { label: '已暂停', cls: 'border-amber-200 bg-amber-50 text-amber-700' },
 }
 
 interface ParsedLogEntry {
@@ -245,6 +266,11 @@ function parseIndexSummaries(indexMd: string): Record<string, string> {
   return map
 }
 
+/** 转义正则元字符，用于把词条英文 token 编译成整词匹配正则 */
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /** 提取正文中的 [[双链]] 目标（用于底部「关联双链词条」） */
 
 function extractWikilinks(md: string): string[] {
@@ -275,6 +301,10 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [autoFollow, setAutoFollow] = useState(true)
   const [followBanner, setFollowBanner] = useState('')
   const [showHelp, setShowHelp] = useState(false)
+  const [showLedger, setShowLedger] = useState(false)
+  const [ledger, setLedger] = useState<LedgerItem[]>([])
+  const [ledgerLoading, setLedgerLoading] = useState(false)
+  const [ledgerError, setLedgerError] = useState('')
   const [jobs, setJobs] = useState<IngestJob[]>([])
   const [dismissedJobIds, setDismissedJobIds] = useState<Record<string, boolean>>({})
   const lastAutoSwitchRef = useRef<{ slug: string; at: number; sec: number }>({
@@ -355,16 +385,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       const summary = summaryMap[slug] || ''
       const summaryEn = (summary.match(/[a-zA-Z][a-zA-Z0-9]{1,}/g) || []).map(s => s.toLowerCase())
 
-      // 从中文短语切片提取 2~3 字核心词，大幅提高与 ASR 语音转写的命中率
+      // 只提取 3 字及以上中文核心词：2 字片段（如「学习」「方法」）在口语里
+      // 几乎处处出现，是跟随误命中的主因，一律丢弃。词条自身的完整 slug 仍由
+      // 下方 slugLower 整串匹配兜底，短词条不会因此漏配。
       const zhTerms = new Set<string>()
-      const zhChunks = `${slug} ${summary}`.match(/[\u4e00-\u9fa5]{2,}/g) || []
+      const zhChunks = `${slug} ${summary}`.match(/[\u4e00-\u9fa5]{3,}/g) || []
       for (const chunk of zhChunks) {
         if (chunk.length <= 4 && !STOP_ZH.has(chunk)) {
           zhTerms.add(chunk)
-        }
-        for (let i = 0; i <= chunk.length - 2; i++) {
-          const bi = chunk.slice(i, i + 2)
-          if (!STOP_ZH.has(bi)) zhTerms.add(bi)
         }
         for (let i = 0; i <= chunk.length - 3; i++) {
           const tri = chunk.slice(i, i + 3)
@@ -372,14 +400,23 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         }
       }
 
+      const tokens = Array.from(new Set([...slugTokens, ...summaryEn]))
       return {
         slug,
         slugLower,
-        tokens: Array.from(new Set([...slugTokens, ...summaryEn])),
+        tokens,
+        // 英文 token 编译成整词正则，避免 "art" 命中 "start" 之类的子串误配
+        enRes: tokens.map(t => new RegExp(`\\b${escapeRe(t)}\\b`, 'i')),
         zhTerms: Array.from(zhTerms),
       }
     })
   }, [overview.pages, overview.index])
+
+  // 切换章节时清空跟随状态，避免上一章命中的词条 slug 残留影响本章匹配
+  useEffect(() => {
+    lastAutoSwitchRef.current = { slug: '', at: 0, sec: -1 }
+    setFollowBanner('')
+  }, [lessonTitle])
 
   // 监听视频播放进度：根据当前时间点前后字幕快速匹配并自动打开对应 Wiki 词条
   useEffect(() => {
@@ -405,41 +442,49 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
       const titleFallback = lessonTitle || ''
       const centerLower = centerText.toLowerCase()
-      const outerLower = `${outerText} ${titleFallback}`.toLowerCase()
+      // 匹配证据只来自字幕本身，不再把章节标题混进 outer 窗口——否则标题里的词
+      // 会让无关词条在整个章节里持续命中，正是「跟随对不上」的根因。
+      const outerLower = outerText.toLowerCase()
       if (!outerLower.trim()) return
 
+      const prevSlug = lastAutoSwitchRef.current.slug
       let bestSlug = ''
       let bestScore = 0
+      let prevScore = 0
 
       for (const item of pageKeywords) {
         let score = 0
         if (centerLower.includes(item.slugLower)) score += 14
         else if (outerLower.includes(item.slugLower)) score += 8
 
-        for (const tok of item.tokens) {
-          const w = tok.length >= 3 ? 5 : 3
-          if (centerLower.includes(tok)) score += w * 1.5
-          else if (outerLower.includes(tok)) score += w
+        for (let i = 0; i < item.tokens.length; i++) {
+          const w = item.tokens[i].length >= 3 ? 5 : 3
+          const re = item.enRes[i]
+          if (re.test(centerLower)) score += w * 1.5
+          else if (re.test(outerLower)) score += w
         }
         for (const zh of item.zhTerms) {
-          const w = zh.length >= 3 ? 4 : 2.5
-          if (centerText.includes(zh)) score += w * 1.5
-          else if (outerText.includes(zh)) score += w
+          if (centerText.includes(zh)) score += 6
+          else if (outerText.includes(zh)) score += 4
         }
-        // 轻度结合当前章节标题加权，避免开场空白/过渡段长时间不触发
-        if (titleFallback) {
+        // 标题只作弱 tiebreaker，且必须已有字幕证据才生效，杜绝纯标题命中
+        if (titleFallback && score > 0) {
           const titleLower = titleFallback.toLowerCase()
           for (const tok of item.tokens) {
-            if (tok.length >= 3 && titleLower.includes(tok)) score += 1.5
+            if (tok.length >= 3 && titleLower.includes(tok)) score += 1
           }
         }
+        if (item.slug === prevSlug) prevScore = score
         if (score > bestScore) {
           bestScore = score
           bestSlug = item.slug
         }
       }
 
-      if (bestScore >= 3 && bestSlug && bestSlug !== lastAutoSwitchRef.current.slug) {
+      // 阈值 8 保证有实打实的字幕证据；切换迟滞要求新词条比当前词条高出 4 分，
+      // 避免两个相近词条来回抖动。
+      const threshold = Math.max(8, prevSlug && bestSlug !== prevSlug ? prevScore + 4 : 0)
+      if (bestScore >= threshold && bestSlug && bestSlug !== prevSlug) {
         lastAutoSwitchRef.current = { slug: bestSlug, at: now, sec }
         const mm = String(Math.floor(sec / 60)).padStart(2, '0')
         const ss = String(Math.floor(sec % 60)).padStart(2, '0')
@@ -456,7 +501,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
     // 开启跟随或刚加载完 Wiki 时，立刻按当前播放时间点匹配一次
     const initSec = Number((window as any).__bilinoteCurrentTime || 0)
-    if (initSec > 0 || lessonTitle) {
+    if (initSec > 0) {
       matchAndOpenAt(initSec, true)
     }
 
@@ -575,12 +620,35 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
   }
 
+  const fetchLedger = async () => {
+    setLedgerLoading(true)
+    setLedgerError('')
+    try {
+      const res = await fetch(`/api/ext/wiki/ingest-ledger?${courseQs}`)
+      const d = await res.json()
+      if (res.ok) setLedger(d.items || [])
+      else setLedgerError(d.detail || res.statusText)
+    } catch (e) {
+      setLedgerError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLedgerLoading(false)
+    }
+  }
+
+  const toggleLedger = () => {
+    const next = !showLedger
+    setShowLedger(next)
+    if (next) fetchLedger()
+  }
+
   useEffect(() => {
     setActiveView({ kind: 'index' })
     setHistoryStack([{ kind: 'index' }])
     setHistoryIdx(0)
     fetchOverview()
     fetchJobs()
+    if (showLedger) fetchLedger()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseName])
 
   // 当存在进行中的摄入任务时每 2 秒自动轮询进度
@@ -646,6 +714,24 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       await fetchJobs()
     } catch {
       // ignore
+    }
+  }
+
+  const handleRetryJob = async (job: IngestJob) => {
+    try {
+      const res = await fetch(`/api/ext/wiki/jobs/${encodeURIComponent(job.id)}/retry`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
+      const d = await res.json().catch(() => null)
+      if (!res.ok) {
+        toast.error(d?.detail || '重试失败，请稍后再试')
+        return
+      }
+      toast.success('已重新加入摄入队列')
+      await fetchJobs()
+    } catch {
+      toast.error('重试失败，请检查网络')
     }
   }
 
@@ -1330,80 +1416,71 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         </div>
 
-        {/* 顶栏 2：obsidian-llm-wiki 核心动作（index.md / 重建索引 / 传课件 / 笔记入库 / Lint / 导出Zip） */}
+        {/* 顶栏 2：按「视图 / 摄入 / 维护 / 导出」分组的核心动作，摄入与维护仅管理员可见 */}
         <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+          {/* 视图组（全员可用） */}
           <button
             type="button"
             onClick={() => openView('index')}
-            title="查看当前课程 Wiki 总目录（index.md），所有词条均可点击跳转"
+            title="查看当前课程 Wiki 总目录（index.md），点击任意词条即可跳转阅读"
             className={`flex items-center gap-1 rounded px-2 py-1 ${
               activeView.kind === 'index'
                 ? 'bg-violet-100 font-semibold text-violet-800'
                 : 'text-slate-600 hover:bg-slate-200/70'
             }`}
           >
-            <BookOpen className="h-3 w-3" />
-            <span>index</span>
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>总目录</span>
           </button>
 
           <button
             type="button"
             onClick={() => openView('log')}
-            title="查看知识库演进时间线（课件摄入、问答反哺、Lint 巡检记录）"
+            title="查看知识库演进时间线：课件摄入、问答沉淀、一致性巡检的完整审计记录"
             className={`flex items-center gap-1 rounded px-2 py-1 ${
               activeView.kind === 'log'
                 ? 'bg-violet-100 font-semibold text-violet-800'
                 : 'text-slate-600 hover:bg-slate-200/70'
             }`}
           >
-            <History className="h-3 w-3" />
-            <span>log</span>
+            <History className="h-3.5 w-3.5" />
+            <span>演进日志</span>
           </button>
 
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={handleRegenerateIndex}
-              disabled={busy}
-              title="重新扫描所有词条与原始课件，自动整理更新 index.md 总目录"
-              className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-            >
-              <ListTree className="h-3 w-3" />
-              <span>重建索引</span>
-            </button>
-          )}
-
-          {/* 历史词条归位：仅在存在 pages/ 词条时出现 */}
-          {isAdmin && (overview.counts?.legacy || 0) > 0 && (
-            <button
-              type="button"
-              onClick={handleMigrateLegacy}
-              disabled={busy}
-              title="把历史 pages/ 词条按实体/概念/来源重新归类，侧边栏即可显示分层目录"
-              className="flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 py-1 font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-40"
-            >
-              <FolderOpen className="h-3 w-3" />
-              <span>整理旧词条 ({overview.counts?.legacy || 0})</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={toggleLedger}
+            title="查看每份课件与视频笔记的摄入结果（成功 / 失败 / 未摄入），失败可定位原因"
+            className={`flex items-center gap-1 rounded px-2 py-1 ${
+              showLedger
+                ? 'bg-violet-100 font-semibold text-violet-800'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            <span>摄入台账</span>
+          </button>
 
           <button
             type="button"
             onClick={() => fetchOverview()}
             title="刷新目录与词条列表"
-            className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+            className="rounded border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100"
           >
-            <RefreshCw className="h-3 w-3" />
+            <RefreshCw className="h-3.5 w-3.5" />
           </button>
 
           {isAdmin && (
             <>
+              <span className="ml-auto mr-0.5 h-4 w-px bg-slate-200" />
+
+              {/* 摄入组 */}
               <label
-                title="批量上传 PDF/PPTX/MD/TXT 讲义到当前课程 Wiki，自动解析并编译双链词条（不改变章节配套 PDF 绑定）"
-                className="ml-auto flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700"
+                title="批量上传 PDF/PPTX/MD/TXT 讲义，自动解析并编译为双链词条（不影响章节配套 PDF 绑定）"
+                className="flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2 py-1 font-medium text-white hover:bg-emerald-700"
               >
-                <Upload className="h-3 w-3" />
-                <span>传课件</span>
+                <Upload className="h-3.5 w-3.5" />
+                <span>上传课件</span>
                 <input
                   type="file"
                   multiple
@@ -1420,48 +1497,79 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 type="button"
                 onClick={ingestCurrentVideoNote}
                 disabled={busy || !noteContext}
-                title="立即将当前视频生成的笔记正文编译提炼为双链词条写入课程 Wiki（无需 PDF）"
+                title="将当前视频笔记正文提炼为双链词条写入课程 Wiki，无需 PDF 即可沉淀知识"
                 className="flex items-center gap-1 rounded bg-violet-600 px-2 py-1 font-medium text-white hover:bg-violet-700 disabled:opacity-40"
               >
-                <FilePlus2 className="h-3 w-3" />
+                <FilePlus2 className="h-3.5 w-3.5" />
                 <span>笔记入库</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setAutoIngestToWiki(!autoIngestToWiki)}
-                title="开启后，每次视频笔记生成完毕会自动入库到所属课程 Wiki，无需手动点击"
-                className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+                title="开启后，每章视频笔记生成完毕自动摄入所属课程 Wiki，无需手动操作"
+                className={`rounded border px-2 py-1 font-medium transition-colors ${
                   autoIngestToWiki
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                     : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-100'
                 }`}
               >
-                {autoIngestToWiki ? '自动入库: 开' : '自动入库: 关'}
+                {autoIngestToWiki ? '自动入库：开' : '自动入库：关'}
               </button>
+
+              <span className="mx-0.5 h-4 w-px bg-slate-200" />
+
+              {/* 维护组 */}
+              <button
+                type="button"
+                onClick={handleRegenerateIndex}
+                disabled={busy}
+                title="重新扫描全部词条与原始课件，重建 index.md 总目录与计数"
+                className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+              >
+                <ListTree className="h-3.5 w-3.5" />
+                <span>重建索引</span>
+              </button>
+
+              {/* 历史词条归位：仅在存在 pages/ 词条时出现 */}
+              {(overview.counts?.legacy || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMigrateLegacy}
+                  disabled={busy}
+                  title="将历史平铺 pages/ 词条按实体 / 概念 / 来源重新归位，恢复分层目录"
+                  className="flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 py-1 font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-40"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>迁移旧词条 ({overview.counts?.legacy || 0})</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={runLint}
                 disabled={busy}
-                title="调用大模型全面巡检 Wiki：修复前后矛盾并自动补齐尚未建页的悬空 [[双链]] 词条"
+                title="调用大模型巡检 Wiki：修复前后矛盾、补齐悬空双链、合并重复词条（Lint）"
                 className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
               >
-                <Sparkles className="h-3 w-3" />
-                <span>Lint</span>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>一致性巡检</span>
               </button>
+
+              <span className="mx-0.5 h-4 w-px bg-slate-200" />
+
+              {/* 导出组 */}
+              <a
+                href={`/api/ext/wiki/export-zip?${courseQs}`}
+                download={`${courseName}-Obsidian-Wiki.zip`}
+                title="打包下载当前课程完整 Obsidian 知识包（index.md、log.md、全部词条与 raw 课件），仅管理员"
+                className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>导出整个 Wiki</span>
+              </a>
             </>
           )}
-
-          <a
-            href={`/api/ext/wiki/export-zip?${courseQs}`}
-            download={`${courseName}-Obsidian-Wiki.zip`}
-            title="一键打包下载当前课程的 Obsidian 知识包（含 index.md、log.md、pages 与 raw 课件）"
-            className={`${isAdmin ? '' : 'ml-auto '}flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100`}
-          >
-            <Download className="h-3 w-3" />
-            <span>导出Zip</span>
-          </a>
         </div>
 
         {/* 新手快速使用说明（点击右上角 ? 切换） */}
@@ -1479,13 +1587,16 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             </div>
             <ul className="list-disc space-y-0.5 pl-4 text-[11px]">
               <li>
-                <b>传课件</b>：批量上传 PDF/PPTX 讲义并自动摄入整理进本课程 Wiki（想把 PDF 绑定到当前章节独立阅读，请用上方「配套 PDF」选项卡）。
+                <b>视图组</b>：「总目录」回到 index.md 全景；「演进日志」查看每次摄入 / 巡检的变更记录；「摄入台账」逐条列出每份课件与视频笔记的摄入结果（已摄入 / 失败 / 未摄入 / 进行中），失败附原因，可直接跳转生成的来源词条。
               </li>
               <li>
-                <b>笔记入库</b>：把当前视频生成的笔记正文提炼为 <code className="rounded bg-white px-1">[[双链]]</code> 词条存入 Wiki，没有 PDF 的章节也能沉淀知识。
+                <b>上传课件</b>（管理员）：批量上传 PDF/PPTX 讲义并自动摄入整理进本课程 Wiki（想把 PDF 绑定到当前章节独立阅读，请用上方「配套 PDF」选项卡）。
               </li>
               <li>
-                <b>整理旧词条</b>：若左侧只看到一个「历史词条 pages」分组，说明这些是旧版平铺写入的词条；点一次即可按「实体 / 概念 / 来源」重新归位，侧边栏随即变成分层目录。
+                <b>笔记入库 / 自动入库</b>（管理员）：把当前视频笔记正文提炼为 <code className="rounded bg-white px-1">[[双链]]</code> 词条存入 Wiki，没有 PDF 的章节也能沉淀知识；打开「自动入库」后每章笔记生成完毕自动摄入，无需手动操作。
+              </li>
+              <li>
+                <b>迁移旧词条</b>（管理员）：若左侧只看到一个「历史词条 pages」分组，说明这些是旧版平铺写入的词条；点一次即可按「实体 / 概念 / 来源」重新归位，侧边栏随即变成分层目录。
               </li>
               <li>
                 <b>目录折叠</b>：点「实体 / 概念 / 来源」分组标题可折叠该组（条目多的分组默认折叠），右上角「折叠全部 / 展开全部」一键切换，选择会被记住。
@@ -1494,9 +1605,113 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 <b>🎯 跟随</b>：开启后播放视频时，讲到对应知识点会自动打开关联 Wiki 词条；点击正文紫色 <code className="rounded bg-white px-1">[[词条]]</code> 可像 Obsidian 一样自由跳转。
               </li>
               <li>
-                <b>Lint / 重建索引 / 导出Zip</b>：定期点 Lint 修复矛盾与补全悬空词条；点「导出Zip」可直接导入本地 Obsidian。
+                <b>重建索引 / 一致性巡检 / 导出整个 Wiki</b>（管理员）：「重建索引」重扫全部词条重建总目录；「一致性巡检」调用大模型修复矛盾、补齐悬空双链、合并重复词条；「导出整个 Wiki」打包完整 Obsidian 知识包（词条 + 课件），解压即可导入本地 Obsidian。
               </li>
             </ul>
+          </div>
+        )}
+
+        {/* 摄入台账：课件 / 视频笔记逐条摄入结果 */}
+        {showLedger && (
+          <div className="max-h-72 overflow-y-auto border-b border-slate-200 bg-slate-50/80 px-3 py-2 text-xs">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1 font-semibold text-slate-800">
+                <ClipboardList className="h-3.5 w-3.5" />
+                摄入台账
+                <span className="font-normal text-slate-500">
+                  每份课件与视频笔记是否成功进入 Wiki
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={fetchLedger}
+                  disabled={ledgerLoading}
+                  title="重新拉取最新摄入结果"
+                  className="flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <RefreshCw className={`h-3 w-3 ${ledgerLoading ? 'animate-spin' : ''}`} />
+                  刷新
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLedger(false)}
+                  className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  收起
+                </button>
+              </div>
+            </div>
+            {ledgerError && (
+              <div className="mb-1.5 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-600">
+                台账加载失败：{ledgerError}
+              </div>
+            )}
+            {!ledgerError && ledger.length === 0 && !ledgerLoading && (
+              <div className="py-2 text-center text-[11px] text-slate-400">
+                本课程还没有课件或视频笔记，暂无摄入记录
+              </div>
+            )}
+            {(['courseware', 'video-note'] as const).map(kind => {
+              const group = ledger.filter(it => it.kind === kind)
+              if (group.length === 0) return null
+              return (
+                <div key={kind} className="mb-1.5 last:mb-0">
+                  <div className="mb-1 text-[11px] font-medium text-slate-500">
+                    {kind === 'courseware' ? '📄 课件' : '🎬 视频笔记'}（{group.length}）
+                  </div>
+                  <div className="space-y-1">
+                    {group.map(item => {
+                      const meta = LEDGER_STATUS_META[item.status]
+                      const running = !meta && item.status !== 'queued'
+                      return (
+                        <div
+                          key={`${item.kind}:${item.name}`}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`shrink-0 rounded border px-1.5 py-0.2 text-[10px] font-medium ${
+                                meta
+                                  ? meta.cls
+                                  : running
+                                    ? 'border-violet-200 bg-violet-50 text-violet-700'
+                                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                              }`}
+                            >
+                              {meta ? meta.label : running ? wikiStageLabel(item.status) : '排队中'}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-slate-700" title={item.name}>
+                              {item.name}
+                            </span>
+                            {item.source_page && (
+                              <button
+                                type="button"
+                                onClick={() => loadSlug(item.source_page)}
+                                title="打开该来源生成的 Wiki 词条"
+                                className="shrink-0 rounded bg-violet-50 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 hover:bg-violet-100"
+                              >
+                                [[{item.source_page}]]
+                              </button>
+                            )}
+                            {item.updated && (
+                              <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                                {item.updated}
+                              </span>
+                            )}
+                          </div>
+                          {item.status === 'failed' && item.error && (
+                            <div className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] leading-4 text-red-600">
+                              {item.error}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )}
 
@@ -1562,6 +1777,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                           </button>
                         </>
                       )}
+                    {isAdmin && job.stage === 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRetryJob(job)}
+                        title="按原参数重新摄入该课件"
+                        className="inline-flex items-center gap-0.5 rounded border border-violet-300 bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 transition-colors hover:bg-violet-100"
+                      >
+                        <RefreshCw className="h-2.5 w-2.5" />
+                        <span>重试</span>
+                      </button>
+                    )}
+                    <span className="text-[11px] text-slate-500">
+                      {wikiStageLabel(job.stage)}
+                    </span>
                     <span className="font-mono text-[11px] text-slate-500">
                       {job.progress}% · {job.updated_at}
                     </span>
@@ -1610,6 +1839,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     </div>
                   )}
                 </div>
+                {job.stage === 'failed' && job.error && (
+                  <div className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] leading-4 text-red-600">
+                    {job.error}
+                  </div>
+                )}
               </div>
             ))}
           </div>

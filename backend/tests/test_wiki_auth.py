@@ -51,6 +51,7 @@ ADMIN_WRITE_PATHS = [
     ("/api/ext/wiki/jobs/{job_id}/pause", "POST"),
     ("/api/ext/wiki/jobs/{job_id}/resume", "POST"),
     ("/api/ext/wiki/jobs/{job_id}/cancel", "POST"),
+    ("/api/ext/wiki/jobs/{job_id}/retry", "POST"),
     ("/api/ext/wiki/regenerate-index", "POST"),
     ("/api/ext/wiki/lint", "POST"),
     ("/api/ext/wiki/raw/{filename}", "DELETE"),
@@ -58,6 +59,7 @@ ADMIN_WRITE_PATHS = [
     ("/api/ext/wiki/ingest-answer", "POST"),
     ("/api/ext/wiki/schema", "PUT"),
     ("/api/ext/wiki/schema/reset", "POST"),
+    ("/api/ext/wiki/export-zip", "GET"),
 ]
 
 READ_PATHS = [
@@ -67,11 +69,11 @@ READ_PATHS = [
     ("/api/ext/wiki/page/{slug:path}", "GET"),
     ("/api/ext/wiki/raw/{filename}", "GET"),
     ("/api/ext/wiki/raw-text/{filename}", "GET"),
-    ("/api/ext/wiki/export-zip", "GET"),
     ("/api/ext/wiki/query", "POST"),
     ("/api/ext/wiki/lint/report", "GET"),
     ("/api/ext/wiki/graph", "GET"),
     ("/api/ext/wiki/schema", "GET"),
+    ("/api/ext/wiki/ingest-ledger", "GET"),
 ]
 
 
@@ -197,3 +199,55 @@ def test_schema_read_allowed_for_student(tmp_path, monkeypatch):
     res = client.get("/api/ext/wiki/schema", params={"course": "kcsm"})
     assert res.status_code == 200
     assert "编排规范" in res.json()["content"]
+
+
+# ── 摄入台账 ingest-ledger（端到端）──────────────────────────────────────────
+
+def test_ingest_ledger_statuses(tmp_path, monkeypatch):
+    """台账聚合 raw/ 课件 + sources/ 溯源页 + 失败队列，逐源给出状态；学员可读。"""
+    import json
+
+    base = tmp_path / "wiki_store"
+    raw_dir = base / "raw"
+    sources_dir = base / "wiki" / "sources"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 三份课件：已成功（有 sources 页）/ 失败（队列 stage=failed）/ 未摄入
+    (raw_dir / "lecture.pdf").write_bytes(b"%PDF-1.4 done")
+    (raw_dir / "orphan.pdf").write_bytes(b"%PDF-1.4 failed")
+    (raw_dir / "pending.pdf").write_bytes(b"%PDF-1.4 new")
+
+    (sources_dir / "lecture.md").write_text(
+        "---\ntype: source\ntags:\n  - courseware\nsource_file: raw/lecture.pdf\n"
+        'content_hash: h1\nupdated: "2026-12-02"\n---\n\n# 第一讲课件\n\n正文。\n',
+        encoding="utf-8",
+    )
+    (sources_dir / "note-ch1.md").write_text(
+        "---\ntype: source\ntags:\n  - video-note\n"
+        'updated: "2026-12-02"\n---\n\n# 视频笔记-第一章\n\n笔记正文。\n',
+        encoding="utf-8",
+    )
+
+    (base / "_ingest_queue.json").write_text(
+        json.dumps([{
+            "id": "jobfail01",
+            "course": "kcsm",
+            "filename": "orphan.pdf",
+            "raw_path": "raw/orphan.pdf",
+            "stage": "failed",
+            "source_tags": ["courseware"],
+        }]),
+        encoding="utf-8",
+    )
+
+    client = _app_client(tmp_path, monkeypatch, role="student")
+    res = client.get("/api/ext/wiki/ingest-ledger", params={"course": "kcsm"})
+    assert res.status_code == 200
+    items = {it["name"]: it for it in res.json()["items"]}
+    assert items["lecture.pdf"]["status"] == "done"
+    assert items["lecture.pdf"]["kind"] == "courseware"
+    assert items["orphan.pdf"]["status"] == "failed"
+    assert items["pending.pdf"]["status"] == "not_ingested"
+    assert items["视频笔记-第一章"]["status"] == "done"
+    assert items["视频笔记-第一章"]["kind"] == "video-note"

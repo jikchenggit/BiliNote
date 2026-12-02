@@ -1166,14 +1166,14 @@ const NoteForm = () => {
                     {stagedVideos.map((v, idx) => (
                       <div
                         key={`${v.url}-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-md bg-white px-2 py-1 text-[11px] text-slate-700 ring-1 ring-slate-200"
+                        className="flex items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs text-slate-700 ring-1 ring-slate-200"
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <Video className="h-3 w-3 shrink-0 text-blue-600" />
+                          <Video className="h-3.5 w-3.5 shrink-0 text-blue-600" />
                           <span className="truncate" title={v.name}>
                             {v.name}
                           </span>
-                          <span className="shrink-0 rounded bg-blue-50 px-1 py-0.5 text-[10px] text-blue-600">
+                          <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-600">
                             已暂存
                           </span>
                         </div>
@@ -1181,9 +1181,9 @@ const NoteForm = () => {
                           type="button"
                           onClick={() => removeStagedVideo(activeCourseId, idx)}
                           title="移除此暂存视频"
-                          className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
                         >
-                          <X className="h-3 w-3" />
+                          <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ))}
@@ -1200,14 +1200,14 @@ const NoteForm = () => {
                     {stagedCourseware.map(fn => (
                       <div
                         key={fn}
-                        className="flex items-center justify-between gap-2 rounded-md bg-white px-2 py-1 text-[11px] text-slate-700 ring-1 ring-slate-200"
+                        className="flex items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs text-slate-700 ring-1 ring-slate-200"
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <FileText className="h-3 w-3 shrink-0 text-emerald-600" />
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                           <span className="truncate" title={fn}>
                             {fn}
                           </span>
-                          <span className="shrink-0 rounded bg-emerald-50 px-1 py-0.5 text-[10px] text-emerald-700">
+                          <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">
                             已暂存
                           </span>
                         </div>
@@ -1215,9 +1215,9 @@ const NoteForm = () => {
                           type="button"
                           onClick={() => removeStagedCourseware(activeCourseId, fn)}
                           title="移除此暂存课件"
-                          className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
                         >
-                          <X className="h-3 w-3" />
+                          <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ))}
@@ -1232,8 +1232,10 @@ const NoteForm = () => {
                     <button
                       type="button"
                       onClick={handleGenerateVideosOnly}
-                      className="rounded border border-blue-200 bg-white px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                      title="只提交暂存视频生成笔记，课件留待后续摄入"
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
                     >
+                      <Video className="h-3.5 w-3.5" />
                       仅处理暂存视频
                     </button>
                   )}
@@ -1241,8 +1243,10 @@ const NoteForm = () => {
                     <button
                       type="button"
                       onClick={handleIngestCoursewareOnly}
-                      className="rounded border border-emerald-200 bg-white px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50"
+                      title="只把暂存课件摄入知识库，不生成视频笔记"
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
                     >
+                      <FileText className="h-3.5 w-3.5" />
                       仅摄入暂存课件
                     </button>
                   )}

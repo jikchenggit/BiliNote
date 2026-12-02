@@ -1,10 +1,11 @@
 from typing import Optional
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.exceptions.provider import ProviderError
 from app.models.model_config import ModelConfig
 from app.services.model import ModelService
+from app.utils.auth_deps import require_admin_dep
 from app.utils.response import ResponseWrapper as R
 from app.services.provider import ProviderService
 
@@ -32,7 +33,7 @@ class ProviderUpdateRequest(BaseModel):
     enabled:Optional[int] = None
 
 @router.post("/add_provider")
-def add_provider(data: ProviderRequest):
+def add_provider(data: ProviderRequest, _user: dict = Depends(require_admin_dep)):
     try:
         res = ProviderService.add_provider(
             name=data.name,
@@ -46,7 +47,7 @@ def add_provider(data: ProviderRequest):
         return R.error(msg=e)
 
 @router.get("/get_all_providers")
-def get_all_providers():
+def get_all_providers(_user: dict = Depends(require_admin_dep)):
     try:
         res = ProviderService.get_all_providers_safe()
         return R.success(data=res)
@@ -54,7 +55,7 @@ def get_all_providers():
         return R.error(msg=e)
 
 @router.get("/get_provider_by_id/{id}")
-def get_provider_by_id(id: str):
+def get_provider_by_id(id: str, _user: dict = Depends(require_admin_dep)):
     try:
         res = ProviderService.get_provider_by_id_safe(id)
         return R.success(data=res)
@@ -71,7 +72,7 @@ def get_provider_by_id(id: str):
 
 
 @router.post("/update_provider")
-def update_provider(data: ProviderUpdateRequest):
+def update_provider(data: ProviderUpdateRequest, _user: dict = Depends(require_admin_dep)):
     try:
         if all(
             field is None
@@ -92,6 +93,6 @@ def update_provider(data: ProviderUpdateRequest):
         return R.error(msg=str(e))
 
 @router.post('/connect_test')
-def gpt_connect_test(data: TestRequest):
+def gpt_connect_test(data: TestRequest, _user: dict = Depends(require_admin_dep)):
     ModelService().connect_test(data.id, model=data.model)
     return R.success(msg='连接成功')

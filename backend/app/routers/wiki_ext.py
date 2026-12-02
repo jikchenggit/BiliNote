@@ -185,9 +185,10 @@ def mark_interrupted_wiki_jobs_on_shutdown() -> int:
             jid = rec.get("id")
             job = snapshot.get(jid)
             cur_stage = (job.get("stage") if job else rec.get("stage")) or "queued"
-            if cur_stage in ("done", "failed", "cancelled"):
+            if cur_stage in ("done", "cancelled"):
                 continue
-            rec["stage"] = "paused" if cur_stage == "paused" else "queued"
+            # failed 保留：重启后恢复成可重试的失败任务，而不是悄悄丢掉
+            rec["stage"] = cur_stage if cur_stage in ("paused", "failed") else "queued"
             kept.append(rec)
         _save_wiki_queue(kept)
         return len(kept)
@@ -222,6 +223,16 @@ def recover_unfinished_wiki_jobs() -> int:
         course = rec.get("course") or "kcsm"
         stage = rec.get("stage") or "queued"
         is_paused = stage == "paused"
+        is_failed = stage == "failed"
+        if is_failed:
+            recover_stage, recover_progress = "failed", 100
+            recover_message = "上次摄入失败，可点击「重试」重新摄入"
+        elif is_paused:
+            recover_stage, recover_progress = "paused", 10
+            recover_message = "已暂停摄入，点击「继续」恢复"
+        else:
+            recover_stage, recover_progress = "queued", 10
+            recover_message = f"服务重启，已自动恢复摄入队列《{filename}》..."
 
         with _jobs_lock:
             exists = any(j["id"] == jid for j in _ingest_jobs)
@@ -232,19 +243,19 @@ def recover_unfinished_wiki_jobs() -> int:
                         "id": jid,
                         "course": course,
                         "filename": filename,
-                        "stage": "paused" if is_paused else "queued",
-                        "progress": 10,
-                        "message": (
-                            "已暂停摄入，点击「继续」恢复"
-                            if is_paused
-                            else f"服务重启，已自动恢复摄入队列《{filename}》..."
-                        ),
+                        "stage": recover_stage,
+                        "progress": recover_progress,
+                        "message": recover_message,
                         "touched_pages": [],
                         "error": "",
                         "created_at": now,
                         "updated_at": now,
                     },
                 )
+
+        # 失败是终态：重启后保留记录供用户显式重试，不自动续跑
+        if is_failed:
+            continue
 
         if is_paused:
             with _wiki_pause_cond:
@@ -605,7 +616,8 @@ def bg_ingest_doc(
                 message=f"摄入失败：{e}",
                 error=str(e),
             )
-            _remove_wiki_queue_item(job_id)
+            # 失败保留队列记录（含全部摄入参数），供「重试」按钮原样重新入队
+            _update_wiki_queue_stage(job_id, "failed")
         raise
     finally:
         if job_id:
@@ -906,6 +918,8 @@ def resume_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
                 break
     if not found:
         raise HTTPException(404, "摄入任务不存在")
+    if found["stage"] in ("done", "failed", "cancelled"):
+        return {"job_id": job_id, "stage": found["stage"], "message": "任务已结束"}
     with _wiki_pause_cond:
         _paused_wiki_jobs.discard(job_id)
         _wiki_pause_cond.notify_all()
@@ -940,6 +954,43 @@ def cancel_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     _update_job(job_id, stage="cancelled", message="已取消摄入")
     _remove_wiki_queue_item(job_id)
     return {"job_id": job_id, "stage": "cancelled"}
+
+
+@router.post("/wiki/jobs/{job_id}/retry")
+def retry_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
+    """重试失败的 Wiki 摄入任务：复用落盘队列里的原始摄入参数重新入队"""
+    found = None
+    with _jobs_lock:
+        for j in _ingest_jobs:
+            if j["id"] == job_id:
+                found = j
+                break
+    if not found:
+        raise HTTPException(404, "摄入任务不存在")
+    if found["stage"] != "failed":
+        raise HTTPException(400, "仅失败的摄入任务支持重试")
+    with _wiki_queue_lock:
+        rec = next((x for x in _load_wiki_queue() if x.get("id") == job_id), None)
+    if rec is None:
+        raise HTTPException(400, "重试参数缺失，请重新上传课件后再摄入")
+    raw_path_str = rec.get("raw_path") or ""
+    if raw_path_str and not Path(raw_path_str).exists():
+        raise HTTPException(400, "原始课件文件已不存在，请重新上传后再摄入")
+    with _wiki_pause_cond:
+        _paused_wiki_jobs.discard(job_id)
+        _wiki_pause_cond.notify_all()
+    _update_wiki_queue_stage(job_id, "queued")
+    _update_job(
+        job_id,
+        stage="queued",
+        progress=10,
+        message="已重新加入摄入队列...",
+        error="",
+        touched_pages=[],
+    )
+    if not _submit_wiki_job_from_record(rec):
+        raise HTTPException(409, "任务已在运行中，请勿重复重试")
+    return {"job_id": job_id, "stage": "queued"}
 
 
 @router.delete("/wiki/raw/{filename}")
@@ -1244,6 +1295,7 @@ def reset_wiki_schema(
 def export_wiki_zip(
     course: str = Query(default="kcsm"),
     include_raw: bool = Query(default=True),
+    _admin: dict = Depends(require_admin_dep),
 ):
     """一键打包当前课程的 Obsidian 知识包（wiki/ 全量目录 + 可选 raw/）"""
     paths = _wiki_paths(course)
@@ -1274,6 +1326,97 @@ def export_wiki_zip(
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_name)}"},
     )
+
+
+@router.get("/wiki/ingest-ledger")
+def ingest_ledger(course: str = Query(default="kcsm")):
+    """逐源摄入台账：聚合 raw/ 课件、sources/ 溯源页与摄入队列，呈现每份课件 /
+    视频笔记的摄入状态（done / failed / 进行中 / not_ingested），供前端「摄入台账」视图。"""
+    paths = _wiki_paths(course)
+    records = list_all_pages(paths.store)
+
+    source_by_file: dict[str, Any] = {}
+    note_sources: list[Any] = []
+    for rec in records:
+        if rec.folder != "sources":
+            continue
+        if rec.source_file:
+            source_by_file[rec.source_file] = rec
+        if "video-note" in rec.tags:
+            note_sources.append(rec)
+
+    queue = [q for q in _load_wiki_queue() if q.get("course") == course]
+    jobs = {j["id"]: j for j in list_all_ingest_jobs() if j.get("course") == course}
+    running_stages = {"queued", "parsing", "compiling", "analyzing", "organizing", "paused"}
+
+    items: list[dict] = []
+    matched_queue: set[str] = set()
+
+    raw_names = (
+        sorted(p.name for p in paths.raw_dir.iterdir() if p.is_file())
+        if paths.raw_dir.exists()
+        else []
+    )
+    for name in raw_names:
+        rel = f"raw/{name}"
+        rec = source_by_file.get(rel)
+        q = next(
+            (x for x in queue if x.get("raw_path") == rel or x.get("filename") == name),
+            None,
+        )
+        job = jobs.get(q.get("id")) if q else None
+        if q:
+            matched_queue.add(q.get("id"))
+        if rec:
+            status = "done"
+        elif job and job.get("stage") == "failed":
+            status = "failed"
+        elif job and job.get("stage") in running_stages:
+            status = job.get("stage")
+        elif q and q.get("stage") == "failed":
+            status = "failed"
+        elif q:
+            status = q.get("stage") or "queued"
+        else:
+            status = "not_ingested"
+        items.append({
+            "kind": "courseware",
+            "name": name,
+            "status": status,
+            "source_page": rec.rel_path if rec else "",
+            "error": (job or {}).get("error", ""),
+            "touched_pages": (job or {}).get("touched_pages", []),
+            "updated": (job or {}).get("updated_at", "") or (rec.updated if rec else ""),
+        })
+
+    for rec in note_sources:
+        items.append({
+            "kind": "video-note",
+            "name": rec.title or rec.slug,
+            "status": "done",
+            "source_page": rec.rel_path,
+            "error": "",
+            "touched_pages": [],
+            "updated": rec.updated,
+        })
+
+    for q in queue:
+        qid = q.get("id")
+        if qid in matched_queue or "video-note" not in (q.get("source_tags") or []):
+            continue
+        job = jobs.get(qid)
+        stage = (job or {}).get("stage") or q.get("stage") or "queued"
+        items.append({
+            "kind": "video-note",
+            "name": q.get("filename", ""),
+            "status": stage,
+            "source_page": "",
+            "error": (job or {}).get("error", ""),
+            "touched_pages": (job or {}).get("touched_pages", []),
+            "updated": (job or {}).get("updated_at", ""),
+        })
+
+    return {"course": course, "items": items}
 
 
 @router.get("/wiki/page")

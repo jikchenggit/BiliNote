@@ -26,6 +26,9 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     monkeypatch.setattr(config_router, "ai_roles_manager", manager)
     app = FastAPI()
     app.include_router(config_router.router, prefix="/api")
+    from app.utils import auth_deps
+
+    app.dependency_overrides[auth_deps.require_admin_dep] = lambda: {"id": 1, "role": "admin"}
     return TestClient(app)
 
 
@@ -72,6 +75,9 @@ def test_saved_roles_are_read_back_by_a_new_manager(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(config_router, "ai_roles_manager", manager)
     app = FastAPI()
     app.include_router(config_router.router, prefix="/api")
+    from app.utils import auth_deps
+
+    app.dependency_overrides[auth_deps.require_admin_dep] = lambda: {"id": 1, "role": "admin"}
     client = TestClient(app)
 
     client.post(

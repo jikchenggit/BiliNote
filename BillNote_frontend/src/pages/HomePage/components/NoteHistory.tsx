@@ -14,6 +14,8 @@ import {
   ArrowUp,
   ArrowUpDown,
   BookOpen,
+  ChevronsDown,
+  ChevronsUp,
   FileText,
   GripVertical,
   Link2,
@@ -55,20 +57,19 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const updateTaskContent = useTaskStore(state => state.updateTaskContent)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
-  const {
-    courses,
-    activeCourseId,
-    taskCourseMap,
-    chapterPdfMap,
-    bindChapterPdf,
-    courseSortMode,
-    chapterSortMode,
-    manualChapterOrder,
-    assignTaskToCourse,
-    setChapterSortMode,
-    reorderChapters,
-    moveChapter,
-  } = useCourseStore()
+  // 逐字段订阅，避免整店订阅导致任意课程状态变化都重渲染整个章节列表（卡顿根因）
+  const courses = useCourseStore(state => state.courses)
+  const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const chapterPdfMap = useCourseStore(state => state.chapterPdfMap)
+  const bindChapterPdf = useCourseStore(state => state.bindChapterPdf)
+  const courseSortMode = useCourseStore(state => state.courseSortMode)
+  const chapterSortMode = useCourseStore(state => state.chapterSortMode)
+  const manualChapterOrder = useCourseStore(state => state.manualChapterOrder)
+  const assignTaskToCourse = useCourseStore(state => state.assignTaskToCourse)
+  const setChapterSortMode = useCourseStore(state => state.setChapterSortMode)
+  const reorderChapters = useCourseStore(state => state.reorderChapters)
+  const moveChapter = useCourseStore(state => state.moveChapter)
 
   // 兼容多课件 N:M 绑定表（由 courseStore 扩展提供），未水合时自动回退单绑定 chapterPdfMap
   const chapterPdfsMap = useCourseStore(
@@ -296,6 +297,14 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   }, [search, fuse, courseAllChapters])
 
   const chapterIds = useMemo(() => chapters.map(t => t.id), [chapters])
+  // 置顶/置底基于课程完整顺序（不受搜索过滤影响）
+  const fullChapterIds = useMemo(() => courseAllChapters.map(t => t.id), [courseAllChapters])
+
+  const moveChapterToEdge = (taskId: string, edge: 'top' | 'bottom') => {
+    const rest = fullChapterIds.filter(id => id !== taskId)
+    const next = edge === 'top' ? [taskId, ...rest] : [...rest, taskId]
+    reorderChapters(activeCourse.id, next)
+  }
 
   const handleDropChapter = (courseId: string, targetTaskId: string, orderedIds: string[]) => {
     if (!draggingChapter || draggingChapter.courseId !== courseId) return
@@ -373,22 +382,24 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
-        <label className="flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2 py-1 text-[11px] text-slate-600">
-          <ArrowUpDown className="h-3 w-3 shrink-0 text-slate-400" />
-          <span className="shrink-0">章节排序:</span>
-          <select
-            value={chapterSortMode}
-            onChange={e => setChapterSortMode(e.target.value as SortMode)}
-            className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-500"
-            title="切换章节排序方式"
-          >
-            <option value="name_asc">文件名 A→Z</option>
-            <option value="name_desc">文件名 Z→A</option>
-            <option value="time_asc">时间 早→晚</option>
-            <option value="time_desc">时间 晚→早</option>
-            <option value="manual">手动排序</option>
-          </select>
-        </label>
+        {isAdmin && (
+          <label className="flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2 py-1 text-[11px] text-slate-600">
+            <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="shrink-0">章节排序:</span>
+            <select
+              value={chapterSortMode}
+              onChange={e => setChapterSortMode(e.target.value as SortMode)}
+              className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-500"
+              title="切换章节排序方式（仅管理员）"
+            >
+              <option value="name_asc">文件名 A→Z</option>
+              <option value="name_desc">文件名 Z→A</option>
+              <option value="time_asc">时间 早→晚</option>
+              <option value="time_desc">时间 晚→早</option>
+              <option value="manual">手动排序</option>
+            </select>
+          </label>
+        )}
       </div>
 
       {/* 当前课程章节列表 */}
@@ -443,12 +454,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                 >
                   <div className="flex items-start gap-1.5">
                     {isAdmin && (
-                      <GripVertical
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-grab text-slate-300 hover:text-slate-500"
-                        title="拖拽调整章节顺序"
-                      />
+                      <span title="拖拽调整章节顺序" className="mt-0.5 shrink-0 cursor-grab">
+                        <GripVertical className="h-4 w-4 text-slate-300 hover:text-slate-500" />
+                      </span>
                     )}
-                    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-slate-100 text-[10px] font-semibold text-slate-600">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-100 text-[11px] font-semibold text-slate-600">
                       {idx + 1}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -481,7 +491,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                         </div>
                       ) : (
                         <div className="group/name flex items-center gap-1">
-                          <div className="line-clamp-2 text-xs font-medium text-slate-800">
+                          <div className="line-clamp-2 text-[13px] font-medium leading-snug text-slate-800">
                             {getChapterTitle(task)}
                           </div>
                           {isAdmin && (
@@ -499,7 +509,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           )}
                         </div>
                       )}
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                         {/* 视频按钮：管理员可点击替换视频，学员只读 */}
                         <button
                           type="button"
@@ -514,7 +524,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                               : `视频状态：${task.status === 'SUCCESS' ? '已就绪' : task.status === 'FAILED' ? '失败' : task.status === 'PAUSED' ? '已暂停' : '生成中'}`
                           }
                           className={cn(
-                            'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-white transition-opacity',
+                            'inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-white transition-opacity',
                             task.status === 'SUCCESS'
                               ? 'bg-primary'
                               : task.status === 'FAILED'
@@ -525,7 +535,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                             isAdmin && 'cursor-pointer hover:opacity-80',
                           )}
                         >
-                          <Video className="h-2.5 w-2.5" />
+                          <Video className="h-3 w-3" />
                           {task.status === 'SUCCESS'
                             ? '已就绪'
                             : task.status === 'FAILED'
@@ -550,14 +560,14 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                                 : '未绑定课件'
                           }
                           className={cn(
-                            'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5',
+                            'inline-flex items-center gap-1 rounded-md px-2 py-1',
                             pdfCount > 0
                               ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                               : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200',
                             isAdmin && 'cursor-pointer hover:opacity-80',
                           )}
                         >
-                          <FileText className="h-2.5 w-2.5" />
+                          <FileText className="h-3 w-3" />
                           <span>{pdfLabel}</span>
                         </button>
                       </div>
@@ -571,7 +581,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           value={taskCourseMap[task.id] || defaultCourseId}
                           onClick={e => e.stopPropagation()}
                           onChange={e => assignTaskToCourse(task.id, e.target.value)}
-                          className="max-w-[110px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-500"
+                          className="max-w-[92px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[11px] text-slate-500"
                           title="移动到其他课程"
                         >
                           {sortedCourses.map(c => (
@@ -589,15 +599,29 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           type="button"
                           size="sm"
                           variant="ghost"
+                          disabled={fullChapterIds[0] === task.id}
+                          onClick={e => {
+                            e.stopPropagation()
+                            moveChapterToEdge(task.id, 'top')
+                          }}
+                          className="h-7 w-7 p-0 text-slate-400 hover:text-primary disabled:opacity-30"
+                          title="置顶：把本章节移到第一节"
+                        >
+                          <ChevronsUp className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
                           disabled={idx === 0}
                           onClick={e => {
                             e.stopPropagation()
                             moveChapter(activeCourse.id, task.id, 'up', chapterIds)
                           }}
-                          className="h-5 w-5 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
-                          title="章节上移"
+                          className="h-7 w-7 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                          title="上移一位"
                         >
-                          <ArrowUp className="h-3 w-3" />
+                          <ArrowUp className="h-4 w-4" />
                         </Button>
                         <Button
                           type="button"
@@ -608,10 +632,24 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                             e.stopPropagation()
                             moveChapter(activeCourse.id, task.id, 'down', chapterIds)
                           }}
-                          className="h-5 w-5 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
-                          title="章节下移"
+                          className="h-7 w-7 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                          title="下移一位"
                         >
-                          <ArrowDown className="h-3 w-3" />
+                          <ArrowDown className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={fullChapterIds[fullChapterIds.length - 1] === task.id}
+                          onClick={e => {
+                            e.stopPropagation()
+                            moveChapterToEdge(task.id, 'bottom')
+                          }}
+                          className="h-7 w-7 p-0 text-slate-400 hover:text-primary disabled:opacity-30"
+                          title="置底：把本章节移到最后一节"
+                        >
+                          <ChevronsDown className="h-4 w-4" />
                         </Button>
                         <Button
                           type="button"
@@ -621,10 +659,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                             e.stopPropagation()
                             removeTask(task.id)
                           }}
-                          className="h-5 w-5 p-0 text-slate-400 hover:text-red-500"
+                          className="h-7 w-7 p-0 text-slate-400 hover:text-red-500"
                           title="删除章节"
                         >
-                          <Trash className="h-3 w-3" />
+                          <Trash className="h-4 w-4" />
                         </Button>
                       </div>
                     </div>

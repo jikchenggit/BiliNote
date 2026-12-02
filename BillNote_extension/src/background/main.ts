@@ -73,10 +73,13 @@ async function startTask(url: string, title?: string): Promise<{ ok: boolean, ta
   const prefetched = platform === 'bilibili' ? await fetchBilibiliSubtitle(url) : null
 
   const formats = settings.formats || []
+  const token = (settings.authToken || '').trim()
+  if (!token)
+    return { ok: false, error: '请先在设置页填写管理员 Token（管理接口已强制鉴权）' }
   try {
     const res = await fetch(`${backend}/api/generate_note`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
         video_url: url,
         platform,

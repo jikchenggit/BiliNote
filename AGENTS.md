@@ -21,7 +21,7 @@
 - **问答五级种子级联**：词法 → LLM 关键词 → 本地子串扫描 → LLM 选种 → PPR 扩展；全不命中时返回 `LLM+KB` 并明确标注「非词条依据」。
 - **问答只读、不自动回写**：`/wiki/query` 与 `/vlm/ask-frame` 都不再后台写入 Wiki；需要沉淀时由前端每条回答下方的「存入知识库」显式调用 `POST /api/ext/wiki/ingest-answer`（管理员），同一问答按来源页 `content_hash` 幂等去重。Wiki 页只做知识库浏览，不再保留提问入口。
 - **Lint 因果序**：补别名 → 合并重复 → 修死链 → 连孤儿 → 补空页 → 重打标签（顺序不可调换）。
-- **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
+- **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消重试 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
 
 ## AI 对话（右侧面板）
 - **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 3`，支持会话 `pinned` 置顶与时间分组）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 → v3 均使用纯函数迁移）。
@@ -39,7 +39,7 @@
 - **统一策略：断点落盘 + 启动续跑**。所有长耗时任务在开跑前必须把「重跑所需的全部参数」写盘，进程被 `kill -9` / OOM / Ctrl-C 打断后由启动钩子捞回，不允许只把状态放内存。
 - **视频笔记断点**：`note_results/{task_id}.meta.json`（`note.py::_save_video_task_meta`）在投递线程池**之前**写入；成功保存笔记或任务终态时删除。`recover_unfinished_video_tasks()` 在 lifespan 启动时扫描：终态或已有 `{task_id}.json` → 清理 meta；`PAUSED` → 保持暂停；其余 → 重写 `PENDING` 并重新入队。
 - **幽灵任务收敛**：状态文件停在 `DOWNLOADING/TRANSCRIBING/...` 但**没有 meta** 的历史任务，启动时统一改成 `FAILED` 并提示「断点缺失，请重新发起」，避免任务中心永远显示「进行中」。
-- **课件 Wiki 队列**：`{WIKI_STORE_DIR}/_ingest_queue.json` 持久化 `ingest_staged` / `upload_courseware` / `ingest_current_note` 的摄入参数；成功、失败、取消时移除条目，停机时非终态条目重置为 `queued`（`paused` 保留），启动时 `recover_unfinished_wiki_jobs()` 重新投递，`raw_path` 已不存在的记录直接丢弃。
+- **课件 Wiki 队列**：`{WIKI_STORE_DIR}/_ingest_queue.json` 持久化 `ingest_staged` / `upload_courseware` / `ingest_current_note` 的摄入参数；成功、取消时移除条目，**失败保留记录（`stage=failed`）供 `POST /api/ext/wiki/jobs/{id}/retry`（管理员）按原参数重试**；停机时非终态条目重置为 `queued`（`paused` / `failed` 保留），启动时 `recover_unfinished_wiki_jobs()` 重新投递非终态条目（failed 恢复为可重试的失败任务，不自动续跑），`raw_path` 已不存在的记录直接丢弃。
 - **优雅停机**：`main.py::_shutdown_gracefully()` 顺序固定为「保存断点 → `task_serial_executor.shutdown(cancel_futures=True)` + `shutdown_wiki_ingest_executor()` → 启动停机看门狗」。看门狗在 `BILINOTE_SHUTDOWN_GRACE_SECONDS`（默认 3s）后 `os._exit(0)`，否则解释器会 `join` 卡在下载/转写里的非守护线程，表现为「Ctrl-C 杀不掉」。
 - **重启服务按钮**：`POST /api/admin/system/restart`（`require_admin_dep`）先同步落盘断点，再延迟 0.8s 结束进程。按托管方式分流——supervisord/Docker `os._exit(0)` 交给 `autorestart` / restart policy，systemd `os._exit(1)` 触发 `Restart=on-failure`，standalone 由 `_spawn_replacement()` 拉起替身进程；无法识别启动命令时返回 400 让用户手动重启，绝不静默退出。**禁止在此链路实例化 `NoteGenerator()`**。
 - **就绪判定用 boot_id**：`app/utils/boot_info.py` 每次进程启动生成 `BOOT_ID`，`GET /api/sys_health` 回传 `boot_id`。前端 `restartBackendService()` 必须轮询到 `boot_id` **发生变化**才算重启完成——旧进程退出前仍会正常应答 200，只看状态码会误判。
@@ -63,14 +63,16 @@
 - **GPU 检测兜底**：检测 CUDA 可用性时保留 `ctranslate2.get_cuda_device_count() > 0` 兜底，防止未装可选 `torch` 时误报不可用。
 
 ## 前端与浏览器防坑
+- **通知归档**：`notificationStore`（`bilinote-notifications-storage`，version 2，改结构必须写 `migrate`）在全部已读后把消息整批移入 `archived`（上限 200 条），消息中心「归档」页可回查/单删/清空；dedupe 只针对未归档条目，任务重试后再次完成会重新通知。
+- **任务进度展示统一来源**：阶段→标签/百分比/配色映射集中在 `src/utils/taskProgress.ts`（`videoStageInfo` / `wikiStageLabel`），视频百分比必须与后端 `task_center._VIDEO_STAGE_PROGRESS` 同步修改；MarkdownViewer、后台任务中心、课件 Wiki 任务条一律从这里取值，不要在组件里再写私有映射。
 - **局域网 HTTP 剪贴板兜底**：在非 HTTPS 局域网地址（如 `http://192.168.x.x:3015`）下 `navigator.clipboard` 可能不可用，复制操作必须提供 `textarea + document.execCommand('copy')` 兜底。
 - **同名文件重传**：所有 `<input type="file">` 的 `onChange` 末尾必须重置 `e.target.value = ''`，否则删除后重传同名文件不会触发上传。
 - **分屏拖动与 PDF 适应宽度**：拖动 `ResizableHandle` 时给左右面板加 `pointer-events-none select-none` 防止 PDF `<iframe>` 吞掉鼠标事件；内嵌 PDF 统一附加 `#view=FitH&navpanes=0` 以自适应宽度。
 - **全屏视频叠加层**：不要使用 `controlsList="nofullscreen"`（Chrome 会显示置灰坏按钮）；改用 CSS 隐藏原生全屏图标并通过容器 `requestFullscreen()` 进入全屏，确保悬浮思维导图正常显示。
 - **设置以弹窗呈现**：`Index.tsx` 保持 `HomePage` 挂载，`/settings/*` 以居中弹窗覆盖显示并提供明确返回键，切换设置不打断底层视频播放与后台队列。
-- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节 / 新建课程」必须并排同一行（管理员快捷操作），不要拆回上下两行。
+- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
 
 ## 构建、CI 与部署约定
-- **本地验证环境说明**：本机未安装 `pnpm` 且无 `BillNote_frontend/node_modules`，前端构建在 CI 或目标服务器执行；后端测试使用 `uv run --frozen`。
+- **本地验证环境说明**：本机即部署机，已装 `pnpm`、`BillNote_frontend/node_modules` 与系统 Chrome，可直接 `pnpm build` 并用 playwright-core 驱动系统 Chrome 做无头 UI 验证；前端 dev server 跑在 3015（HMR 直连源码），后端原生进程跑在 8483（改后端代码后需重启进程才生效，重启请用户在自己终端操作）。`tsc -b` 存在约 187 个历史存量错误、**不是构建门禁**（build 脚本仅 `vite build`），判断新改动是否引入类型错误时按文件筛查。后端测试使用 `uv run --frozen`。
 - **Docker 镜像源分离**：`Dockerfile.complete` 默认保留清华源方便国内本地构建；`.github/workflows/docker-build.yml` 通过 `build-args` 传入 `PIP_INDEX=https://pypi.org/simple` 与 `APT_MIRROR=deb.debian.org`（注意不要在 workflow 顶层 `env:` 中引用 `${{ secrets.* }}`）。
 - **GPU 部署文档**：`BiliNote部署笔记.md` 中的 GPU 容器启动命令统一采用 `docker-compose` 写法。

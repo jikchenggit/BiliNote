@@ -456,7 +456,7 @@ sudo nginx -t && sudo systemctl reload nginx
 部署跑通后，按以下顺序在 Web 界面完成初始化：
 
 - [ ] 打开 Web 页面（单镜像 `http://localhost`，Compose/源码 `http://localhost:3015`）
-- [ ] **管理员登录并改密**：使用首次部署默认管理员账号登录（`admin@bilinote.local` / `admin123`），登录成功后立即在 **「设置 → 学员与权限管理」** 修改管理员密码
+- [ ] **管理员登录并改密**：使用首次部署管理员账号 `admin@bilinote.local` 登录；初始密码随机生成并打印在后端启动日志（Docker 用 `docker logs bilinote` 查看，仅显示一次；也可在首次启动前用环境变量 `ADMIN_PASSWORD` 指定）。登录成功后立即在 **「设置 → 学员与权限管理」** 修改管理员密码
 - [ ] **配置 AI 模型供应商**：进入 **「设置 → AI 模型设置」**（居中弹窗，不打断底层视频与队列），启用至少一个供应商（支持 OpenAI / DeepSeek / Qwen / Claude / Gemini / Groq / Ollama / **MiniMax Token Plan**）并填入 API Key，点击测试连通性并保存模型
   - > MiniMax Token Plan 默认接入国内兼容端点 `https://api.minimaxi.com/v1`；国际版账号可改为 `https://api.minimax.io/v1`
 - [ ] **配置存储目录与多模型分工**：进入 **「设置 → 存储与模型分工」**，核对视频/笔记/Wiki/截图存储路径，并按需为 **VLM 视频框选问答**、**Wiki 课件编译**、**Wiki 课程对话** 分别指定最合适的模型

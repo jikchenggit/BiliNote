@@ -250,3 +250,88 @@ def test_restart_endpoint_requires_admin():
         assert wiki_ext.require_admin_dep in calls
         found = True
     assert found, "未找到 /api/admin/system/restart 路由"
+
+
+def test_wiki_recovery_keeps_failed_for_retry(wiki_queue, tmp_path, monkeypatch):
+    """失败是终态：重启后不自动续跑，但要恢复成可重试的失败任务。"""
+    raw = tmp_path / "course.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    items = [
+        {"id": "w9", "filename": "f.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "failed"},
+    ]
+    wiki_queue.write_text(json.dumps(items), encoding="utf-8")
+
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        wiki_ext,
+        "_submit_wiki_job_from_record",
+        lambda rec: submitted.append(rec["id"]) or True,
+    )
+
+    assert wiki_ext.recover_unfinished_wiki_jobs() == 0
+    assert submitted == []
+    job = next(j for j in wiki_ext._ingest_jobs if j["id"] == "w9")
+    assert job["stage"] == "failed"
+    assert "重试" in job["message"]
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert [x["id"] for x in saved] == ["w9"]
+
+
+def test_wiki_shutdown_keeps_failed_record(wiki_queue, tmp_path):
+    raw = tmp_path / "course.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    items = [
+        {"id": "w1", "filename": "a.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "failed"},
+        {"id": "w2", "filename": "b.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "cancelled"},
+    ]
+    wiki_queue.write_text(json.dumps(items), encoding="utf-8")
+
+    assert wiki_ext.mark_interrupted_wiki_jobs_on_shutdown() == 1
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert [(x["id"], x["stage"]) for x in saved] == [("w1", "failed")]
+
+
+def test_wiki_worker_failure_keeps_queue_record(wiki_queue, tmp_path, monkeypatch):
+    """摄入抛错时队列记录必须保留（stage=failed），否则「重试」无参数可用。"""
+    monkeypatch.setattr(
+        wiki_ext._storage_mgr,
+        "get_raw_config",
+        lambda: {"wiki_store_dir": str(tmp_path / "ws")},
+    )
+    raw = tmp_path / "bad.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    wiki_ext._persist_wiki_queue_item(
+        {"id": "wf", "filename": "bad.pdf", "raw_path": str(raw), "course": "kcsm", "stage": "queued"}
+    )
+    wiki_ext._ingest_jobs.insert(
+        0,
+        {
+            "id": "wf",
+            "course": "kcsm",
+            "filename": "bad.pdf",
+            "stage": "queued",
+            "progress": 10,
+            "message": "",
+            "touched_pages": [],
+            "error": "",
+            "created_at": "",
+            "updated_at": "",
+        },
+    )
+
+    def boom(_path):
+        raise RuntimeError("parse boom")
+
+    monkeypatch.setattr(wiki_ext, "parse_courseware", boom)
+
+    with pytest.raises(RuntimeError):
+        wiki_ext.bg_ingest_doc(
+            "bad.pdf", "", None, None, "", "kcsm", "wf", ("courseware",), False, raw_path=raw
+        )
+
+    job = wiki_ext._ingest_jobs[0]
+    assert job["stage"] == "failed"
+    assert "parse boom" in job["error"]
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert [(x["id"], x["stage"]) for x in saved] == [("wf", "failed")]
+    assert "wf" not in wiki_ext._active_wiki_jobs

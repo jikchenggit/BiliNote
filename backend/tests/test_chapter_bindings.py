@@ -75,6 +75,10 @@ def api(monkeypatch):
 
     app = FastAPI()
     app.include_router(chapter_manage.router)
+    # 写接口已强制管理员鉴权；单测直接覆盖依赖，避免拉起真实 auth_comments
+    from app.utils import auth_deps
+
+    app.dependency_overrides[auth_deps.require_admin_dep] = lambda: {"id": 1, "role": "admin"}
     client = TestClient(app)
     client.cleared = cleared  # type: ignore[attr-defined]
     return client

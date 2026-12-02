@@ -10,8 +10,8 @@ import shutil
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, field_validator
 
 from app.db.video_task_dao import (
     clear_pdf_filename,
@@ -23,8 +23,10 @@ from app.db.video_task_dao import (
 )
 from app.services.storage_config_manager import StorageConfigManager
 from app.services.wiki.store import get_wiki_store
+from app.utils.auth_deps import require_admin_dep
 from app.utils.logger import get_logger
 from app.utils.response import ResponseWrapper as R
+from app.validators.task_id_validator import ensure_task_id, validate_task_id_field
 
 logger = get_logger(__name__)
 
@@ -110,9 +112,19 @@ class BindRequest(BaseModel):
     task_id: str
     pdf_filename: str
 
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
+
 
 class UnbindRequest(BaseModel):
     task_id: str
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
 
 
 class BatchBindRequest(BaseModel):
@@ -126,17 +138,29 @@ class BatchBindRequest(BaseModel):
     course: str = "kcsm"
     video_names: Optional[List[str]] = None
 
+    @field_validator("task_ids")
+    @classmethod
+    def validate_task_ids(cls, v):
+        for tid in v:
+            validate_task_id_field(tid)
+        return v
+
 
 class RenameRequest(BaseModel):
     task_id: str
     new_name: str  # 新的显示名（不含扩展名）
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
 
 
 # ── 接口 1：批量绑定视频 ↔ 课件 ───────────────────────────────────────────
 
 
 @router.post("/batch-bind")
-def batch_bind(req: BatchBindRequest):
+def batch_bind(req: BatchBindRequest, _user: dict = Depends(require_admin_dep)):
     """按文件名前缀，把 task_id 与 pdf 文件名自动一一配对。"""
     try:
         raw_dir = _wiki_raw_dir(req.course)
@@ -181,7 +205,7 @@ def batch_bind(req: BatchBindRequest):
 
 
 @router.post("/bind")
-def bind(req: BindRequest):
+def bind(req: BindRequest, _user: dict = Depends(require_admin_dep)):
     """单个章节绑定某个课件文件。"""
     try:
         ok = update_pdf_filename(req.task_id, req.pdf_filename)
@@ -199,11 +223,13 @@ def bind(req: BindRequest):
 def replace_video(
     task_id: str = Form(...),
     file: UploadFile = File(...),
+    _user: dict = Depends(require_admin_dep),
 ):
     """上传新视频文件替换旧视频（只替换文件，不重新生成笔记）。
 
     新文件以「原文件名」存到 uploads 目录，返回新的 video_url。
     """
+    ensure_task_id(task_id)
     try:
         rec = get_task_by_task_id(task_id)
         if not rec:
@@ -231,7 +257,7 @@ def replace_video(
 
 
 @router.post("/rename")
-def rename(req: RenameRequest):
+def rename(req: RenameRequest, _user: dict = Depends(require_admin_dep)):
     """重命名章节显示名，并同步重命名磁盘上的视频与课件文件。"""
     try:
         rec = get_task_by_task_id(req.task_id)
@@ -304,7 +330,7 @@ def get_bindings():
 
 
 @router.post("/unbind")
-def unbind(req: UnbindRequest):
+def unbind(req: UnbindRequest, _user: dict = Depends(require_admin_dep)):
     """解除某个章节的课件绑定（不动任务本身）。"""
     try:
         ok = clear_pdf_filename(req.task_id)
@@ -321,6 +347,7 @@ def unbind(req: UnbindRequest):
 @router.get("/{task_id}")
 def get_chapter(task_id: str):
     """查询章节的显示名与 PDF 绑定。"""
+    ensure_task_id(task_id)
     rec = get_task_by_task_id(task_id)
     if not rec:
         raise HTTPException(status_code=404, detail="任务不存在")

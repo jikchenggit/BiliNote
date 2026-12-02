@@ -15,12 +15,13 @@ import {
 } from '@/store/notificationStore'
 import { useTaskStore } from '@/store/taskStore'
 
-type FilterTab = 'all' | NotificationKind
+type FilterTab = 'all' | NotificationKind | 'archive'
 
 const FILTER_TABS: { key: FilterTab; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'video', label: '视频笔记' },
   { key: 'wiki', label: '课件摄入' },
+  { key: 'archive', label: '归档' },
 ]
 
 export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
@@ -30,20 +31,26 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const [filter, setFilter] = useState<FilterTab>('all')
 
   const items = useNotificationStore(state => state.items)
+  const archived = useNotificationStore(state => state.archived)
   const markAsRead = useNotificationStore(state => state.markAsRead)
   const markAllAsRead = useNotificationStore(state => state.markAllAsRead)
   const removeNotification = useNotificationStore(state => state.removeNotification)
   const clearAll = useNotificationStore(state => state.clearAll)
+  const removeArchived = useNotificationStore(state => state.removeArchived)
+  const clearArchived = useNotificationStore(state => state.clearArchived)
 
   const unreadCount = useMemo(
     () => items.reduce((acc, it) => (it.read ? acc : acc + 1), 0),
     [items],
   )
 
+  const isArchiveView = filter === 'archive'
+
   const filteredItems = useMemo(() => {
+    if (filter === 'archive') return archived
     if (filter === 'all') return items
     return items.filter(it => it.kind === filter)
-  }, [items, filter])
+  }, [items, archived, filter])
 
   const handleOpen = () => {
     setOpen(true)
@@ -116,7 +123,7 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 )}
               </div>
               <div className="flex items-center gap-1">
-                {unreadCount > 0 && (
+                {unreadCount > 0 && !isArchiveView && (
                   <button
                     type="button"
                     onClick={markAllAsRead}
@@ -127,11 +134,11 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     <span>全部已读</span>
                   </button>
                 )}
-                {items.length > 0 && (
+                {(isArchiveView ? archived.length > 0 : items.length > 0) && (
                   <button
                     type="button"
-                    onClick={clearAll}
-                    title="清空消息"
+                    onClick={isArchiveView ? clearArchived : clearAll}
+                    title={isArchiveView ? '清空归档' : '清空消息'}
                     className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-red-50 hover:text-red-600"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -153,9 +160,11 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
             <div className="flex shrink-0 items-center gap-1 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
               {FILTER_TABS.map(tab => {
                 const count =
-                  tab.key === 'all'
-                    ? items.length
-                    : items.filter(it => it.kind === tab.key).length
+                  tab.key === 'archive'
+                    ? archived.length
+                    : tab.key === 'all'
+                      ? items.length
+                      : items.filter(it => it.kind === tab.key).length
                 const active = filter === tab.key
                 return (
                   <button
@@ -180,9 +189,13 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
               {filteredItems.length === 0 ? (
                 <div className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-slate-400">
                   <Inbox className="h-8 w-8 text-slate-300" />
-                  <span>暂无通知消息</span>
+                  <span>{isArchiveView ? '暂无归档消息' : '暂无通知消息'}</span>
                   <span className="text-[11px] text-slate-400/80">
-                    视频笔记生成与课件摄入完成后将在此汇总提示
+                    {isArchiveView
+                      ? '消息全部已读后会自动归档到这里，可随时回查'
+                      : archived.length > 0
+                        ? '已读消息已自动归档，可切换到「归档」页查看'
+                        : '视频笔记生成与课件摄入完成后将在此汇总提示'}
                   </span>
                 </div>
               ) : (
@@ -250,7 +263,8 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
                             type="button"
                             onClick={e => {
                               e.stopPropagation()
-                              removeNotification(item.id)
+                              if (isArchiveView) removeArchived(item.id)
+                              else removeNotification(item.id)
                             }}
                             title="删除此消息"
                             className="shrink-0 rounded p-1 text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-slate-600 group-hover:opacity-100"

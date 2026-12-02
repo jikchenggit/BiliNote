@@ -65,6 +65,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const tasks = useTaskStore(state => state.tasks)
   const removeTask = useTaskStore(state => state.removeTask)
   const currentTask = useTaskStore(state => state.getCurrentTask())
+  const setCurrentTask = useTaskStore(state => state.setCurrentTask)
   const user = useAuthStore(state => state.user)
   const logout = useAuthStore(state => state.logout)
   const isAdmin = user?.role === 'admin'
@@ -135,7 +136,22 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     addCourse(name)
     setNewCourseName('')
     setCreatingCourse(false)
+    setCurrentTask(null)
     setActiveDrawer('history')
+  }
+
+  // 课程条目下方的「新建章节」：先选中该课程再打开新建表单，
+  // 保证章节归属正确；对同一课程再点一次则收起表单。
+  const handleCreateChapter = (courseId: string) => {
+    if (activeDrawer === 'form' && activeCourse?.id === courseId) {
+      setActiveDrawer('none')
+      return
+    }
+    setActiveCourse(courseId)
+    // 新建章节必须清空当前任务，否则表单沿用旧任务进入「重新生成」编辑态，
+    // 导致平台/视频输入被锁灰、按钮误显示「重新生成」。
+    setCurrentTask(null)
+    setActiveDrawer('form')
   }
 
   const handleCycleCourseSort = () => {
@@ -284,7 +300,10 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   }
 
   const toggleDrawer = (drawer: 'form' | 'history') => {
-    setActiveDrawer(prev => (prev === drawer ? 'none' : drawer))
+    const opening = activeDrawer !== drawer
+    // 打开新建表单时清空当前任务，避免沿用旧任务进入「重新生成」编辑态
+    if (drawer === 'form' && opening) setCurrentTask(null)
+    setActiveDrawer(opening ? drawer : 'none')
   }
 
   // 侧边栏菜单项：单击执行常规动作，双击把整个左侧导航收成图标栏。
@@ -456,117 +475,122 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 const isActiveCourse = activeCourseId === course.id
                 const badgeStyle = COURSE_BADGE_STYLES[idx % COURSE_BADGE_STYLES.length]
                 return (
-                  <div
-                    key={course.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      setActiveCourse(course.id)
-                      setActiveDrawer('history')
-                      setHistoryCollapsed(false)
-                    }}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
+                  <React.Fragment key={course.id}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
                         setActiveCourse(course.id)
                         setActiveDrawer('history')
                         setHistoryCollapsed(false)
-                      }
-                    }}
-                    title={`${course.name}（共 ${chapters.length} 节章节）`}
-                    className={`group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs transition-colors select-none ${
-                      isActiveCourse
-                        ? 'bg-primary-light/80 font-medium text-primary'
-                        : 'text-slate-600 hover:bg-accent hover:text-foreground'
-                    }`}
-                  >
-                    <span
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md shadow-2xs ${badgeStyle}`}
-                    >
-                      <BookOpen className="h-3 w-3" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{course.name}</span>
-
-                    {/* 章节数量徽章（管理员悬停时让位给操作按钮） */}
-                    <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                      }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setActiveCourse(course.id)
+                          setActiveDrawer('history')
+                          setHistoryCollapsed(false)
+                        }
+                      }}
+                      title={`${course.name}（共 ${chapters.length} 节章节）`}
+                      className={`group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs transition-colors select-none ${
                         isActiveCourse
-                          ? 'bg-primary/15 text-primary'
-                          : 'bg-slate-100 text-slate-500'
-                      } ${isAdmin ? 'group-hover:hidden' : ''}`}
+                          ? 'bg-primary-light/80 font-medium text-primary'
+                          : 'text-slate-600 hover:bg-accent hover:text-foreground'
+                      }`}
                     >
-                      {chapters.length}
-                    </span>
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md shadow-2xs ${badgeStyle}`}
+                      >
+                        <BookOpen className="h-3 w-3" />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{course.name}</span>
 
-                    {/* 管理员悬停操作：上移 / 下移 / 删除课程 */}
+                      {/* 章节数量徽章（管理员悬停时让位给操作按钮） */}
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                          isActiveCourse
+                            ? 'bg-primary/15 text-primary'
+                            : 'bg-slate-100 text-slate-500'
+                        } ${isAdmin ? 'group-hover:hidden' : ''}`}
+                      >
+                        {chapters.length}
+                      </span>
+
+                      {/* 管理员悬停操作：上移 / 下移 / 删除课程 */}
+                      {isAdmin && (
+                        <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                          {sortedCourses.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  moveCourse(course.id, 'up', sortedCourseIds)
+                                }}
+                                title="课程上移"
+                                className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === sortedCourses.length - 1}
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  moveCourse(course.id, 'down', sortedCourseIds)
+                                }}
+                                title="课程下移"
+                                className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={e => handleDeleteCourse(e, course, chapters)}
+                            title={
+                              courses.length <= 1
+                                ? '清空当前课程所有章节（管理员）'
+                                : '删除课程及下属章节（管理员）'
+                            }
+                            className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 新建章节嵌套在课程下方：点击即选中该课程并打开新建表单 */}
                     {isAdmin && (
-                      <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                        {sortedCourses.length > 1 && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={e => {
-                                e.stopPropagation()
-                                moveCourse(course.id, 'up', sortedCourseIds)
-                              }}
-                              title="课程上移"
-                              className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
-                            >
-                              <ArrowUp className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === sortedCourses.length - 1}
-                              onClick={e => {
-                                e.stopPropagation()
-                                moveCourse(course.id, 'down', sortedCourseIds)
-                              }}
-                              title="课程下移"
-                              className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
-                            >
-                              <ArrowDown className="h-3 w-3" />
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={e => handleDeleteCourse(e, course, chapters)}
-                          title={
-                            courses.length <= 1
-                              ? '清空当前课程所有章节（管理员）'
-                              : '删除课程及下属章节（管理员）'
-                          }
-                          className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCreateChapter(course.id)}
+                        title={`在「${course.name}」下新建章节（支持单个链接/视频与批量导入）`}
+                        className={`ml-6 flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                          activeDrawer === 'form' && activeCourse?.id === course.id
+                            ? 'bg-primary-light text-primary'
+                            : 'text-slate-500 hover:bg-accent hover:text-primary'
+                        }`}
+                      >
+                        <FilePlus2 className="h-3 w-3 shrink-0" />
+                        <span className="truncate">新建章节</span>
+                      </button>
                     )}
-                  </div>
+                  </React.Fragment>
                 )
               })}
 
-              {/* 管理员快捷操作：新建章节（含单个/批量导入）+ 新建课程 并排一行 + 课程排序 */}
+              {/* 管理员快捷操作：新建课程独立一行 + 课程排序（新建章节已移入各课程下方） */}
               {isAdmin && (
                 <div className="mt-1 flex items-center gap-1 border-t border-border/60 pt-1">
                   <button
                     type="button"
-                    onClick={() => toggleDrawer('form')}
-                    title="新建章节（支持单个链接/视频与批量导入课程）"
-                    className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium transition-colors ${
-                      activeDrawer === 'form'
-                        ? 'bg-primary-light text-primary'
-                        : 'text-slate-600 hover:bg-accent hover:text-primary'
-                    }`}
-                  >
-                    <FilePlus2 className="h-3 w-3 shrink-0" />
-                    <span className="truncate">新建章节</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setCreatingCourse(v => !v)}
-                    title="在当前课程列表里新建一个课程"
+                    title="新建一个课程"
                     className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium transition-colors ${
                       creatingCourse
                         ? 'bg-primary-light text-primary'
@@ -646,24 +670,44 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 )
               })}
               {isAdmin && (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={() => toggleDrawer('form')}
-                        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-                          activeDrawer === 'form'
-                            ? 'bg-primary-light text-primary ring-1 ring-primary/30'
-                            : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                        }`}
-                      >
-                        <FilePlus2 className="h-3.5 w-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="right">新建章节（单个/批量导入）</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={() => toggleDrawer('form')}
+                          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                            activeDrawer === 'form'
+                              ? 'bg-primary-light text-primary ring-1 ring-primary/30'
+                              : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                          }`}
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">新建章节（当前课程，单个/批量导入）</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toggleNav()
+                            applyCourseGroupCollapsed(false)
+                            setCreatingCourse(true)
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">新建课程</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                </>
               )}
             </div>
           ) : null}

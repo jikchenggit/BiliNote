@@ -97,6 +97,14 @@ onMounted(async () => {
       <p class="text-xs text-gray-500">
         默认 http://localhost:8483 — 需要在该地址先跑起 BiliNote 后端
       </p>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="text-gray-600">管理员 Token（管理接口已强制鉴权）</span>
+        <input v-model="settings.authToken" type="password" class="input" placeholder="粘贴 web 端管理员登录后的 token">
+        <span class="text-xs text-gray-500">
+          在 web 端用管理员登录后，从浏览器 localStorage 的 bilinote-auth-storage 里复制 token 填到这里；
+          未填写时供应商/模型/生成笔记等功能会返回 401。
+        </span>
+      </label>
     </section>
 
     <section class="section-card">

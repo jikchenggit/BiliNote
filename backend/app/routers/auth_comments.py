@@ -19,10 +19,12 @@ from fastapi import APIRouter, HTTPException, Header, Query, Depends
 from pydantic import BaseModel, Field
 
 from app.routers.wiki_ext import resolve_llm
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api", tags=["Auth-And-Comments"])
 
-AUTH_SECRET = os.getenv("AUTH_SECRET", "bilinote-local-secret-change-in-prod")
 TOKEN_EXPIRE_HOURS = int(os.getenv("TOKEN_EXPIRE_HOURS", "168"))  # 默认 7 天
 
 
@@ -32,6 +34,33 @@ def _db_path() -> Path:
     p = Path(raw)
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def _load_or_create_auth_secret() -> str:
+    """优先取环境变量 AUTH_SECRET；否则生成随机密钥并持久化到数据库旁（0600）。
+
+    不再内置硬编码默认密钥——任何拿到源码的人都能用它伪造管理员 token。
+    密钥落盘保证重启后已签发的 token 仍有效；换密钥 = 全员重新登录。
+    """
+    env_secret = os.getenv("AUTH_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    key_path = _db_path().parent / "auth_secret.key"
+    try:
+        fd = os.open(str(key_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        existing = key_path.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+        # 上次写入中途崩溃留下空文件：重新生成
+        fd = os.open(str(key_path), os.O_WRONLY | os.O_TRUNC, 0o600)
+    secret = secrets.token_hex(32)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(secret)
+    return secret
+
+
+AUTH_SECRET = _load_or_create_auth_secret()
 
 
 def _conn() -> sqlite3.Connection:
@@ -124,7 +153,11 @@ def init_auth_and_comments_db() -> None:
         row = conn.execute("SELECT id FROM auth_users WHERE role = 'admin' LIMIT 1").fetchone()
         if not row:
             admin_email = os.getenv("ADMIN_EMAIL", "admin@bilinote.local").strip().lower()
-            admin_pwd = os.getenv("ADMIN_PASSWORD", "admin123").strip()
+            admin_pwd = os.getenv("ADMIN_PASSWORD", "").strip()
+            generated_pwd = not admin_pwd
+            if generated_pwd:
+                # 不再内置默认密码 admin123：未配置 ADMIN_PASSWORD 时随机生成，仅日志提示一次
+                admin_pwd = secrets.token_urlsafe(12)
             conn.execute(
                 """
                 INSERT OR IGNORE INTO auth_users (email, name, role, password_hash, enabled, created_at)
@@ -132,6 +165,12 @@ def init_auth_and_comments_db() -> None:
                 """,
                 (admin_email, "系统管理员", _hash_password(admin_pwd), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
             )
+            if generated_pwd:
+                logger.warning(
+                    "已初始化管理员账号 %s，随机初始密码：%s （仅本次日志显示，请尽快登录后修改；"
+                    "也可在首次启动前用环境变量 ADMIN_PASSWORD 指定）",
+                    admin_email, admin_pwd,
+                )
         conn.commit()
 
 

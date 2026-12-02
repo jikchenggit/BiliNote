@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import toast from 'react-hot-toast'
+import { useAuthStore } from '@/store/authStore'
 
 // 统一响应类型
 export interface IResponse<T = any> {
@@ -25,6 +26,13 @@ const baseURL = import.meta.env.VITE_API_BASE_URL;
  const request: AxiosInstance = axios.create({
   baseURL: baseURL || '/api',
   timeout: 10000,
+});
+
+// 管理接口已强制管理员鉴权：统一给所有请求注入登录 token
+request.interceptors.request.use((config) => {
+  const token = useAuthStore.getState().token
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
 });
 
 // 响应拦截器

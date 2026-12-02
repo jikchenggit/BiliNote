@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, validator, field_validator, model_validator
 from dataclasses import asdict
@@ -21,8 +21,10 @@ from app.services.note import NoteGenerator, logger
 from app.services.task_control import task_control
 from app.services.task_serial_executor import task_serial_executor
 from app.utils.atomic_json import read_json_safe, write_json_atomic
+from app.utils.auth_deps import require_admin_dep
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import extract_video_id, normalize_video_url
+from app.validators.task_id_validator import ensure_task_id, validate_task_id_field
 from app.validators.video_url_validator import is_supported_video_url
 import httpx
 from app.enmus.task_status_enums import TaskStatus
@@ -38,6 +40,10 @@ class DeleteTaskRequest(BaseModel):
     task_id: Optional[str] = None
     video_id: Optional[str] = None
     platform: Optional[str] = None
+
+    @field_validator("task_id")
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
 
 
 class VideoRequest(BaseModel):
@@ -68,6 +74,10 @@ class VideoRequest(BaseModel):
         if isinstance(data, dict) and data.get("platform") == "bilibili" and data.get("video_url"):
             data["video_url"] = normalize_video_url(str(data["video_url"]))
         return data
+
+    @field_validator("task_id")
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
 
     @field_validator("video_url")
     def validate_supported_url(cls, v):
@@ -461,7 +471,7 @@ def _cleanup_task_files(task_id: str, video_id: str) -> None:
 
 
 @router.post('/delete_task')
-def delete_task(data: DeleteTaskRequest):
+def delete_task(data: DeleteTaskRequest, _user: dict = Depends(require_admin_dep)):
     try:
         # 优先按 task_id 删除（能精确清理磁盘产物）
         if data.task_id:
@@ -482,7 +492,7 @@ def delete_task(data: DeleteTaskRequest):
 
 
 @router.post("/upload")
-def upload(file: UploadFile = File(...)):
+def upload(file: UploadFile = File(...), _user: dict = Depends(require_admin_dep)):
     safe_name = Path(file.filename or "").name
     if not safe_name or safe_name in (".", ".."):
         raise HTTPException(status_code=400, detail="非法文件名")
@@ -500,7 +510,7 @@ def upload(file: UploadFile = File(...)):
 
 
 @router.post("/generate_note")
-def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
+def generate_note(data: VideoRequest, background_tasks: BackgroundTasks, _user: dict = Depends(require_admin_dep)):
     try:
         # 就绪门禁：本地转写引擎（fast-whisper / mlx-whisper）必须等模型下载完才能跑视频，
         # 否则任务会卡在首次下载（慢 / OOM / 截断），用户只看到一个静默失败的任务。
@@ -591,6 +601,7 @@ def _safe_read_json(path: str):
 
 @router.get("/task_status/{task_id}")
 def get_task_status(task_id: str):
+    ensure_task_id(task_id)
     status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
     result_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.json")
 
@@ -658,6 +669,13 @@ def get_task_status(task_id: str):
 class BatchTaskControlReq(BaseModel):
     task_ids: Optional[list[str]] = None
 
+    @field_validator("task_ids")
+    def validate_task_ids(cls, v):
+        if v is not None:
+            for tid in v:
+                validate_task_id_field(tid)
+        return v
+
 
 def _is_terminal_status(task_id: str) -> bool:
     status_path = os.path.join(NOTE_OUTPUT_DIR, f"{task_id}.status.json")
@@ -685,8 +703,9 @@ def _write_task_status(task_id: str, status: TaskStatus, message: str = "") -> N
 
 
 @router.post("/pause_task/{task_id}")
-def pause_task(task_id: str):
+def pause_task(task_id: str, _user: dict = Depends(require_admin_dep)):
     """暂停单个视频笔记生成任务"""
+    ensure_task_id(task_id)
     task_control.pause_task(task_id)
     if not _is_terminal_status(task_id):
         _write_task_status(task_id, TaskStatus.PAUSED, message="任务已暂停")
@@ -694,8 +713,9 @@ def pause_task(task_id: str):
 
 
 @router.post("/resume_task/{task_id}")
-def resume_task(task_id: str):
+def resume_task(task_id: str, _user: dict = Depends(require_admin_dep)):
     """继续单个已暂停的视频笔记生成任务（若服务重启过则从断点元数据重新投递）"""
+    ensure_task_id(task_id)
     task_control.resume_task(task_id)
     if not _is_terminal_status(task_id):
         _write_task_status(task_id, TaskStatus.PENDING, message="已恢复执行")
@@ -714,7 +734,7 @@ def resume_task(task_id: str):
 
 
 @router.post("/pause_all_tasks")
-def pause_all_tasks(req: Optional[BatchTaskControlReq] = None):
+def pause_all_tasks(req: Optional[BatchTaskControlReq] = None, _user: dict = Depends(require_admin_dep)):
     """一键暂停所有未完成的视频笔记生成任务"""
     tids = list(req.task_ids) if (req and req.task_ids) else []
     # 同时扫描 NOTE_OUTPUT_DIR 下所有未结束的任务状态文件
@@ -734,7 +754,7 @@ def pause_all_tasks(req: Optional[BatchTaskControlReq] = None):
 
 
 @router.post("/resume_all_tasks")
-def resume_all_tasks(req: Optional[BatchTaskControlReq] = None):
+def resume_all_tasks(req: Optional[BatchTaskControlReq] = None, _user: dict = Depends(require_admin_dep)):
     """一键恢复所有已暂停的视频笔记生成任务"""
     tids = list(req.task_ids) if (req and req.task_ids) else []
     if os.path.isdir(NOTE_OUTPUT_DIR):

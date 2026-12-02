@@ -193,8 +193,9 @@ export default function LoginPage() {
           </div>
           <p>· 学员可在此通过邮箱自助注册，也可由管理员在后台批量辅助注册。</p>
           <p>
-            · 首次部署默认管理员：<code className="rounded bg-white px-1">admin@bilinote.local</code> /{' '}
-            <code className="rounded bg-white px-1">admin123</code>（登录后请及时修改）。
+            · 首次部署管理员账号：<code className="rounded bg-white px-1">admin@bilinote.local</code>，
+            初始密码为随机生成并打印在后端启动日志中（也可在首次启动前用环境变量{' '}
+            <code className="rounded bg-white px-1">ADMIN_PASSWORD</code> 指定），登录后请及时修改。
           </p>
         </div>
       </div>

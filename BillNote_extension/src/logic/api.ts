@@ -24,8 +24,13 @@ function backendUrl(): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = settings.value?.authToken?.trim()
   const res = await fetch(`${backendUrl()}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers || {}),
+    },
     ...init,
   })
   if (!res.ok)
@@ -199,13 +204,9 @@ export async function getTaskStatus(taskId: string): Promise<TaskStatusResponse>
 }
 
 export async function ping(): Promise<boolean> {
-  try {
-    await getProviders()
-    return true
-  }
-  catch {
-    return false
-  }
+  // 用开放的 sys_health 测连通，避免未填 token 时误报「无法连接」
+  const { ok } = await getSysHealth()
+  return ok
 }
 
 // markdown 里的 /static/screenshots/xxx 是相对路径，extension 渲染时需要拼绝对地址

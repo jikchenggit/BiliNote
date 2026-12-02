@@ -17,6 +17,7 @@ export interface NotificationItem {
 
 interface NotificationState {
   items: NotificationItem[]
+  archived: NotificationItem[]
   addNotification: (payload: {
     kind: NotificationKind
     title: string
@@ -29,9 +30,12 @@ interface NotificationState {
   markAllAsRead: () => void
   removeNotification: (id: string) => void
   clearAll: () => void
+  removeArchived: (id: string) => void
+  clearArchived: () => void
 }
 
 const MAX_NOTIFICATIONS = 100
+const MAX_ARCHIVED = 200
 
 function formatNow(): string {
   const d = new Date()
@@ -39,12 +43,31 @@ function formatNow(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
+function moveAllToArchive(
+  items: NotificationItem[],
+  archived: NotificationItem[],
+): Pick<NotificationState, 'items' | 'archived'> {
+  if (items.length === 0) return { items, archived }
+  return { items: [], archived: [...items, ...archived].slice(0, MAX_ARCHIVED) }
+}
+
+export function migrateNotificationStateV1ToV2(
+  persisted: any,
+): Pick<NotificationState, 'items' | 'archived'> {
+  return {
+    items: Array.isArray(persisted?.items) ? persisted.items : [],
+    archived: [],
+  }
+}
+
 export const useNotificationStore = create<NotificationState>()(
   persist(
     (set, get) => ({
       items: [],
+      archived: [],
 
       addNotification: payload => {
+        // 只与未归档条目去重：归档是历史，任务重试后再次完成应当重新通知
         const current = get().items
         if (payload.dedupeKey && current.some(it => it.dedupeKey === payload.dedupeKey)) {
           return
@@ -66,14 +89,20 @@ export const useNotificationStore = create<NotificationState>()(
       },
 
       markAsRead: id =>
-        set(state => ({
-          items: state.items.map(it => (it.id === id ? { ...it, read: true } : it)),
-        })),
+        set(state => {
+          const items = state.items.map(it => (it.id === id ? { ...it, read: true } : it))
+          // 全部已读后整批移入归档，供「归档」页回查
+          if (items.some(it => !it.read)) return { items }
+          return moveAllToArchive(items, state.archived)
+        }),
 
       markAllAsRead: () =>
-        set(state => ({
-          items: state.items.map(it => (it.read ? it : { ...it, read: true })),
-        })),
+        set(state =>
+          moveAllToArchive(
+            state.items.map(it => (it.read ? it : { ...it, read: true })),
+            state.archived,
+          ),
+        ),
 
       removeNotification: id =>
         set(state => ({
@@ -81,10 +110,24 @@ export const useNotificationStore = create<NotificationState>()(
         })),
 
       clearAll: () => set({ items: [] }),
+
+      removeArchived: id =>
+        set(state => ({
+          archived: state.archived.filter(it => it.id !== id),
+        })),
+
+      clearArchived: () => set({ archived: [] }),
     }),
     {
       name: 'bilinote-notifications-storage',
-      version: 1,
+      version: 2,
+      migrate: (persisted: any, version: number): NotificationState => {
+        let state = persisted
+        if (!version || version < 2) {
+          state = migrateNotificationStateV1ToV2(state)
+        }
+        return state as NotificationState
+      },
     },
   ),
 )

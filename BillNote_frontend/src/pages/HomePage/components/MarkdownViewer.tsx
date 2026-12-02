@@ -19,6 +19,7 @@ import Error from '@/components/Lottie/error.tsx'
 import Loading from '@/components/Lottie/Loading.tsx'
 import Idle from '@/components/Lottie/Idle.tsx'
 import StepBar from '@/pages/HomePage/components/StepBar.tsx'
+import { videoStageInfo } from '@/utils/taskProgress'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { atomDark as codeStyle } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import Zoom from 'react-medium-image-zoom'
@@ -43,7 +44,8 @@ import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
 import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
 import { CommentsTab } from '@/components/ext/CommentsTab.tsx'
 import { useChatStore } from '@/store/chatStore'
-import { useCourseStore } from '@/store/courseStore'
+import { useCourseStore, sortChapters } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
 import { pause_task, resume_task, pause_all_tasks, resume_all_tasks } from '@/services/note.ts'
 
 interface VersionNote {
@@ -64,59 +66,10 @@ const steps = [
   { label: '下载音频', key: 'DOWNLOADING' },
   { label: '转写文字', key: 'TRANSCRIBING' },
   { label: '总结内容', key: 'SUMMARIZING' },
-  { label: '保存完成', key: 'SUCCESS' },
+  { label: '排版整理', key: 'FORMATTING' },
+  { label: '保存笔记', key: 'SAVING' },
+  { label: '生成完成', key: 'SUCCESS' },
 ]
-
-const TASK_PROGRESS_MAP: Record<string, { label: string; pct: number; barColor: string; badgeClass: string }> = {
-  PENDING: {
-    label: '排队等待',
-    pct: 10,
-    barColor: 'bg-slate-400',
-    badgeClass: 'bg-slate-100 text-slate-600',
-  },
-  PAUSED: {
-    label: '已暂停',
-    pct: 30,
-    barColor: 'bg-amber-500',
-    badgeClass: 'bg-amber-50 text-amber-700',
-  },
-  PARSING: {
-    label: '解析视频',
-    pct: 25,
-    barColor: 'bg-sky-500',
-    badgeClass: 'bg-sky-50 text-sky-700',
-  },
-  DOWNLOADING: {
-    label: '提取音频',
-    pct: 45,
-    barColor: 'bg-blue-500',
-    badgeClass: 'bg-blue-50 text-blue-700',
-  },
-  TRANSCRIBING: {
-    label: '语音转写',
-    pct: 70,
-    barColor: 'bg-indigo-500',
-    badgeClass: 'bg-indigo-50 text-indigo-700',
-  },
-  SUMMARIZING: {
-    label: 'AI 总结笔记',
-    pct: 90,
-    barColor: 'bg-violet-500',
-    badgeClass: 'bg-violet-50 text-violet-700',
-  },
-  SUCCESS: {
-    label: '已完成',
-    pct: 100,
-    barColor: 'bg-emerald-500',
-    badgeClass: 'bg-emerald-50 text-emerald-700',
-  },
-  FAILED: {
-    label: '生成失败',
-    pct: 100,
-    barColor: 'bg-red-500',
-    badgeClass: 'bg-red-50 text-red-700',
-  },
-}
 
 function getTaskDisplayName(task: any): string {
   if (task?.audioMeta?.title) return task.audioMeta.title
@@ -494,10 +447,57 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const courses = useCourseStore(state => state.courses)
   const activeCourseId = useCourseStore(state => state.activeCourseId)
   const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const chapterSortMode = useCourseStore(state => state.chapterSortMode)
+  const manualChapterOrder = useCourseStore(state => state.manualChapterOrder)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const currentCourseName = useMemo(() => {
     const cid = (currentTask?.id && taskCourseMap[currentTask.id]) || activeCourseId
     return courses.find(c => c.id === cid)?.name || 'KCSM'
   }, [currentTask?.id, taskCourseMap, activeCourseId, courses])
+
+  // 连播：本章播完自动切到课程排序中的下一个已完成章节
+  const [continuousPlay, setContinuousPlay] = useState(() => {
+    try {
+      return localStorage.getItem('bilinote-continuous-play') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleContinuousPlay = () => {
+    setContinuousPlay(v => {
+      const next = !v
+      try {
+        localStorage.setItem('bilinote-continuous-play', next ? '1' : '0')
+      } catch {}
+      return next
+    })
+  }
+
+  const orderedCourseChapters = useMemo(() => {
+    const defaultCourseId = courses[0]?.id || 'kcsm'
+    const cid = (currentTask?.id && taskCourseMap[currentTask.id]) || activeCourseId
+    const resolved = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
+    const filtered = tasks.filter(t => {
+      const tcid = taskCourseMap[t.id]
+      const r = tcid && courses.some(c => c.id === tcid) ? tcid : defaultCourseId
+      return r === resolved
+    })
+    return sortChapters(filtered, chapterSortMode, manualChapterOrder[resolved])
+  }, [currentTask?.id, taskCourseMap, activeCourseId, courses, tasks, chapterSortMode, manualChapterOrder])
+
+  const handleVideoEnded = () => {
+    const idx = orderedCourseChapters.findIndex(t => t.id === currentTask?.id)
+    if (idx < 0) return
+    const next = orderedCourseChapters.slice(idx + 1).find(t => t.status === 'SUCCESS')
+    if (next) setCurrentTask(next.id)
+    else toast.success('本课程章节已播放完毕')
+  }
+
+  // 原文参照仅管理员可见：角色变化或残留 tab 时回退到 Wiki
+  useEffect(() => {
+    if (!isAdmin && rightTab === 'transcript') setRightTab('wiki')
+  }, [isAdmin, rightTab])
+
   const svgRef = useRef<SVGSVGElement>(null)
 
   // 缓存 ReactMarkdown components，仅在 baseURL 变化时重建
@@ -601,9 +601,22 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     const showBatchPanel = batchQueueTasks.length > 1
     if (!showBatchPanel) {
       const isPausedSingle = taskStatus === 'PAUSED'
+      const singleInfo = videoStageInfo(taskStatus)
       return (
         <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
           <StepBar steps={steps} currentStep={taskStatus} />
+          <div className="w-full max-w-md">
+            <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
+              <span>{singleInfo.label}</span>
+              <span className="font-mono">{singleInfo.pct}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${singleInfo.barColor}`}
+                style={{ width: `${singleInfo.pct}%` }}
+              />
+            </div>
+          </div>
           {!isPausedSingle && <Loading className="h-5 w-5" />}
           <div className="text-center text-sm">
             <p className="text-lg font-bold text-slate-800">
@@ -649,7 +662,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     const runningCount = batchQueueTasks.length - doneCount - failCount - pausedCount
     const totalPct = Math.round(
       batchQueueTasks.reduce((acc, t) => {
-        const info = TASK_PROGRESS_MAP[t.status] || TASK_PROGRESS_MAP.PENDING
+        const info = videoStageInfo(t.status)
         return acc + (t.status === 'FAILED' ? 100 : info.pct)
       }, 0) / Math.max(batchQueueTasks.length, 1)
     )
@@ -727,7 +740,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         <div className="flex-1 overflow-y-auto px-6 py-4">
           <div className="mx-auto max-w-4xl space-y-2.5">
             {batchQueueTasks.map((t, idx) => {
-              const info = TASK_PROGRESS_MAP[t.status] || TASK_PROGRESS_MAP.PENDING
+              const info = videoStageInfo(t.status)
               const isFocused = t.id === currentTask?.id
               const isActive = t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED'
               const isPaused = t.status === 'PAUSED'
@@ -899,7 +912,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             <span className="truncate">
               后台队列还有 <strong>{activeTasks.length}</strong> 个视频正在生成笔记（当前：
               {getTaskDisplayName(activeTasks[0])} ·{' '}
-              {(TASK_PROGRESS_MAP[activeTasks[0].status] || TASK_PROGRESS_MAP.PENDING).label}）
+              {videoStageInfo(activeTasks[0].status).label}）
             </span>
           </div>
           <button
@@ -955,6 +968,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     modelName={currentTask.formData?.model_name}
                     transcript={currentTask.transcript}
                     markdown={selectedContent}
+                    continuousPlay={continuousPlay}
+                    onToggleContinuousPlay={toggleContinuousPlay}
+                    autoPlay={continuousPlay}
+                    onVideoEnded={handleVideoEnded}
                     onAnswer={(question, answer) => {
                       addChatMessage(currentTask.id, {
                         role: 'user',
@@ -1056,7 +1073,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     title={currentTask?.audioMeta?.title || '思维导图'}
                   />
                 )}
-                {rightTab === 'transcript' && (
+                {rightTab === 'transcript' && isAdmin && (
                   <div className="h-full w-full p-2">
                     <TranscriptViewer />
                   </div>

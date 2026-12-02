@@ -327,3 +327,9 @@ cython_debug/
 # FFmpeg 构建文件（不应该提交到仓库）
 ffmpeg*/
 ffmpg*/
+
+# 运行时自动生成的鉴权签名密钥（切勿提交）
+/backend/auth_secret.key
+
+# 本地 CLI / 代理配置（含本机权限设置，不提交）
+.qwen/

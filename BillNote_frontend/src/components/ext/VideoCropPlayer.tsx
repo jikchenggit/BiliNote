@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Expand,
   Shrink,
+  Repeat,
 } from 'lucide-react'
 import { FrameCropOverlay } from '@/components/ext/FrameCropOverlay'
 import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent.tsx'
@@ -25,6 +26,10 @@ interface VideoCropPlayerProps {
   transcript?: Transcript
   markdown?: string
   onAnswer: (question: string, answer: string, previewB64: string) => void
+  continuousPlay?: boolean
+  onToggleContinuousPlay?: () => void
+  autoPlay?: boolean
+  onVideoEnded?: () => void
 }
 
 function resolvePlayableUrl(videoUrl?: string, platform?: string): string {
@@ -51,11 +56,17 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   transcript,
   markdown = '',
   onAnswer,
+  continuousPlay = false,
+  onToggleContinuousPlay,
+  autoPlay = false,
+  onVideoEnded,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const lastEmitRef = useRef<number>(0)
   const progressReportedRef = useRef(false)
+  const prevSrcRef = useRef<string | null>(null)
+  const prevAutoPlayRef = useRef<boolean | null>(null)
   const [localBlobUrl, setLocalBlobUrl] = useState('')
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [showMiniMap, setShowMiniMap] = useState(true)
@@ -134,6 +145,20 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
     }
   }, [localBlobUrl])
 
+  // 连播：开启后切换章节（src 变化）或刚打开连播时自动播放；首次挂载不自动播放，
+  // 避免浏览器无用户手势时拦截 autoplay 报错。
+  useEffect(() => {
+    const v = videoRef.current
+    const srcChanged = prevSrcRef.current !== null && prevSrcRef.current !== playableSrc
+    const autoPlayToggledOn = prevAutoPlayRef.current === false && autoPlay === true
+    prevSrcRef.current = playableSrc
+    prevAutoPlayRef.current = autoPlay
+    if (!v || !playableSrc) return
+    if (autoPlay && (srcChanged || autoPlayToggledOn)) {
+      v.play().catch(() => {})
+    }
+  }, [playableSrc, autoPlay])
+
   const getNearbySubtitle = (sec: number): string => {
     const segments = transcript?.segments
     if (!segments?.length) return ''
@@ -192,6 +217,26 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
             </button>
           )}
 
+          {onToggleContinuousPlay && (
+            <button
+              type="button"
+              onClick={onToggleContinuousPlay}
+              title={
+                continuousPlay
+                  ? '连播已开启：本章播放结束后自动跳到下一章继续播放'
+                  : '开启连播：本章播放结束后自动跳到下一章继续播放'
+              }
+              className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                continuousPlay
+                  ? 'border-emerald-500 bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <Repeat className="h-3.5 w-3.5" />
+              <span>{continuousPlay ? '连播开' : '连播'}</span>
+            </button>
+          )}
+
           <label className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700">
             <FolderOpen className="h-3.5 w-3.5" />
             <span>{playableSrc ? '切换本地视频' : '加载本地视频'}</span>
@@ -237,6 +282,9 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                   detail: { sec: v.currentTime, duration: v.duration || 0 },
                 }),
               )
+            }}
+            onEnded={() => {
+              if (continuousPlay) onVideoEnded?.()
             }}
             className="bilinote-fs-video min-h-0 w-full flex-1 object-contain"
           />

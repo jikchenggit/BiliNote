@@ -2,10 +2,11 @@ import os
 import platform
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel
 from typing import Optional
 from app.utils.response import ResponseWrapper as R
+from app.utils.auth_deps import require_admin_dep
 from app.utils.logger import get_logger
 from app.utils.path_helper import get_model_dir
 from app.utils.boot_info import BOOT_ID, BOOT_TIME_TEXT
@@ -28,7 +29,7 @@ class CookieUpdateRequest(BaseModel):
 
 
 @router.get("/get_downloader_cookie/{platform}")
-def get_cookie(platform: str):
+def get_cookie(platform: str, _user: dict = Depends(require_admin_dep)):
     cookie = cookie_manager.get(platform)
     if not cookie:
         return R.success(msg='未找到Cookies')
@@ -38,7 +39,7 @@ def get_cookie(platform: str):
 
 
 @router.post("/update_downloader_cookie")
-def update_cookie(data: CookieUpdateRequest):
+def update_cookie(data: CookieUpdateRequest, _user: dict = Depends(require_admin_dep)):
     cookie_manager.set(data.platform, data.cookie)
     return R.success(
 
@@ -61,7 +62,7 @@ WHISPER_MODEL_SIZES = ["tiny", "base", "small", "medium", "large-v3", "large-v3-
 
 
 @router.get("/transcriber_config")
-def get_transcriber_config():
+def get_transcriber_config(_user: dict = Depends(require_admin_dep)):
     from app.transcriber.transcriber_provider import MLX_WHISPER_AVAILABLE
     from app.transcriber.whisper_models import get_registry, BUILTIN_WHISPER_MODELS
 
@@ -84,7 +85,7 @@ class WhisperCustomModelRequest(BaseModel):
 
 
 @router.get("/whisper_models")
-def list_whisper_models():
+def list_whisper_models(_user: dict = Depends(require_admin_dep)):
     """列出内置 + 用户自定义的 whisper 模型映射。"""
     from app.transcriber.whisper_models import get_registry, BUILTIN_WHISPER_MODELS
     reg = get_registry()
@@ -92,7 +93,7 @@ def list_whisper_models():
 
 
 @router.post("/whisper_models")
-def add_whisper_model(data: WhisperCustomModelRequest):
+def add_whisper_model(data: WhisperCustomModelRequest, _user: dict = Depends(require_admin_dep)):
     """新增自定义 whisper 模型映射（名称 → HF repo_id 或本地路径）。"""
     from app.transcriber.whisper_models import get_registry
     try:
@@ -103,7 +104,7 @@ def add_whisper_model(data: WhisperCustomModelRequest):
 
 
 @router.delete("/whisper_models/{name}")
-def delete_whisper_model(name: str):
+def delete_whisper_model(name: str, _user: dict = Depends(require_admin_dep)):
     """删除自定义 whisper 模型映射（不会删除已下载的模型文件）。"""
     from app.transcriber.whisper_models import get_registry
     custom = get_registry().remove_custom_model(name)
@@ -111,7 +112,7 @@ def delete_whisper_model(name: str):
 
 
 @router.post("/transcriber_config")
-def update_transcriber_config(data: TranscriberConfigRequest):
+def update_transcriber_config(data: TranscriberConfigRequest, _user: dict = Depends(require_admin_dep)):
     config = transcriber_config_manager.update_config(
         transcriber_type=data.transcriber_type,
         whisper_model_size=data.whisper_model_size,
@@ -127,7 +128,7 @@ class ProxyConfigRequest(BaseModel):
 
 
 @router.get("/proxy_config")
-def get_proxy_config():
+def get_proxy_config(_user: dict = Depends(require_admin_dep)):
     from app.services.proxy_config_manager import ProxyConfigManager
     mgr = ProxyConfigManager()
     cfg = mgr.get_config()
@@ -139,7 +140,7 @@ def get_proxy_config():
 
 
 @router.post("/proxy_config")
-def update_proxy_config(data: ProxyConfigRequest):
+def update_proxy_config(data: ProxyConfigRequest, _user: dict = Depends(require_admin_dep)):
     from app.services.proxy_config_manager import ProxyConfigManager
     mgr = ProxyConfigManager()
     cfg = mgr.update_config(enabled=data.enabled, url=data.url)
@@ -208,7 +209,7 @@ def _check_mlx_whisper_model_exists(model_size: str) -> bool:
 
 
 @router.get("/transcriber_models_status")
-def get_transcriber_models_status():
+def get_transcriber_models_status(_user: dict = Depends(require_admin_dep)):
     """返回所有 whisper 模型的下载状态（含用户自定义模型）。"""
     from app.transcriber.whisper_models import get_registry
     statuses = []
@@ -370,7 +371,7 @@ def _do_download_mlx_whisper(model_size: str):
 
 
 @router.post("/transcriber_download")
-def download_transcriber_model(data: ModelDownloadRequest, background_tasks: BackgroundTasks):
+def download_transcriber_model(data: ModelDownloadRequest, background_tasks: BackgroundTasks, _user: dict = Depends(require_admin_dep)):
     """触发后台下载指定的 whisper 模型（fast-whisper 支持内置档位 + 自定义模型）。"""
     if data.transcriber_type == "mlx-whisper":
         # mlx 只认内置档位（mlx-community 的固定映射）
@@ -538,13 +539,13 @@ class StoragePathsRequest(BaseModel):
 
 
 @router.get("/storage_paths")
-async def get_storage_paths():
+async def get_storage_paths(_user: dict = Depends(require_admin_dep)):
     """查询视频、笔记、Wiki 知识库与截图的实际落盘路径与占用统计"""
     return R.success(data=storage_config_manager.get_status())
 
 
 @router.post("/storage_paths")
-async def update_storage_paths(req: StoragePathsRequest):
+async def update_storage_paths(req: StoragePathsRequest, _user: dict = Depends(require_admin_dep)):
     """更新视频、笔记、Wiki 知识库与截图的存储目录"""
     try:
         updates = {k: v for k, v in req.model_dump().items() if v is not None}
@@ -566,13 +567,13 @@ class AIRolesRequest(BaseModel):
 
 
 @router.get("/ai_roles")
-async def get_ai_roles():
+async def get_ai_roles(_user: dict = Depends(require_admin_dep)):
     """获取多模型角色分工配置（VLM 视觉问答 / Wiki 编译 / Wiki 对话）"""
     return R.success(data=ai_roles_manager.get_roles())
 
 
 @router.post("/ai_roles")
-async def update_ai_roles(req: AIRolesRequest):
+async def update_ai_roles(req: AIRolesRequest, _user: dict = Depends(require_admin_dep)):
     """保存多模型角色分工配置"""
     try:
         # `req.model_dump()` 返回的已经是嵌套 dict（vlm/compile/chat 各是一个 dict），

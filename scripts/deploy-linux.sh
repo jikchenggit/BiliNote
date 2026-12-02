@@ -453,6 +453,6 @@ echo "==========================================================================
 echo -e "${GREEN}BiliNote deployment complete!${NC}"
 echo "  Web URL:         http://<server-ip>:${APP_PORT}"
 echo "  Backend API:     http://127.0.0.1:${BACKEND_PORT}"
-echo "  Default Admin:   admin@bilinote.local / admin123 (change password on login!)"
+echo "  Admin account:   admin@bilinote.local (random initial password printed in backend logs; or set ADMIN_PASSWORD before first start)"
 echo "  Manage service:  sudo bash ${APP_DIR}/scripts/bilinote-ctl.sh status"
 echo "============================================================================="

@@ -24,6 +24,7 @@ import { useAuthStore } from '@/store/authStore'
 import { useNotificationStore } from '@/store/notificationStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 import { restartBackendService } from '@/services/system'
+import { videoStageInfo, wikiStageLabel } from '@/utils/taskProgress'
 
 export type CenterTaskKind = 'video' | 'wiki' | 'kb' | 'backup' | 'system'
 export type CenterTaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed' | 'cancelled'
@@ -245,6 +246,24 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     }
   }
 
+  const handleRetryWiki = async (task: CenterTaskItem) => {
+    try {
+      const res = await fetch(
+        `${apiBase}/api/ext/wiki/jobs/${encodeURIComponent(task.id)}/retry`,
+        {
+          method: 'POST',
+          headers: useAuthStore.getState().getAuthHeaders(),
+        },
+      )
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.detail || 'failed')
+      toast.success('已重新加入摄入队列')
+      fetchCenterTasks()
+    } catch (e: any) {
+      toast.error(e?.message || '重试失败')
+    }
+  }
+
   const handleDismiss = async (taskId: string) => {
     try {
       await fetch(`${apiBase}/api/tasks/center/${encodeURIComponent(taskId)}/dismiss`, {
@@ -454,6 +473,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                   {filteredTasks.map(task => {
                     const kindMeta = KIND_META[task.kind] || KIND_META.system
                     const statusMeta = STATUS_META[task.status] || STATUS_META.running
+                    const stageText =
+                      task.kind === 'wiki'
+                        ? wikiStageLabel(task.stage)
+                        : task.kind === 'video'
+                          ? videoStageInfo(task.stage).label
+                          : task.stage || ''
                     const KindIcon = kindMeta.icon
                     const pct = Math.max(0, Math.min(100, Math.round(task.progress || 0)))
                     const isFinished =
@@ -472,6 +497,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                       (task.status === 'running' ||
                         task.status === 'queued' ||
                         task.status === 'paused')
+                    const canRetry =
+                      isAdmin && task.kind === 'wiki' && task.status === 'failed'
 
                     return (
                       <div
@@ -531,9 +558,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         <div className="mt-2 flex items-center justify-between gap-2">
                           <p
                             className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
-                            title={task.message || task.stage || ''}
+                            title={task.message || stageText}
                           >
-                            {task.message || task.stage || (task.status === 'done' ? '处理完成' : '')}
+                            {task.message || stageText || (task.status === 'done' ? '处理完成' : '')}
                           </p>
 
                           <div className="flex shrink-0 items-center gap-1">
@@ -569,6 +596,18 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               >
                                 <Ban className="h-2.5 w-2.5" />
                                 取消
+                              </button>
+                            )}
+
+                            {canRetry && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryWiki(task)}
+                                title="按原参数重新摄入该课件"
+                                className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+                              >
+                                <RefreshCw className="h-2.5 w-2.5" />
+                                重试
                               </button>
                             )}
 

@@ -113,6 +113,8 @@ export const NOTE_FORMATS: Array<{ value: NoteFormat, label: string }> = [
 
 export interface Settings {
   backendUrl: string
+  // 管理员登录 token（web 端登录后复制），管理接口已强制鉴权
+  authToken: string
   providerId: string
   modelName: string
   quality: Quality

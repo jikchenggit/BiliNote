@@ -1,10 +1,12 @@
-from fastapi import APIRouter, BackgroundTasks
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends
+from pydantic import BaseModel, field_validator
 
 from app.services.chat_service import chat as chat_service
 from app.services.vector_store import VectorStoreManager
+from app.utils.auth_deps import require_admin_dep
 from app.utils.logger import get_logger
 from app.utils.response import ResponseWrapper as R
+from app.validators.task_id_validator import ensure_task_id, validate_task_id_field
 
 logger = get_logger(__name__)
 
@@ -16,6 +18,11 @@ _index_status: dict[str, str] = {}
 
 class IndexRequest(BaseModel):
     task_id: str
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
 
 
 class ChatMessage(BaseModel):
@@ -29,6 +36,11 @@ class AskRequest(BaseModel):
     history: list[ChatMessage] = []
     provider_id: str
     model_name: str
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, v):
+        return validate_task_id_field(v)
 
 
 def _do_index(task_id: str):
@@ -45,7 +57,7 @@ def _do_index(task_id: str):
 
 
 @router.post("/chat/index")
-def index_task(data: IndexRequest, background_tasks: BackgroundTasks):
+def index_task(data: IndexRequest, background_tasks: BackgroundTasks, _user: dict = Depends(require_admin_dep)):
     """触发后台索引，立即返回。"""
     if _index_status.get(data.task_id) == "indexing":
         return R.success(msg="正在索引中")
@@ -62,8 +74,9 @@ def index_task(data: IndexRequest, background_tasks: BackgroundTasks):
 
 
 @router.get("/chat/status")
-def chat_status(task_id: str):
+def chat_status(task_id: str, _user: dict = Depends(require_admin_dep)):
     """返回索引状态：idle / indexing / indexed / failed。"""
+    ensure_task_id(task_id)
     try:
         # 优先检查内存状态
         status = _index_status.get(task_id)
@@ -82,7 +95,7 @@ def chat_status(task_id: str):
 
 
 @router.post("/chat/ask")
-def ask_question(data: AskRequest):
+def ask_question(data: AskRequest, _user: dict = Depends(require_admin_dep)):
     """基于笔记内容的 RAG 问答。"""
     try:
         history = [{"role": m.role, "content": m.content} for m in data.history]

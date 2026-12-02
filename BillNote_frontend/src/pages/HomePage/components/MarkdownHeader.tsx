@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore, sortCourses, sortChapters } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
 
 interface VersionNote {
   ver_id: string
@@ -61,6 +62,7 @@ export function MarkdownHeader({
   const tasks = useTaskStore(state => state.tasks)
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const setCurrentTask = useTaskStore(state => state.setCurrentTask)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   const {
     courses,
@@ -252,7 +254,7 @@ export function MarkdownHeader({
             onClick={() => setRightTab('wiki')}
             variant="ghost"
             size="sm"
-            title="Obsidian 风格课程自演进知识库（支持双链跳转、随视频自动跟随、课件摄入与 Zip 导出）"
+            title="Obsidian 风格课程自演进知识库（支持双链跳转、随视频自动跟随、课件摄入、摄入台账与整库导出）"
             className={`h-7 px-2.5 text-xs ${rightTab === 'wiki' ? 'bg-card text-primary shadow-sm' : ''}`}
           >
             <BookOpen className="mr-1 h-3.5 w-3.5" />
@@ -277,15 +279,17 @@ export function MarkdownHeader({
           >
             <span>笔记正文</span>
           </Button>
-          <Button
-            onClick={() => setRightTab('transcript')}
-            variant="ghost"
-            size="sm"
-            title="查看视频语音转写逐字稿（点击任意片段直接跳转到对应视频时间点）"
-            className={`h-7 px-2.5 text-xs ${rightTab === 'transcript' ? 'bg-card text-primary shadow-sm' : ''}`}
-          >
-            <span>原文参照</span>
-          </Button>
+          {isAdmin && (
+            <Button
+              onClick={() => setRightTab('transcript')}
+              variant="ghost"
+              size="sm"
+              title="查看视频语音转写逐字稿（点击任意片段直接跳转到对应视频时间点，仅管理员可见）"
+              className={`h-7 px-2.5 text-xs ${rightTab === 'transcript' ? 'bg-card text-primary shadow-sm' : ''}`}
+            >
+              <span>原文参照</span>
+            </Button>
+          )}
           <Button
             onClick={() => setRightTab('comments')}
             variant="ghost"
