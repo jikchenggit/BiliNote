@@ -218,6 +218,8 @@ def test_restart_endpoint_saves_breakpoints(note_dir, monkeypatch):
     scheduled: list[tuple] = []
     monkeypatch.setattr(backup_router, "_perform_process_restart", lambda *a, **k: scheduled.append(a))
     monkeypatch.setattr(backup_router, "_restart_in_progress", False)
+    # 固定托管模式：否则测试结果取决于跑 pytest 的宿主环境（Windows 下 argv 无法还原会走 400 分支）
+    monkeypatch.setattr(backup_router, "_detect_restart_mode", lambda: "supervisor")
     monkeypatch.setattr(wiki_ext, "mark_interrupted_wiki_jobs_on_shutdown", lambda: 0)
 
     note_router._save_video_task_meta("t9", dict(_META))

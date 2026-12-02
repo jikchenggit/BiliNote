@@ -73,6 +73,6 @@
 - **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
 
 ## 构建、CI 与部署约定
-- **本地验证环境说明**：本机即部署机，已装 `pnpm`、`BillNote_frontend/node_modules` 与系统 Chrome，可直接 `pnpm build` 并用 playwright-core 驱动系统 Chrome 做无头 UI 验证；前端 dev server 跑在 3015（HMR 直连源码），后端原生进程跑在 8483（改后端代码后需重启进程才生效，重启请用户在自己终端操作）。`tsc -b` 存在约 187 个历史存量错误、**不是构建门禁**（build 脚本仅 `vite build`），判断新改动是否引入类型错误时按文件筛查。后端测试使用 `uv run --frozen`。
+- **本地验证环境说明**：本机未安装 `pnpm` 且无 `BillNote_frontend/node_modules`，前端构建在 CI 或目标服务器执行；后端测试使用 `uv run --frozen`。
 - **Docker 镜像源分离**：`Dockerfile.complete` 默认保留清华源方便国内本地构建；`.github/workflows/docker-build.yml` 通过 `build-args` 传入 `PIP_INDEX=https://pypi.org/simple` 与 `APT_MIRROR=deb.debian.org`（注意不要在 workflow 顶层 `env:` 中引用 `${{ secrets.* }}`）。
 - **GPU 部署文档**：`BiliNote部署笔记.md` 中的 GPU 容器启动命令统一采用 `docker-compose` 写法。

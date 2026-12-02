@@ -195,6 +195,7 @@ const NoteForm = () => {
   const courses = useCourseStore(state => state.courses)
   const activeCourseId = useCourseStore(state => state.activeCourseId)
   const setActiveCourse = useCourseStore(state => state.setActiveCourse)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
   const addCourse = useCourseStore(state => state.addCourse)
   const assignTaskToCourse = useCourseStore(state => state.assignTaskToCourse)
   const bindChapterPdf = useCourseStore(state => state.bindChapterPdf)
@@ -817,6 +818,25 @@ const NoteForm = () => {
     toast.success('已保存为默认参数')
   }
 
+  /** 切换归属课程：当前任务不属于目标课程时退出编辑态，
+   *  否则平台/视频输入被锁灰、主按钮误显示「重新生成」。 */
+  const handleSwitchCourse = (nextId: string) => {
+    setActiveCourse(nextId)
+    if (!currentTask?.id) return
+    const owner = taskCourseMap[currentTask.id] || courses[0]?.id
+    if (owner !== nextId) setCurrentTask(null)
+  }
+
+  /** 表单内新建课程：新课程没有任何章节，必须清空旧任务编辑态 */
+  const handleAddCourseInline = () => {
+    const name = newCourseName.trim()
+    if (!name) return
+    addCourse(name)
+    setNewCourseName('')
+    setAddingCourse(false)
+    setCurrentTask(null)
+  }
+
   const stagedSummary = useMemo(() => {
     const parts: string[] = []
     if (stagedVideos.length > 0) parts.push(`${stagedVideos.length} 视频`)
@@ -890,7 +910,7 @@ const NoteForm = () => {
             </div>
             <select
               value={activeCourseId}
-              onChange={e => setActiveCourse(e.target.value)}
+              onChange={e => handleSwitchCourse(e.target.value)}
               className="w-full rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500"
             >
               {courses.map(c => (
@@ -908,11 +928,7 @@ const NoteForm = () => {
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
-                      if (newCourseName.trim()) {
-                        addCourse(newCourseName.trim())
-                        setNewCourseName('')
-                        setAddingCourse(false)
-                      }
+                      handleAddCourseInline()
                     }
                   }}
                   placeholder="输入新课程名，如 K8s"
@@ -920,12 +936,7 @@ const NoteForm = () => {
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!newCourseName.trim()) return
-                    addCourse(newCourseName.trim())
-                    setNewCourseName('')
-                    setAddingCourse(false)
-                  }}
+                  onClick={handleAddCourseInline}
                   className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
                 >
                   创建

@@ -69,7 +69,6 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const assignTaskToCourse = useCourseStore(state => state.assignTaskToCourse)
   const setChapterSortMode = useCourseStore(state => state.setChapterSortMode)
   const reorderChapters = useCourseStore(state => state.reorderChapters)
-  const moveChapter = useCourseStore(state => state.moveChapter)
 
   // 兼容多课件 N:M 绑定表（由 courseStore 扩展提供），未水合时自动回退单绑定 chapterPdfMap
   const chapterPdfsMap = useCourseStore(
@@ -237,12 +236,14 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       input.value = ''
       if (!file) return
       try {
-        const courseKey = activeCourse.id || 'kcsm'
+        // 后端 /wiki/ingest 的 course 是 Form 字段且按课程名划目录，
+        // 必须传 name（与其余摄入入口一致），传 id 会落到错误课程目录。
+        const courseKey = activeCourse.name || 'kcsm'
         const fd = new FormData()
         fd.append('files', file)
         fd.append('course', courseKey)
         const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
-        const res = await fetch(`${base}/api/ext/wiki/ingest?course=${encodeURIComponent(courseKey)}`, {
+        const res = await fetch(`${base}/api/ext/wiki/ingest`, {
           method: 'POST',
           headers: useAuthStore.getState().getAuthHeaders(),
           body: fd,
@@ -306,16 +307,30 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
     reorderChapters(activeCourse.id, next)
   }
 
-  const handleDropChapter = (courseId: string, targetTaskId: string, orderedIds: string[]) => {
+  const handleDropChapter = (courseId: string, targetTaskId: string) => {
     if (!draggingChapter || draggingChapter.courseId !== courseId) return
-    const fromIdx = orderedIds.indexOf(draggingChapter.taskId)
-    const toIdx = orderedIds.indexOf(targetTaskId)
+    // 拖拽排序一律基于课程完整顺序写回，搜索过滤态下不丢未匹配章节的位置
+    const fromIdx = fullChapterIds.indexOf(draggingChapter.taskId)
+    const toIdx = fullChapterIds.indexOf(targetTaskId)
     if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return
-    const next = [...orderedIds]
+    const next = [...fullChapterIds]
     const [moved] = next.splice(fromIdx, 1)
     next.splice(toIdx, 0, moved)
     reorderChapters(courseId, next)
     setDraggingChapter(null)
+  }
+
+  /** 上移/下移一位：搜索态下与「上一个/下一个可见章节」交换，但写回完整顺序 */
+  const moveChapterVisible = (taskId: string, dir: 'up' | 'down') => {
+    const idx = chapterIds.indexOf(taskId)
+    const neighborId = dir === 'up' ? chapterIds[idx - 1] : chapterIds[idx + 1]
+    if (!neighborId) return
+    const rest = fullChapterIds.filter(id => id !== taskId)
+    const nIdx = rest.indexOf(neighborId)
+    if (nIdx < 0) return
+    const next = [...rest]
+    next.splice(dir === 'up' ? nIdx : nIdx + 1, 0, taskId)
+    reorderChapters(activeCourse.id, next)
   }
 
   const doneCount = useMemo(
@@ -442,7 +457,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                   onDrop={e => {
                     e.preventDefault()
                     e.stopPropagation()
-                    handleDropChapter(activeCourse.id, task.id, chapterIds)
+                    handleDropChapter(activeCourse.id, task.id)
                   }}
                   onDragEnd={() => setDraggingChapter(null)}
                   onClick={() => onSelect(task.id)}
@@ -616,7 +631,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           disabled={idx === 0}
                           onClick={e => {
                             e.stopPropagation()
-                            moveChapter(activeCourse.id, task.id, 'up', chapterIds)
+                            moveChapterVisible(task.id, 'up')
                           }}
                           className="h-7 w-7 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
                           title="上移一位"
@@ -630,7 +645,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           disabled={idx === chapters.length - 1}
                           onClick={e => {
                             e.stopPropagation()
-                            moveChapter(activeCourse.id, task.id, 'down', chapterIds)
+                            moveChapterVisible(task.id, 'down')
                           }}
                           className="h-7 w-7 p-0 text-slate-400 hover:text-slate-700 disabled:opacity-30"
                           title="下移一位"

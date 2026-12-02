@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthStore } from '@/store/authStore'
-import { useCourseStore } from '@/store/courseStore'
+import { useCourseStore, extractChapterName } from '@/store/courseStore'
+import { useTaskStore } from '@/store/taskStore'
 import toast from 'react-hot-toast'
 import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
@@ -128,6 +129,8 @@ interface IngestJob {
 interface LedgerItem {
   kind: 'courseware' | 'video-note'
   name: string
+  /** 视频笔记的稳定匹配键（「视频笔记-{章节标题}」），用于与本地章节对齐 */
+  match_key?: string
   status: string
   source_page: string
   error: string
@@ -298,6 +301,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const autoIngestToWiki = useCourseStore(state => state.autoIngestToWiki)
   const setAutoIngestToWiki = useCourseStore(state => state.setAutoIngestToWiki)
+  const courses = useCourseStore(state => state.courses)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const tasks = useTaskStore(state => state.tasks)
   const [autoFollow, setAutoFollow] = useState(true)
   const [followBanner, setFollowBanner] = useState('')
   const [showHelp, setShowHelp] = useState(false)
@@ -305,6 +311,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [ledger, setLedger] = useState<LedgerItem[]>([])
   const [ledgerLoading, setLedgerLoading] = useState(false)
   const [ledgerError, setLedgerError] = useState('')
+  const [exporting, setExporting] = useState(false)
   const [jobs, setJobs] = useState<IngestJob[]>([])
   const [dismissedJobIds, setDismissedJobIds] = useState<Record<string, boolean>>({})
   const lastAutoSwitchRef = useRef<{ slug: string; at: number; sec: number }>({
@@ -613,11 +620,47 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       // 有摄入任务刚完成时自动刷新 Wiki 目录与词条
       if (prevActiveCountRef.current > 0 && activeCount < prevActiveCountRef.current) {
         fetchOverview()
+        if (showLedger) fetchLedger()
       }
       prevActiveCountRef.current = activeCount
     } catch {
       // ignore
     }
+  }
+
+  /**
+   * 后端台账只覆盖「有课件 / 有队列 / 有溯源页」的来源；从未发起过摄入的
+   * 已完成视频笔记在这里补为 not_ingested 行，保证「哪些没摄入」也可见。
+   * 匹配键与后端 ingest-note 的标签一致：「视频笔记-{章节标题}」。
+   */
+  const mergePendingNotes = (items: LedgerItem[]): LedgerItem[] => {
+    const known = new Set(
+      items.filter(i => i.kind === 'video-note').map(i => (i.match_key || i.name).trim()),
+    )
+    const defaultCourseId = courses[0]?.id || 'kcsm'
+    const extra: LedgerItem[] = []
+    for (const t of tasks) {
+      if (t.status !== 'SUCCESS') continue
+      const cid = taskCourseMap[t.id]
+      const resolved = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
+      if (courses.find(c => c.id === resolved)?.name !== courseName) continue
+      const title = extractChapterName(t)
+      if (!title) continue
+      const key = `视频笔记-${title}`
+      if (known.has(key) || known.has(title)) continue
+      known.add(key)
+      extra.push({
+        kind: 'video-note',
+        name: title,
+        match_key: key,
+        status: 'not_ingested',
+        source_page: '',
+        error: '',
+        touched_pages: [],
+        updated: '',
+      })
+    }
+    return extra.length ? [...items, ...extra] : items
   }
 
   const fetchLedger = async () => {
@@ -626,12 +669,60 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     try {
       const res = await fetch(`/api/ext/wiki/ingest-ledger?${courseQs}`)
       const d = await res.json()
-      if (res.ok) setLedger(d.items || [])
+      if (res.ok) setLedger(mergePendingNotes(d.items || []))
       else setLedgerError(d.detail || res.statusText)
     } catch (e) {
       setLedgerError(e instanceof Error ? e.message : String(e))
     } finally {
       setLedgerLoading(false)
+    }
+  }
+
+  // 已完成章节集合变化（新笔记生成成功）且台账打开时，重新拉取补全 not_ingested 行
+  const successTaskKey = useMemo(
+    () => tasks.filter(t => t.status === 'SUCCESS').map(t => t.id).join(','),
+    [tasks],
+  )
+  useEffect(() => {
+    if (showLedger) fetchLedger()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [successTaskKey, showLedger])
+
+  /** 带管理员鉴权 Header 导出整个 Wiki（后端 export-zip 仅管理员，裸链接会 401） */
+  const handleExportWiki = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const res = await fetch(`/api/ext/wiki/export-zip?${courseQs}`, {
+        headers: getAuthHeaders(),
+      })
+      if (!res.ok) {
+        toast.error(
+          res.status === 401 || res.status === 403
+            ? '导出整个 Wiki 仅管理员可用，请先登录管理员账号'
+            : `导出失败 (${res.status})`,
+        )
+        return
+      }
+      const disp = res.headers.get('Content-Disposition') || ''
+      const mUtf8 = disp.match(/filename\*=UTF-8''([^;]+)/i)
+      const filename = mUtf8
+        ? decodeURIComponent(mUtf8[1])
+        : `${courseName}-Obsidian-Wiki.zip`
+      const blob = await res.blob()
+      const objUrl = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = objUrl
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(objUrl)
+      toast.success('已导出当前课程完整 Obsidian 知识包')
+    } catch {
+      toast.error('导出失败，请检查网络连接')
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -1558,16 +1649,21 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
               <span className="mx-0.5 h-4 w-px bg-slate-200" />
 
-              {/* 导出组 */}
-              <a
-                href={`/api/ext/wiki/export-zip?${courseQs}`}
-                download={`${courseName}-Obsidian-Wiki.zip`}
+              {/* 导出组：带鉴权 fetch 下载，后端 export-zip 仅管理员 */}
+              <button
+                type="button"
+                onClick={handleExportWiki}
+                disabled={exporting}
                 title="打包下载当前课程完整 Obsidian 知识包（index.md、log.md、全部词条与 raw 课件），仅管理员"
-                className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100"
+                className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
               >
-                <Download className="h-3.5 w-3.5" />
-                <span>导出整个 Wiki</span>
-              </a>
+                {exporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>{exporting ? '打包中…' : '导出整个 Wiki'}</span>
+              </button>
             </>
           )}
         </div>

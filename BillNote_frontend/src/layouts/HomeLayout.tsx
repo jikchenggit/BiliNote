@@ -70,17 +70,17 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const logout = useAuthStore(state => state.logout)
   const isAdmin = user?.role === 'admin'
 
-  const {
-    courses,
-    activeCourseId,
-    taskCourseMap,
-    courseSortMode,
-    addCourse,
-    removeCourse,
-    setActiveCourse,
-    setCourseSortMode,
-    moveCourse,
-  } = useCourseStore()
+  // 逐字段订阅：整店订阅会让任意课程状态（暂存/绑定/排序）变化都重渲染整个导航，
+  // 是左侧操作卡顿的根因之一。
+  const courses = useCourseStore(state => state.courses)
+  const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const courseSortMode = useCourseStore(state => state.courseSortMode)
+  const addCourse = useCourseStore(state => state.addCourse)
+  const removeCourse = useCourseStore(state => state.removeCourse)
+  const setActiveCourse = useCourseStore(state => state.setActiveCourse)
+  const setCourseSortMode = useCourseStore(state => state.setCourseSortMode)
+  const moveCourse = useCourseStore(state => state.moveCourse)
 
   const [creatingCourse, setCreatingCourse] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
@@ -138,6 +138,15 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     setCreatingCourse(false)
     setCurrentTask(null)
     setActiveDrawer('history')
+  }
+
+  // 选中课程：当前任务不属于目标课程时退出编辑态，避免表单残留
+  // 旧任务的「重新生成」按钮与锁灰的平台/视频输入。
+  const handleSelectCourse = (courseId: string) => {
+    setActiveCourse(courseId)
+    if (!currentTask?.id) return
+    const owner = taskCourseMap[currentTask.id] || courses[0]?.id
+    if (owner !== courseId) setCurrentTask(null)
   }
 
   // 课程条目下方的「新建章节」：先选中该课程再打开新建表单，
@@ -480,35 +489,35 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       role="button"
                       tabIndex={0}
                       onClick={() => {
-                        setActiveCourse(course.id)
+                        handleSelectCourse(course.id)
                         setActiveDrawer('history')
                         setHistoryCollapsed(false)
                       }}
                       onKeyDown={e => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
-                          setActiveCourse(course.id)
+                          handleSelectCourse(course.id)
                           setActiveDrawer('history')
                           setHistoryCollapsed(false)
                         }
                       }}
                       title={`${course.name}（共 ${chapters.length} 节章节）`}
-                      className={`group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs transition-colors select-none ${
+                      className={`group flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors select-none ${
                         isActiveCourse
                           ? 'bg-primary-light/80 font-medium text-primary'
                           : 'text-slate-600 hover:bg-accent hover:text-foreground'
                       }`}
                     >
                       <span
-                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md shadow-2xs ${badgeStyle}`}
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md shadow-2xs ${badgeStyle}`}
                       >
-                        <BookOpen className="h-3 w-3" />
+                        <BookOpen className="h-3.5 w-3.5" />
                       </span>
                       <span className="min-w-0 flex-1 truncate">{course.name}</span>
 
                       {/* 章节数量徽章（管理员悬停时让位给操作按钮） */}
                       <span
-                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           isActiveCourse
                             ? 'bg-primary/15 text-primary'
                             : 'bg-slate-100 text-slate-500'
@@ -530,9 +539,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                   moveCourse(course.id, 'up', sortedCourseIds)
                                 }}
                                 title="课程上移"
-                                className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
                               >
-                                <ArrowUp className="h-3 w-3" />
+                                <ArrowUp className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -542,9 +551,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                   moveCourse(course.id, 'down', sortedCourseIds)
                                 }}
                                 title="课程下移"
-                                className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
+                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 disabled:opacity-30"
                               >
-                                <ArrowDown className="h-3 w-3" />
+                                <ArrowDown className="h-3.5 w-3.5" />
                               </button>
                             </>
                           )}
@@ -556,9 +565,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                 ? '清空当前课程所有章节（管理员）'
                                 : '删除课程及下属章节（管理员）'
                             }
-                            className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
                           >
-                            <Trash2 className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       )}
@@ -570,13 +579,13 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         type="button"
                         onClick={() => handleCreateChapter(course.id)}
                         title={`在「${course.name}」下新建章节（支持单个链接/视频与批量导入）`}
-                        className={`ml-6 flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                        className={`ml-7 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
                           activeDrawer === 'form' && activeCourse?.id === course.id
                             ? 'bg-primary-light text-primary'
                             : 'text-slate-500 hover:bg-accent hover:text-primary'
                         }`}
                       >
-                        <FilePlus2 className="h-3 w-3 shrink-0" />
+                        <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">新建章节</span>
                       </button>
                     )}
@@ -591,22 +600,22 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     type="button"
                     onClick={() => setCreatingCourse(v => !v)}
                     title="新建一个课程"
-                    className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium transition-colors ${
+                    className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors ${
                       creatingCourse
                         ? 'bg-primary-light text-primary'
                         : 'text-slate-600 hover:bg-accent hover:text-primary'
                     }`}
                   >
-                    <Plus className="h-3 w-3 shrink-0" />
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">新建课程</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleCycleCourseSort}
                     title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
                   >
-                    <ArrowUpDown className="h-3 w-3" />
+                    <ArrowUpDown className="h-3.5 w-3.5" />
                   </button>
                 </div>
               )}
@@ -626,12 +635,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         setNewCourseName('')
                       }
                     }}
-                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] outline-none focus:border-blue-500"
+                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500"
                   />
                   <button
                     type="button"
                     onClick={handleCreateCourse}
-                    className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700"
+                    className="shrink-0 rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-700"
                   >
                     确定
                   </button>
@@ -651,7 +660,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         <button
                           type="button"
                           onClick={() => {
-                            setActiveCourse(course.id)
+                            handleSelectCourse(course.id)
                             setActiveDrawer('history')
                             setHistoryCollapsed(false)
                           }}

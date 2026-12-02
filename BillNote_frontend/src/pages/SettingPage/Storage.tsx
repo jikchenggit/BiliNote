@@ -23,6 +23,8 @@ import {
   CheckCircle2,
   XCircle,
   ShieldAlert,
+  HelpCircle,
+  ChevronDown,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -162,6 +164,85 @@ const SCOPE_OPTIONS: { value: BackupScope; label: string; desc: string }[] = [
     value: 'all',
     label: '配置 + 课程全部',
     desc: '完整全量快照，适合跨机迁移或灾备还原',
+  },
+]
+
+/** 区块帮助说明：折叠面板，逐条解释按钮语义与风险，默认收起不打扰操作 */
+const SectionHelp = ({ items }: { items: { term: string; desc: string }[] }) => {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
+      >
+        <span className="flex items-center gap-1.5">
+          <HelpCircle className="h-3.5 w-3.5 text-blue-500" />
+          帮助说明：本区各功能的用途与风险
+        </span>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <dl className="space-y-2.5 border-t border-slate-100 px-3 py-3">
+          {items.map(it => (
+            <div key={it.term}>
+              <dt className="text-xs font-semibold text-slate-700">{it.term}</dt>
+              <dd className="mt-0.5 text-[11px] leading-4 text-slate-500">{it.desc}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  )
+}
+
+/** 知识库管理区帮助文案 */
+const KB_HELP_ITEMS = [
+  {
+    term: '清空课程 Wiki',
+    desc: '仅删除所选课程的 wiki/ 词条、索引与日志并重建空目录；勾选「同时清空原始课件」才会连 raw/ 一起删。不影响视频、笔记与其他课程，操作不可撤销，建议先导出备份。',
+  },
+  {
+    term: '导出单课程 / 导出全部课程',
+    desc: '后台任务把课件、词条、笔记与视频打包为 .zip，完成后在进度条上点「下载压缩包」。可用于跨机迁移，或作为清空前的保底备份。',
+  },
+  {
+    term: '导入知识包 (.zip)',
+    desc: '上传本系统此前导出的知识库压缩包，后台做路径安全校验后合并进存储目录；同名文件以包内内容为准。',
+  },
+  {
+    term: '清空全部课程数据（高危）',
+    desc: '删除所有课程 Wiki、上传视频、笔记结果与截图并清空任务列表，保留模型供应商与账号配置。需输入确认词 CLEAR_ALL_KB，执行前务必先备份。',
+  },
+  {
+    term: '与「应用备份」的区别',
+    desc: '知识库导出只含课程知识资产；应用备份额外包含配置数据与前端课程编排状态（章节顺序、课件绑定、任务列表），还原后前端组织也能一并恢复。',
+  },
+]
+
+/** 备份 / 还原 / 初始化区帮助文案 */
+const BACKUP_HELP_ITEMS = [
+  {
+    term: '操作数据范围（三档）',
+    desc: '配置数据＝供应商 / AI 角色 / 存储路径 / 账号；课程数据＝全部课程 Wiki、课件、视频、笔记与章节关联；全部＝两者叠加的完整快照。备份、还原与初始化共用当前所选范围。',
+  },
+  {
+    term: '创建应用备份',
+    desc: '按所选范围打包 .zip 存到服务器，并随包保存前端课程编排状态；完成后可立即下载，或稍后从历史备份列表下载。',
+  },
+  {
+    term: '从备份包还原',
+    desc: '上传备份 .zip 后后台安全解压（防目录穿越），按上传时所选范围覆盖还原；完成后建议刷新页面加载还原后的配置与课程编排。',
+  },
+  {
+    term: '系统初始化（高危）',
+    desc: '把所选范围重置为出厂状态，并重新写入默认管理员与内置供应商配置；需输入确认词 INIT_SYSTEM。课程范围初始化会同步清空本地课程列表。',
+  },
+  {
+    term: '重启后端服务',
+    desc: '先落盘进行中 / 排队中任务的断点，再重启后端进程；启动后自动续跑未完成任务，不会丢进度。前端以服务 boot_id 变化判定重启完成。',
   },
 ]
 
@@ -957,9 +1038,10 @@ export default function StorageSettings() {
                   onClick={handleClearCourseWiki}
                   disabled={kbJob?.status === 'running'}
                   className="border-amber-300 text-amber-700 hover:bg-amber-50"
+                  title="删除所选课程的词条、索引与日志；勾选后连原始课件一并清理，不可撤销"
                 >
                   <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  清空当前课程 Wiki
+                  清空课程 Wiki
                 </Button>
               </div>
 
@@ -979,18 +1061,20 @@ export default function StorageSettings() {
                       variant="outline"
                       onClick={() => handleExportKb(targetCourseName)}
                       disabled={kbJob?.status === 'running'}
+                      title={`仅打包课程「${targetCourseName}」的课件、词条、笔记与视频`}
                     >
                       <Download className="mr-1.5 h-3.5 w-3.5" />
-                      导出「{targetCourseName}」
+                      导出单课程
                     </Button>
                     <Button
                       type="button"
                       size="sm"
                       onClick={() => handleExportKb()}
                       disabled={kbJob?.status === 'running'}
+                      title="打包全部课程的知识资产，适合跨机迁移或清空前保底"
                     >
                       <Download className="mr-1.5 h-3.5 w-3.5" />
-                      导出全部知识库
+                      导出全部课程
                     </Button>
                   </div>
                 </div>
@@ -1020,9 +1104,10 @@ export default function StorageSettings() {
                       variant="outline"
                       onClick={() => kbImportInputRef.current?.click()}
                       disabled={kbJob?.status === 'running'}
+                      title="上传本系统导出的知识库 .zip，后台安全解压并合并"
                     >
                       <Upload className="mr-1.5 h-3.5 w-3.5" />
-                      选择 .zip 导入知识库
+                      导入知识包 (.zip)
                     </Button>
                   </div>
                 </div>
@@ -1046,9 +1131,10 @@ export default function StorageSettings() {
                     variant="destructive"
                     onClick={() => setShowClearAllKbConfirm(v => !v)}
                     disabled={kbJob?.status === 'running'}
+                    title="高危：删除全部课程 Wiki、视频、笔记与截图，保留系统配置"
                   >
                     <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                    一键清空知识库
+                    清空全部课程数据
                   </Button>
                 </div>
 
@@ -1088,6 +1174,8 @@ export default function StorageSettings() {
               </div>
 
               {renderInlineJobProgress(kbJob)}
+
+              <SectionHelp items={KB_HELP_ITEMS} />
             </div>
           )}
         </section>
@@ -1146,86 +1234,134 @@ export default function StorageSettings() {
                 </div>
               </div>
 
-              {/* 操作按钮行 */}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleCreateBackup}
-                  disabled={backupJob?.status === 'running'}
-                >
-                  <Archive className="mr-1.5 h-3.5 w-3.5" />
-                  一键备份（{SCOPE_OPTIONS.find(o => o.value === scope)?.label}）
-                </Button>
+              {/* 操作卡片：每个功能独立卡片（名称 + 专业说明 + 操作按钮） */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-slate-200 bg-white p-3">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
+                      <Archive className="h-4 w-4 text-indigo-600" />
+                      创建应用备份
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      按所选范围打包 .zip 存至服务器，随包保存前端课程编排状态，可立即下载或稍后从历史列表取回。
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleCreateBackup}
+                    disabled={backupJob?.status === 'running'}
+                    title="打包当前所选范围的数据与前端课程编排状态"
+                  >
+                    <Archive className="mr-1.5 h-3.5 w-3.5" />
+                    创建备份（{SCOPE_OPTIONS.find(o => o.value === scope)?.label}）
+                  </Button>
+                </div>
 
-                <input
-                  ref={backupRestoreInputRef}
-                  type="file"
-                  accept=".zip"
-                  className="hidden"
-                  onChange={e => {
-                    const f = e.target.files?.[0]
-                    if (f) handleRestoreBackup(f)
-                    e.target.value = ''
-                  }}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => backupRestoreInputRef.current?.click()}
-                  disabled={backupJob?.status === 'running'}
-                >
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />
-                  上传备份并还原
-                </Button>
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-slate-200 bg-white p-3">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
+                      <Upload className="h-4 w-4 text-blue-600" />
+                      从备份包还原
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      上传备份 .zip，后台安全解压后按所选范围覆盖还原；完成后建议刷新页面加载还原结果。
+                    </p>
+                  </div>
+                  <input
+                    ref={backupRestoreInputRef}
+                    type="file"
+                    accept=".zip"
+                    className="hidden"
+                    onChange={e => {
+                      const f = e.target.files?.[0]
+                      if (f) handleRestoreBackup(f)
+                      e.target.value = ''
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => backupRestoreInputRef.current?.click()}
+                    disabled={backupJob?.status === 'running'}
+                    title="选择此前创建的备份 .zip 上传还原"
+                  >
+                    <Upload className="mr-1.5 h-3.5 w-3.5" />
+                    上传备份包并还原
+                  </Button>
+                </div>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setShowInitConfirm(v => !v)}
-                  disabled={backupJob?.status === 'running'}
-                  className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
-                >
-                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                  系统初始化
-                </Button>
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-red-200 bg-red-50/30 p-3">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-red-700">
+                      <RotateCcw className="h-4 w-4" />
+                      系统初始化
+                    </p>
+                    <p className="mt-0.5 text-xs text-red-600/80">
+                      将所选范围重置为出厂状态，并重写默认管理员与内置供应商配置；需输入确认词 INIT_SYSTEM。
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowInitConfirm(v => !v)}
+                    disabled={backupJob?.status === 'running'}
+                    className="border-red-200 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
+                    title="高危：按范围恢复出厂设置，二次确认后执行"
+                  >
+                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                    按范围恢复出厂设置
+                  </Button>
+                </div>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={restartingService}
-                  onClick={async () => {
-                    const ok = window.confirm(
-                      '确认重启后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行。',
-                    )
-                    if (!ok) return
-                    setRestartingService(true)
-                    const lid = toast.loading('已保存任务断点，正在重启后端服务...')
-                    try {
-                      const result = await restartBackendService(apiBase, useAuthStore.getState().getAuthHeaders())
-                      const saved = result.videoSaved + result.wikiSaved
-                      toast.success(
-                        saved > 0
-                          ? `后端服务已重启，已自动恢复 ${saved} 个未完成任务`
-                          : '后端服务已重启',
-                        { id: lid },
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-amber-200 bg-amber-50/30 p-3">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-amber-800">
+                      <RefreshCw className="h-4 w-4" />
+                      重启后端服务
+                    </p>
+                    <p className="mt-0.5 text-xs text-amber-700/80">
+                      先落盘进行中与排队中任务的断点再重启进程，启动后自动续跑未完成任务，不丢进度。
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={restartingService}
+                    onClick={async () => {
+                      const ok = window.confirm(
+                        '确认重启后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行。',
                       )
-                      window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
-                      fetchAll()
-                    } catch (e: any) {
-                      toast.error(e?.message || '重启服务失败，请稍后重试', { id: lid })
-                    } finally {
-                      setRestartingService(false)
-                    }
-                  }}
-                  className="border-amber-300 text-amber-700 hover:bg-amber-50"
-                >
-                  <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${restartingService ? 'animate-spin' : ''}`} />
-                  {restartingService ? '正在重启服务...' : '重启后端服务（含断点恢复）'}
-                </Button>
+                      if (!ok) return
+                      setRestartingService(true)
+                      const lid = toast.loading('已保存任务断点，正在重启后端服务...')
+                      try {
+                        const result = await restartBackendService(apiBase, useAuthStore.getState().getAuthHeaders())
+                        const saved = result.videoSaved + result.wikiSaved
+                        toast.success(
+                          saved > 0
+                            ? `后端服务已重启，已自动恢复 ${saved} 个未完成任务`
+                            : '后端服务已重启',
+                          { id: lid },
+                        )
+                        window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
+                        fetchAll()
+                      } catch (e: any) {
+                        toast.error(e?.message || '重启服务失败，请稍后重试', { id: lid })
+                      } finally {
+                        setRestartingService(false)
+                      }
+                    }}
+                    className="border-amber-300 bg-white text-amber-700 hover:bg-amber-50"
+                    title="保存断点后重启后端进程，未完成任务自动恢复"
+                  >
+                    <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${restartingService ? 'animate-spin' : ''}`} />
+                    {restartingService ? '正在重启服务...' : '重启服务（断点续跑）'}
+                  </Button>
+                </div>
               </div>
 
               {/* 系统初始化二次确认 */}
@@ -1276,6 +1412,8 @@ export default function StorageSettings() {
               )}
 
               {renderInlineJobProgress(backupJob)}
+
+              <SectionHelp items={BACKUP_HELP_ITEMS} />
 
               {/* 历史备份列表 */}
               <div className="rounded-lg border border-slate-200 bg-white p-3">
