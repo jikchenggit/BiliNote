@@ -533,6 +533,24 @@ def test_generate_note_rejects_missing_local_source(isolated_env, monkeypatch):
     assert "本地文件不存在" in body["msg"]
 
 
+def test_wiki_resume_reports_queued_until_worker_starts(isolated_env, monkeypatch):
+    """恢复端点不得抢写 compiling：worker 还在等并发名额时应显示排队，
+    避免「2 并发却看到 3 个进行中」的误导。"""
+    client = _build_client(monkeypatch, role="admin")
+    auth = {"Authorization": "Bearer tok"}
+    jid = wiki_ext._create_job("kcsm", "resume.pdf")
+    wiki_ext._update_job(jid, stage="paused", progress=30, message="已暂停摄入，点击「继续」恢复")
+    with wiki_ext._wiki_pause_cond:
+        wiki_ext._paused_wiki_jobs.add(jid)
+    monkeypatch.setattr(wiki_ext, "_submit_wiki_job_from_record", lambda rec: True)
+    res = client.post(f"/api/ext/wiki/jobs/{jid}/resume", headers=auth)
+    assert res.status_code == 200
+    assert res.json()["stage"] == "queued"
+    job = next(j for j in wiki_ext._ingest_jobs if j["id"] == jid)
+    assert job["stage"] == "queued"
+    assert jid not in wiki_ext._paused_wiki_jobs
+
+
 def test_dismiss_persists_across_restart(isolated_env, monkeypatch):
     """dismiss 落盘：重启（内存清空）后已清理的失败卡片不复活。"""
     client = _build_client(monkeypatch, role="admin")

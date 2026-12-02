@@ -1032,15 +1032,17 @@ def resume_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     with _wiki_pause_cond:
         _paused_wiki_jobs.discard(job_id)
         _wiki_pause_cond.notify_all()
-    if found["stage"] == "paused":
-        _update_job(job_id, stage="compiling", message="已恢复摄入，继续处理...")
+    # 不抢写 compiling/进行中：worker 可能还在等并发名额，抢写会让任务中心
+    # 出现「2 并发却看到 3 个进行中」的误导。保持排队态，
+    # 由 worker 真正拿到名额开跑后自行改写真实阶段。
+    _update_job(job_id, stage="queued", message="已恢复，等待空闲并发名额（最多 2 并发）...")
     _update_wiki_queue_stage(job_id, "queued")
     with _wiki_queue_lock:
         is_active = job_id in _active_wiki_jobs
         queued_rec = next((x for x in _load_wiki_queue() if x.get("id") == job_id), None)
     if not is_active and queued_rec is not None:
         _submit_wiki_job_from_record(queued_rec)
-    return {"job_id": job_id, "stage": "compiling"}
+    return {"job_id": job_id, "stage": "queued"}
 
 
 @router.post("/wiki/jobs/{job_id}/cancel")
