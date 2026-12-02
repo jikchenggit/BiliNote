@@ -648,7 +648,7 @@ const NoteForm = () => {
           provider_id: matchedModel.provider_id,
           task_id: '',
         }
-        const data = await generateNote(payload)
+        const data = await generateNote(payload, { silent: true })
         addPendingTask(data.task_id, payload.platform, payload)
         assignTaskToCourse(data.task_id, activeCourseId)
         removeStagedVideo(activeCourseId, vids[i].url)
@@ -687,7 +687,7 @@ const NoteForm = () => {
           provider_id: matchedModel.provider_id,
           task_id: '',
         }
-        const data = await generateNote(payload)
+        const data = await generateNote(payload, { silent: true })
         addPendingTask(data.task_id, payload.platform, payload)
         assignTaskToCourse(data.task_id, activeCourseId)
         createdVideos.push({ taskId: data.task_id, name: vids[i].name })

@@ -24,7 +24,7 @@ _jobs: dict[str, dict[str, Any]] = {}
 _dismissed_ids: set[str] = set()
 
 _VIDEO_STAGE_PROGRESS: dict[str, tuple[str, int, str]] = {
-    "PENDING": ("running", 5, "排队中"),
+    "PENDING": ("queued", 5, "排队中"),
     "PARSING": ("running", 15, "解析视频信息"),
     "DOWNLOADING": ("running", 30, "下载音视频"),
     "TRANSCRIBING": ("running", 55, "语音转写中"),
@@ -206,6 +206,8 @@ def _collect_wiki_tasks(dismissed: set[str]) -> list[dict[str, Any]]:
             status = "cancelled"
         elif stage == "paused":
             status = "paused"
+        elif stage == "queued":
+            status = "queued"
         else:
             status = "running"
 
@@ -244,18 +246,12 @@ def list_jobs(include_dismissed: bool = False) -> dict[str, Any]:
     wiki_items = _collect_wiki_tasks(dismissed)
 
     all_tasks = managed + wiki_items + video_items
-    # 运行中/暂停中排在前面，其余按更新时间倒序
-    all_tasks.sort(
-        key=lambda t: (
-            0 if t.get("status") in ("running", "paused") else 1,
-            str(t.get("updated_at") or ""),
-        ),
-        reverse=False,
-    )
-    # 同一优先级组内按 updated_at 倒序
-    active = [t for t in all_tasks if t.get("status") in ("running", "paused")]
-    finished = [t for t in all_tasks if t.get("status") not in ("running", "paused")]
+    # 活跃任务（running -> paused -> queued）排在前面，同优先级组内按 updated_at 倒序
+    _ACTIVE_PRIORITY = {"running": 0, "paused": 1, "queued": 2}
+    active = [t for t in all_tasks if t.get("status") in _ACTIVE_PRIORITY]
+    finished = [t for t in all_tasks if t.get("status") not in _ACTIVE_PRIORITY]
     active.sort(key=lambda t: str(t.get("updated_at") or ""), reverse=True)
+    active.sort(key=lambda t: _ACTIVE_PRIORITY.get(str(t.get("status")), 9))
     finished.sort(key=lambda t: str(t.get("updated_at") or ""), reverse=True)
     ordered = active + finished
 

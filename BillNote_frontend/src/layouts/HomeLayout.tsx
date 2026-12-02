@@ -474,25 +474,40 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 )
               })}
 
-              {/* 管理员快捷操作：新建课程 + 课程排序 */}
+              {/* 管理员快捷操作：新建章节（含单个/批量导入）+ 新建课程 + 课程排序 */}
               {isAdmin && (
-                <div className="mt-0.5 flex items-center gap-1 pt-0.5">
+                <div className="mt-1 flex flex-col gap-0.5 border-t border-border/60 pt-1">
                   <button
                     type="button"
-                    onClick={() => setCreatingCourse(v => !v)}
-                    className="flex flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-accent hover:text-primary"
+                    onClick={() => toggleDrawer('form')}
+                    title="新建章节（支持单个链接/视频与批量导入课程）"
+                    className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                      activeDrawer === 'form'
+                        ? 'bg-primary-light text-primary'
+                        : 'text-slate-600 hover:bg-accent hover:text-primary'
+                    }`}
                   >
-                    <Plus className="h-3 w-3" />
-                    <span>新建课程</span>
+                    <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>新建章节</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleCycleCourseSort}
-                    title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
-                  >
-                    <ArrowUpDown className="h-3 w-3" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setCreatingCourse(v => !v)}
+                      className="flex flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-accent hover:text-primary"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>新建课程</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCycleCourseSort}
+                      title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
+                    >
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -554,32 +569,27 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   </TooltipProvider>
                 )
               })}
+              {isAdmin && (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => toggleDrawer('form')}
+                        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                          activeDrawer === 'form'
+                            ? 'bg-primary-light text-primary ring-1 ring-primary/30'
+                            : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                        }`}
+                      >
+                        <FilePlus2 className="h-3.5 w-3.5" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">新建章节（单个/批量导入）</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
             </div>
-          )}
-
-          {isAdmin && (
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => toggleDrawer('form')}
-                    className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
-                      activeDrawer === 'form'
-                        ? 'bg-primary-light text-primary'
-                        : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                    }`}
-                  >
-                    {activeDrawer === 'form' && (
-                      <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
-                    )}
-                    <FilePlus2 className="h-[18px] w-[18px] shrink-0" />
-                    <span className={navCollapsed ? 'hidden' : ''}>新建章节</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right">新建章节 / 前端参数设置（管理员）</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
           )}
 
           {/* 管理分组 */}

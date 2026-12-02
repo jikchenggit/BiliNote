@@ -1,20 +1,23 @@
 import request from '@/utils/request'
 import toast from 'react-hot-toast'
 
-export const generateNote = async (data: {
-  video_url: string
-  platform: string
-  quality: string
-  model_name: string
-  provider_id: string
-  task_id?: string
-  format: Array<string>
-  style: string
-  extras?: string
-  video_understand?: boolean
-  video_interval?: number
-  grid_size: Array<number>
-}) => {
+export const generateNote = async (
+  data: {
+    video_url: string
+    platform: string
+    quality: string
+    model_name: string
+    provider_id: string
+    task_id?: string
+    format: Array<string>
+    style: string
+    extras?: string
+    video_understand?: boolean
+    video_interval?: number
+    grid_size: Array<number>
+  },
+  options?: { silent?: boolean },
+) => {
   try {
     console.log('generateNote', data)
     const response = await request.post('/generate_note', data)
@@ -25,7 +28,9 @@ export const generateNote = async (data: {
       }
       return null
     }
-    toast.success('笔记生成任务已提交！')
+    if (!options?.silent) {
+      toast.success('笔记生成任务已提交！')
+    }
 
     console.log('res', response)
     // 成功提示

@@ -818,3 +818,34 @@ def test_kb_clear_is_sync_without_task_center_job(isolated_env, monkeypatch):
     after_tasks = task_center.list_jobs()["tasks"]
     new_kb_jobs = [t for t in after_tasks if t["id"] not in before_ids and t["kind"] == "kb"]
     assert new_kb_jobs == []
+
+
+def test_task_center_queued_status_and_ordering(isolated_env, monkeypatch):
+    client = _build_client(monkeypatch, role="admin")
+    note_dir = isolated_env["note_dir"]
+
+    (note_dir / "vid_running.status.json").write_text(
+        json.dumps({"status": "SUMMARIZING", "message": "AI 总结笔记中"}),
+        encoding="utf-8",
+    )
+    (note_dir / "vid_queued.status.json").write_text(
+        json.dumps({"status": "PENDING", "message": "任务排队中"}),
+        encoding="utf-8",
+    )
+    wiki_running = wiki_ext._create_job("kcsm", "running_doc.pdf")
+    wiki_ext._update_job(wiki_running, stage="compiling", progress=40, message="正在编译")
+    wiki_queued = wiki_ext._create_job("kcsm", "queued_doc.pdf")
+
+    res = client.get("/api/tasks/center")
+    assert res.status_code == 200
+    tasks = res.json()["tasks"]
+    by_id = {t["id"]: t for t in tasks}
+
+    assert by_id["vid_running"]["status"] == "running"
+    assert by_id["vid_queued"]["status"] == "queued"
+    assert by_id[wiki_running]["status"] == "running"
+    assert by_id[wiki_queued]["status"] == "queued"
+
+    ids = [t["id"] for t in tasks]
+    assert ids.index("vid_running") < ids.index("vid_queued")
+    assert ids.index(wiki_running) < ids.index(wiki_queued)

@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   XCircle,
   Loader2,
+  Clock,
   Trash2,
   Video,
   BookOpen,
@@ -23,7 +24,7 @@ import { useNotificationStore } from '@/store/notificationStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 
 export type CenterTaskKind = 'video' | 'wiki' | 'kb' | 'backup' | 'system'
-export type CenterTaskStatus = 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
+export type CenterTaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed' | 'cancelled'
 
 export interface CenterTaskItem {
   id: string
@@ -67,6 +68,11 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
       label: '进行中',
       className: 'bg-blue-50 text-blue-700',
       barColor: 'bg-blue-500',
+    },
+    queued: {
+      label: '排队中',
+      className: 'bg-slate-100 text-slate-600',
+      barColor: 'bg-slate-400',
     },
     paused: {
       label: '已暂停',
@@ -142,7 +148,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         const count =
           typeof data?.active_count === 'number'
             ? data.active_count
-            : list.filter(t => t.status === 'running' || t.status === 'paused').length
+            : list.filter(
+                t => t.status === 'running' || t.status === 'queued' || t.status === 'paused',
+              ).length
         setActiveCount(count)
       } catch {
         // 静默忽略轮询网络抖动
@@ -415,11 +423,15 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     const canPauseResume =
                       isAdmin &&
                       (task.kind === 'video' || task.kind === 'wiki') &&
-                      (task.status === 'running' || task.status === 'paused')
+                      (task.status === 'running' ||
+                        task.status === 'queued' ||
+                        task.status === 'paused')
                     const canCancel =
                       isAdmin &&
                       task.kind === 'wiki' &&
-                      (task.status === 'running' || task.status === 'paused')
+                      (task.status === 'running' ||
+                        task.status === 'queued' ||
+                        task.status === 'paused')
 
                     return (
                       <div
@@ -446,6 +458,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 {task.status === 'running' && (
                                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
                                 )}
+                                {task.status === 'queued' && <Clock className="h-2.5 w-2.5" />}
                                 {task.status === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
                                 {task.status === 'failed' && <XCircle className="h-2.5 w-2.5" />}
                                 {statusMeta.label}
