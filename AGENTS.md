@@ -29,7 +29,7 @@
 ## AI 对话（右侧面板）
 - **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 3`，支持会话 `pinned` 置顶与时间分组）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 → v3 均使用纯函数迁移）。
 - **渲染**：与 Wiki 页共用 `components/markdown/WikiMarkdown`（H2 紫条、引用紫边、代码深底）；AI 正文字号 13px。
-- **反馈落库**：👍/👎 写 `chat_feedback` 表（`POST/GET/DELETE /api/ext/chat/feedback`），登录即可、不需要管理员；同一用户 + 同一消息 upsert 一条。
+- **反馈落库**：👍/👎 写 `chat_feedback` 表（`POST/GET/DELETE /api/ext/chat/feedback`），登录即可、不需要管理员；同一用户 + 同一消息 upsert 一条。`rating` 是字符串 `"up"` / `"down"`（pydantic pattern 校验），传数字会 422。
 - **问答只读**：回答不自动回写 Wiki；「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
 
 ## 课程编排、任务中心与数据管理约束
@@ -42,7 +42,7 @@
 - **统一策略：断点落盘 + 启动续跑**。所有长耗时任务在开跑前必须把「重跑所需的全部参数」写盘，进程被 `kill -9` / OOM / Ctrl-C 打断后由启动钩子捞回，不允许只把状态放内存。
 - **视频笔记断点**：`note_results/{task_id}.meta.json`（`note.py::_save_video_task_meta`）在投递线程池**之前**写入；成功保存笔记或任务终态时删除。`recover_unfinished_video_tasks()` 在 lifespan 启动时扫描：终态或已有 `{task_id}.json` → 清理 meta；`PAUSED` → 保持暂停；其余 → 重写 `PENDING` 并重新入队。
 - **幽灵任务收敛**：状态文件停在 `DOWNLOADING/TRANSCRIBING/...` 但**没有 meta** 的历史任务，启动时统一改成 `FAILED` 并提示「断点缺失，请重新发起」，避免任务中心永远显示「进行中」。
-- **课件 Wiki 队列**：`{WIKI_STORE_DIR}/_ingest_queue.json` 持久化 `ingest_staged` / `upload_courseware` / `ingest_current_note` 的摄入参数；成功、取消时移除条目，**失败保留记录（`stage=failed`）供 `POST /api/ext/wiki/jobs/{id}/retry`（管理员）按原参数重试**；停机时非终态条目重置为 `queued`（`paused` / `failed` 保留），启动时 `recover_unfinished_wiki_jobs()` 重新投递非终态条目（failed 恢复为可重试的失败任务，不自动续跑），`raw_path` 已不存在的记录直接丢弃。
+- **课件 Wiki 队列**：`{WIKI_STORE_DIR}/_ingest_queue.json` 持久化 `ingest_staged` / `upload_courseware` / `ingest_current_note` 的摄入参数；成功、取消时移除条目，**失败保留记录（`stage=failed`）供 `POST /api/ext/wiki/jobs/{id}/retry`（管理员）按原参数重试**；停机时非终态条目重置为 `queued`（`paused` / `failed` 保留），启动时 `recover_unfinished_wiki_jobs()` 重新投递非终态条目（failed 恢复为可重试的失败任务，不自动续跑），`raw_path` 已不存在的记录直接丢弃。**队列记录的状态字段是 `stage` 不是 `status`**；失败真因必须随队列落盘（`_update_wiki_queue_stage(..., error=str(e))`），恢复时回填到内存 job 的 `error`/`message`，retry 时清空 `error`——只写 stage 不写 error 会让任务中心跨重启后失败原因变空串。
 - **优雅停机**：`main.py::_shutdown_gracefully()` 顺序固定为「保存断点 → `task_serial_executor.shutdown(cancel_futures=True)` + `shutdown_wiki_ingest_executor()` → 启动停机看门狗」。看门狗在 `BILINOTE_SHUTDOWN_GRACE_SECONDS`（默认 3s）后 `os._exit(0)`，否则解释器会 `join` 卡在下载/转写里的非守护线程，表现为「Ctrl-C 杀不掉」。
 - **重启服务按钮**：`POST /api/admin/system/restart`（`require_admin_dep`）先同步落盘断点，再延迟 0.8s 结束进程。按托管方式分流——supervisord/Docker `os._exit(0)` 交给 `autorestart` / restart policy，systemd `os._exit(1)` 触发 `Restart=on-failure`，standalone 由 `_spawn_replacement()` 拉起替身进程；无法识别启动命令时返回 400 让用户手动重启，绝不静默退出。**禁止在此链路实例化 `NoteGenerator()`**。
 - **就绪判定用 boot_id**：`app/utils/boot_info.py` 每次进程启动生成 `BOOT_ID`，`GET /api/sys_health` 回传 `boot_id`。前端 `restartBackendService()` 必须轮询到 `boot_id` **发生变化**才算重启完成——旧进程退出前仍会正常应答 200，只看状态码会误判。
@@ -61,12 +61,16 @@
   `.github/workflows/backend-check.yml` 会用 3.10 跑 `compileall` 兜底，提交前本地可用 `uv run --python 3.10 --no-project python -m compileall -q app tests main.py` 自查。
 - **包管理使用 `uv`**：依赖统一维护在 `backend/pyproject.toml` 与 `backend/uv.lock`（保持 `"setuptools<81"` 以兼容 `ctranslate2` 的 `pkg_resources`），不要恢复 `requirements.txt`。
 - **轻量状态接口禁止实例化 `NoteGenerator()`**：暂停/恢复/状态写入等轻量接口必须直接读写 `{task_id}.status.json`，避免触发 `WhisperTranscriber` 重型模型加载。
-- **笔记链路日志与失败消息**：`app/services/note.py` 的 logger 必须用 `get_logger`（带 app.log 文件 handler）；原生 `logging.getLogger` 无 handler 时 INFO 丢弃、WARNING 只去 stderr，重启后真因日志丢失。`routers/note.py::_run_note_task_worker` 在 `generate()` 返回 None 时必须保留状态文件里服务层已写的真实错误，不得用「未生成有效笔记内容」覆盖；`universal_gpt._content_of` 对空正文显式报错。
+- **笔记链路日志与失败消息**：`app/services/note.py` 的 logger 必须用 `get_logger`（带 app.log 文件 handler）；原生 `logging.getLogger` 无 handler 时 INFO 丢弃、WARNING 只去 stderr，重启后真因日志丢失。`routers/note.py::_run_note_task_worker` 在 `generate()` 返回 None 时必须保留状态文件里服务层已写的真实错误，不得用「未生成有效笔记内容」覆盖；`universal_gpt._content_of` 对空正文显式报错；空转写（`chunks`/`partials` 均为空）与空分段合并也必须显式抛可读错误，不得让 `_merge_partials` 的 `current_partials[0]` 抛 `IndexError`。
+- **日志目录可隔离**：`app/utils/logger.py` 支持 `BILINOTE_LOG_DIR` 环境变量覆盖日志目录；服务器跑 pytest 时设 `BILINOTE_LOG_DIR=/tmp/bn_test_logs` 防止测试噪声污染生产 `app.log`。会 `importlib.reload(logger)` 的测试必须在 finally 里**恢复原 env 再 reload**，否则后续测试日志会写回生产目录。
+- **鉴权以数据库角色为准**：`auth_comments.get_current_user` 验签后用 token 里的 `uid` 回查 `auth_users` 的 `role`/`enabled`，token payload 里的 `role` 不被信任——给管理员 uid 签 `role=student` 的 token 依然是管理员。做学员越权测试必须走 `/api/auth/register` 注册真实学员账号（固定 student），不能伪造 payload。
+- **笔记 format 语义**：`VideoRequest` 的 `link`/`screenshot` 布尔只影响下载策略，笔记里的链接/截图替换由独立的 `format: list[str]`（含 `'link'`/`'screenshot'`）驱动；前端 local 平台禁用 link、screenshot 需开启视频理解。`style` 是 `str = None`，pydantic v2 下显式传 `null` 会 422（前端 zod nonempty 保证不传）。
 - **中文文件名响应头**：`FileResponse` / `StreamingResponse` 的 `Content-Disposition` 必须使用 RFC 5987 编码 `filename*=UTF-8''{quote(name)}`，避免 `latin-1` `UnicodeEncodeError`。
 - **内置供应商幂等初始化**：`seed_default_providers()` 按 `id` 增量补齐缺失的内置供应商，避免已有数据库升级后漏掉新厂商。
 - **GPU 检测兜底**：检测 CUDA 可用性时保留 `ctranslate2.get_cuda_device_count() > 0` 兜底，防止未装可选 `torch` 时误报不可用。
 
 ## 前端与浏览器防坑
+- **taskStore 存 IndexedDB 不是 localStorage**：`taskStore` 用 `idb-keyval` 持久化（DB `keyval-store` / store `keyval` / key `task-storage`），课程树与任务列表都在浏览器本地；`courseStore`/`chatStore`/`authStore` 才是 localStorage。换新浏览器 profile 看到空课程树≠服务器数据丢失；自动化注入任务种子要写 IndexedDB。
 - **通知归档**：`notificationStore`（`bilinote-notifications-storage`，version 2，改结构必须写 `migrate`）在全部已读后把消息整批移入 `archived`（上限 200 条），消息中心「归档」页可回查/单删/清空；dedupe 只针对未归档条目，任务重试后再次完成会重新通知。
 - **任务进度展示统一来源**：阶段→标签/百分比/配色映射集中在 `src/utils/taskProgress.ts`（`videoStageInfo` / `wikiStageLabel`），视频百分比必须与后端 `task_center._VIDEO_STAGE_PROGRESS` 同步修改；MarkdownViewer、后台任务中心、课件 Wiki 任务条一律从这里取值，不要在组件里再写私有映射。
 - **局域网 HTTP 剪贴板兜底**：在非 HTTPS 局域网地址（如 `http://192.168.x.x:3015`）下 `navigator.clipboard` 可能不可用，复制操作必须提供 `textarea + document.execCommand('copy')` 兜底。
@@ -77,6 +81,7 @@
 - **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
 
 ## 构建、CI 与部署约定
+- **Windows PowerShell 5.1 工具链防坑**：① `Get-Content -Raw` 读无 BOM UTF-8 文件按 GBK 解码，再 `Set-Content -Encoding UTF8` 写出会得到乱码文件（上传服务器直接 `SyntaxError`）——修改代码/脚本一律用编辑器文件工具，不要走 PS 文本管道；② 通过 SSH 助手执行远端命令时嵌套引号会被 PS 解析炸掉，含引号的 Python 一律写成脚本文件上传后执行；③ 语句分隔用 `;` 不用 `&&`。
 - **本地验证环境说明**：本机未安装 `pnpm` 且无 `BillNote_frontend/node_modules`，前端构建在 CI 或目标服务器执行；后端测试使用 `uv run --frozen`。
 - **Docker 镜像源分离**：`Dockerfile.complete` 默认保留清华源方便国内本地构建；`.github/workflows/docker-build.yml` 通过 `build-args` 传入 `PIP_INDEX=https://pypi.org/simple` 与 `APT_MIRROR=deb.debian.org`（注意不要在 workflow 顶层 `env:` 中引用 `${{ secrets.* }}`）。
 - **GPU 部署文档**：`BiliNote部署笔记.md` 中的 GPU 容器启动命令统一采用 `docker-compose` 写法。
