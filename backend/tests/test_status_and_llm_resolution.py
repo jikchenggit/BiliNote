@@ -233,14 +233,20 @@ def test_universal_gpt_merge_empty_partials_raises():
 def test_log_dir_env_override(tmp_path, monkeypatch):
     # 服务器跑 pytest 时用 BILINOTE_LOG_DIR 隔离测试日志噪声
     import importlib
+    import os
 
     from app.utils import logger as logger_mod
 
+    orig = os.getenv("BILINOTE_LOG_DIR")
     monkeypatch.setenv("BILINOTE_LOG_DIR", str(tmp_path / "logs"))
     reloaded = importlib.reload(logger_mod)
     try:
         assert reloaded.LOG_DIR == tmp_path / "logs"
         assert (tmp_path / "logs").exists()
     finally:
-        monkeypatch.delenv("BILINOTE_LOG_DIR")
+        # 恢复调用前的环境值再 reload，避免破坏外层（如服务器）的日志隔离
+        if orig is None:
+            monkeypatch.delenv("BILINOTE_LOG_DIR", raising=False)
+        else:
+            monkeypatch.setenv("BILINOTE_LOG_DIR", orig)
         importlib.reload(logger_mod)
