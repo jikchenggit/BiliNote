@@ -108,6 +108,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const [filter, setFilter] = useState<FilterKey>('all')
   const [loading, setLoading] = useState(false)
   const [restarting, setRestarting] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [bulkBusy, setBulkBusy] = useState(false)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const prevTaskStatusRef = useRef<Map<string, CenterTaskStatus>>(new Map())
   const initializedRef = useRef(false)
@@ -209,6 +211,86 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     }
     return tasks.filter(t => t.kind === filter)
   }, [tasks, filter])
+
+  // 可暂停/恢复的任务（管理员 + 视频/Wiki + 未终态），供多选与一键操作圈定范围
+  const isPausable = useCallback(
+    (t: CenterTaskItem) =>
+      isAdmin &&
+      (t.kind === 'video' || t.kind === 'wiki') &&
+      (t.status === 'running' || t.status === 'queued' || t.status === 'paused'),
+    [isAdmin],
+  )
+  const pausableTasks = useMemo(() => filteredTasks.filter(isPausable), [filteredTasks, isPausable])
+  const selectedTargets = useMemo(
+    () => pausableTasks.filter(t => selectedIds.has(t.id)),
+    [pausableTasks, selectedIds],
+  )
+  const allSelected = pausableTasks.length > 0 && selectedTargets.length === pausableTasks.length
+  const someSelected = selectedTargets.length > 0 && !allSelected
+
+  const toggleOne = (id: string) =>
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const toggleAll = () =>
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (pausableTasks.every(t => prev.has(t.id))) {
+        pausableTasks.forEach(t => next.delete(t.id))
+      } else {
+        pausableTasks.forEach(t => next.add(t.id))
+      }
+      return next
+    })
+
+  // 批量暂停/恢复：有勾选按勾选，否则一键作用于当前分类全部可操作任务。
+  // 逐条调用轻量状态接口：视频 pause_all_tasks 即使传 ids 也会扫描暂停全部
+  // 未完成任务，不能用于「仅暂停勾选」；Wiki 单条 pause/resume 无副作用。
+  const handleBulk = async (action: 'pause' | 'resume') => {
+    const scope = selectedTargets.length ? selectedTargets : pausableTasks
+    const targets = scope.filter(t =>
+      action === 'pause' ? t.status !== 'paused' : t.status === 'paused',
+    )
+    if (!targets.length) {
+      toast(action === 'pause' ? '没有可暂停的任务' : '没有已暂停的任务')
+      return
+    }
+    setBulkBusy(true)
+    try {
+      const results = await Promise.allSettled(
+        targets.map(async t => {
+          if (t.kind === 'video') {
+            return action === 'pause' ? pause_task(t.id) : resume_task(t.id)
+          }
+          const res = await fetch(
+            `${apiBase}/api/ext/wiki/jobs/${encodeURIComponent(t.id)}/${action}`,
+            { method: 'POST', headers: useAuthStore.getState().getAuthHeaders() },
+          )
+          if (!res.ok) {
+            const d = await res.json().catch(() => null)
+            throw new Error(d?.detail || '操作失败')
+          }
+          return res.json()
+        }),
+      )
+      const failed = results.filter(r => r.status === 'rejected').length
+      const ok = targets.length - failed
+      if (ok > 0) {
+        toast.success(
+          action === 'pause' ? `已暂停 ${ok} 个任务，停止消耗模型额度` : `已恢复 ${ok} 个任务`,
+        )
+      }
+      if (failed > 0) toast.error(`${failed} 个任务操作失败，请刷新后重试`)
+      setSelectedIds(new Set())
+      fetchCenterTasks()
+    } finally {
+      setBulkBusy(false)
+    }
+  }
 
   const handlePauseResume = async (task: CenterTaskItem) => {
     const isPaused = task.status === 'paused'
@@ -471,6 +553,54 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
               })}
             </div>
 
+            {/* 批量控制：多选 + 一键暂停/恢复，避免计费窗口内烧完模型额度 */}
+            {isAdmin && pausableTasks.length > 0 && (
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-2">
+                <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    ref={el => {
+                      if (el) el.indeterminate = someSelected
+                    }}
+                    onChange={toggleAll}
+                    className="h-3.5 w-3.5 accent-primary"
+                  />
+                  全选
+                </label>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulk('pause')}
+                  title="暂停当前分类全部未完成任务（或勾选任务），停止消耗模型额度"
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                >
+                  <Pause className="h-3 w-3" />
+                  {selectedTargets.length ? `暂停勾选 (${selectedTargets.length})` : '一键暂停'}
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulk('resume')}
+                  title="恢复当前分类全部已暂停任务（或勾选任务）"
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                >
+                  <Play className="h-3 w-3" />
+                  {selectedTargets.length ? `恢复勾选 (${selectedTargets.length})` : '一键恢复'}
+                </button>
+                {selectedTargets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    className="rounded-md px-1.5 py-1 text-[11px] text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    清除勾选
+                  </button>
+                )}
+                <span className="ml-auto text-[10px] text-slate-400">暂停即停额度消耗，可随时恢复</span>
+              </div>
+            )}
+
             {/* Task list */}
             <div className="flex-1 overflow-y-auto p-3">
               {filteredTasks.length === 0 ? (
@@ -516,6 +646,15 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs transition-colors hover:border-slate-300"
                       >
                         <div className="flex items-start justify-between gap-2">
+                          {canPauseResume && (
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.has(task.id)}
+                              onChange={() => toggleOne(task.id)}
+                              aria-label={`选择任务 ${task.title || task.id}`}
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
+                            />
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="mb-1 flex flex-wrap items-center gap-1.5">
                               <span
