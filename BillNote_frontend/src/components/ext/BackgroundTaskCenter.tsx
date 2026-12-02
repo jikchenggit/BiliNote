@@ -148,7 +148,17 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         for (const t of list) nextMap.set(t.id, t.status)
         prevTaskStatusRef.current = nextMap
 
-        setTasks(list)
+        // 锁定已见任务的相对位置：后端按 updated_at/状态组排序，进度刷新与
+        // 暂停/继续都会改变排序键，直接 setTasks 会让卡片跳来跳去。
+        // 这里只更新状态不重排，新任务按后端顺序插到最前。
+        setTasks(prev => {
+          if (!prev.length) return list
+          const pos = new Map(prev.map((t, i) => [t.id, i] as const))
+          const kept = list.filter(t => pos.has(t.id))
+          kept.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0))
+          const fresh = list.filter(t => !pos.has(t.id))
+          return [...fresh, ...kept]
+        })
         const count =
           typeof data?.active_count === 'number'
             ? data.active_count
