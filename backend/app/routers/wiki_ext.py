@@ -113,13 +113,17 @@ def _persist_wiki_queue_item(item: dict) -> None:
         _save_wiki_queue(items)
 
 
-def _update_wiki_queue_stage(job_id: str, stage: str) -> None:
+def _update_wiki_queue_stage(job_id: str, stage: str, error: Optional[str] = None) -> None:
     with _wiki_queue_lock:
         items = _load_wiki_queue()
         changed = False
         for x in items:
             if x.get("id") == job_id:
                 x["stage"] = stage
+                # 失败真因必须随队列落盘：重启恢复时内存 job 会重建，
+                # 只写 stage 不写 error 会让任务中心的失败原因变成空串。
+                if error is not None:
+                    x["error"] = error
                 changed = True
                 break
         if changed:
@@ -228,7 +232,12 @@ def recover_unfinished_wiki_jobs() -> int:
         is_failed = stage == "failed"
         if is_failed:
             recover_stage, recover_progress = "failed", 100
-            recover_message = "上次摄入失败，可点击「重试」重新摄入"
+            rec_err = str(rec.get("error") or "")
+            recover_message = (
+                f"上次摄入失败：{rec_err}"
+                if rec_err
+                else "上次摄入失败，可点击「重试」重新摄入"
+            )
         elif is_paused:
             recover_stage, recover_progress = "paused", 10
             recover_message = "已暂停摄入，点击「继续」恢复"
@@ -249,7 +258,7 @@ def recover_unfinished_wiki_jobs() -> int:
                         "progress": recover_progress,
                         "message": recover_message,
                         "touched_pages": [],
-                        "error": "",
+                        "error": str(rec.get("error") or ""),
                         "created_at": now,
                         "updated_at": now,
                     },
@@ -626,6 +635,7 @@ def bg_ingest_doc(
         return
     except Exception as e:
         if job_id:
+            logger.error(f"Wiki 摄入失败 job={job_id} 《{filename}》: {e}")
             _update_job(
                 job_id,
                 stage="failed",
@@ -633,8 +643,8 @@ def bg_ingest_doc(
                 message=f"摄入失败：{e}",
                 error=str(e),
             )
-            # 失败保留队列记录（含全部摄入参数），供「重试」按钮原样重新入队
-            _update_wiki_queue_stage(job_id, "failed")
+            # 失败保留队列记录（含全部摄入参数与真因），供「重试」按钮原样重新入队
+            _update_wiki_queue_stage(job_id, "failed", error=str(e))
         raise
     finally:
         if job_id:
@@ -996,7 +1006,7 @@ def retry_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     with _wiki_pause_cond:
         _paused_wiki_jobs.discard(job_id)
         _wiki_pause_cond.notify_all()
-    _update_wiki_queue_stage(job_id, "queued")
+    _update_wiki_queue_stage(job_id, "queued", error="")
     _update_job(
         job_id,
         stage="queued",

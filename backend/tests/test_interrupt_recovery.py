@@ -336,4 +336,37 @@ def test_wiki_worker_failure_keeps_queue_record(wiki_queue, tmp_path, monkeypatc
     assert "parse boom" in job["error"]
     saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
     assert [(x["id"], x["stage"]) for x in saved] == [("wf", "failed")]
+    # 真因必须随队列落盘，重启恢复后任务中心才看得到失败原因
+    assert "parse boom" in saved[0].get("error", "")
     assert "wf" not in wiki_ext._active_wiki_jobs
+
+
+def test_wiki_recovery_restores_failed_error(wiki_queue, tmp_path, monkeypatch):
+    """重启恢复失败任务时必须回填落盘的真因，不能重建出 error 空串。"""
+    raw = tmp_path / "course.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    items = [
+        {"id": "we", "filename": "e.pdf", "raw_path": str(raw), "course": "kcsm",
+         "stage": "failed", "error": "调用大模型失败：429 用量上限"},
+    ]
+    wiki_queue.write_text(json.dumps(items), encoding="utf-8")
+    monkeypatch.setattr(wiki_ext, "_submit_wiki_job_from_record", lambda rec: True)
+
+    assert wiki_ext.recover_unfinished_wiki_jobs() == 0
+    job = next(j for j in wiki_ext._ingest_jobs if j["id"] == "we")
+    assert job["error"] == "调用大模型失败：429 用量上限"
+    assert "429" in job["message"]
+
+
+def test_wiki_queue_stage_update_can_clear_error(wiki_queue):
+    wiki_ext._persist_wiki_queue_item(
+        {"id": "wc", "filename": "c.pdf", "course": "kcsm", "stage": "failed", "error": "old boom"}
+    )
+    wiki_ext._update_wiki_queue_stage("wc", "queued", error="")
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert saved[0]["stage"] == "queued"
+    assert saved[0]["error"] == ""
+    # 不传 error 时保留原值（停机同步等路径不应抹掉真因）
+    wiki_ext._update_wiki_queue_stage("wc", "failed")
+    saved = json.loads(wiki_queue.read_text(encoding="utf-8"))
+    assert saved[0]["error"] == ""
