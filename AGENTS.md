@@ -70,7 +70,7 @@
 - **GPU 检测兜底**：检测 CUDA 可用性时保留 `ctranslate2.get_cuda_device_count() > 0` 兜底，防止未装可选 `torch` 时误报不可用。
 
 ## 前端与浏览器防坑
-- **taskStore 存 IndexedDB 不是 localStorage**：`taskStore` 用 `idb-keyval` 持久化（DB `keyval-store` / store `keyval` / key `task-storage`），课程树与任务列表都在浏览器本地；`courseStore`/`chatStore`/`authStore` 才是 localStorage。换新浏览器 profile 看到空课程树≠服务器数据丢失；自动化注入任务种子要写 IndexedDB。
+- **taskStore 存 IndexedDB 不是 localStorage**：`taskStore` 用 `idb-keyval` 持久化（DB `keyval-store` / store `keyval` / key `task-storage`），课程树与任务列表都在浏览器本地；`courseStore`/`chatStore`/`authStore` 才是 localStorage。换新浏览器 profile 看到空课程树≠服务器数据丢失；自动化注入任务种子要写 IndexedDB，且 `createJSONStorage` 期望 **JSON 字符串**：`put(JSON.stringify(state), 'task-storage')`，直接 put 对象会水合失败表现为任务列表空态。
 - **通知归档**：`notificationStore`（`bilinote-notifications-storage`，version 2，改结构必须写 `migrate`）在全部已读后把消息整批移入 `archived`（上限 200 条），消息中心「归档」页可回查/单删/清空；dedupe 只针对未归档条目，任务重试后再次完成会重新通知。
 - **任务进度展示统一来源**：阶段→标签/百分比/配色映射集中在 `src/utils/taskProgress.ts`（`videoStageInfo` / `wikiStageLabel`），视频百分比必须与后端 `task_center._VIDEO_STAGE_PROGRESS` 同步修改；MarkdownViewer、后台任务中心、课件 Wiki 任务条一律从这里取值，不要在组件里再写私有映射。
 - **局域网 HTTP 剪贴板兜底**：在非 HTTPS 局域网地址（如 `http://192.168.x.x:3015`）下 `navigator.clipboard` 可能不可用，复制操作必须提供 `textarea + document.execCommand('copy')` 兜底。
@@ -79,6 +79,8 @@
 - **全屏视频叠加层**：不要使用 `controlsList="nofullscreen"`（Chrome 会显示置灰坏按钮）；改用 CSS 隐藏原生全屏图标并通过容器 `requestFullscreen()` 进入全屏，确保悬浮思维导图正常显示。
 - **设置以弹窗呈现**：`Index.tsx` 保持 `HomePage` 挂载，`/settings/*` 以居中弹窗覆盖显示并提供明确返回键，切换设置不打断底层视频播放与后台队列。
 - **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
+- **覆盖型浮层必须不透明背景**：叠在阅读区之上的侧栏/浮层（如 `KarpathyWikiTab` 非全屏目录侧栏）用 `bg-muted` / `bg-card` 等实色令牌；`bg-muted/40` 这类半透明色会让底层正文透出形成叠影，除非配套 `backdrop-blur`。
+- **前端「无新增报错」用基线对比**：`pnpm build` 只跑 `vite build`（不含 tsc）；仓库存量 tsc/eslint 错误较多（store/services 层 any/未用变量），验证改动是否引入新错误时用 `git worktree add --detach /tmp/bn_base <父提交>` + 软链 `node_modules`，两边各跑 `pnpm exec tsc -b` 与 `pnpm lint`，去掉行列号归一化后 `comm` 对比错误集合，不要只看绝对数。
 
 ## 构建、CI 与部署约定
 - **Windows PowerShell 5.1 工具链防坑**：① `Get-Content -Raw` 读无 BOM UTF-8 文件按 GBK 解码，再 `Set-Content -Encoding UTF8` 写出会得到乱码文件（上传服务器直接 `SyntaxError`）——修改代码/脚本一律用编辑器文件工具，不要走 PS 文本管道；② 通过 SSH 助手执行远端命令时嵌套引号会被 PS 解析炸掉，含引号的 Python 一律写成脚本文件上传后执行；③ 语句分隔用 `;` 不用 `&&`。
