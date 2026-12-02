@@ -1217,8 +1217,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         <aside
           className={
             isFull
-              ? 'flex w-60 shrink-0 flex-col border-r border-slate-200 bg-muted/40'
-              : 'absolute inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-slate-200 bg-muted/40 shadow-lg'
+              ? 'flex w-60 shrink-0 flex-col border-r border-slate-200 bg-muted'
+              : 'absolute inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-slate-200 bg-muted shadow-lg'
           }
         >
           <div className="flex items-center gap-1.5 border-b border-slate-200 p-2">
