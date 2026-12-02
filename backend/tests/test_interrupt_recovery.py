@@ -395,6 +395,68 @@ def test_wiki_recovery_restores_failed_error(wiki_queue, tmp_path, monkeypatch):
     assert "429" in job["message"]
 
 
+def test_wiki_pause_releases_concurrency_slot(wiki_queue, tmp_path, monkeypatch):
+    """暂停任务在检查点让出并发名额：其它任务立即能跑，恢复后从断点续跑。
+
+    旧实现暂停阻塞等待占着 2 并发线程池槽位，两个暂停任务就把池堵死，
+    恢复/排队任务永远拿不到线程（「继续后迟迟不开始」）。
+    """
+    import threading
+    import time
+    import types
+
+    raw = tmp_path / "course.pdf"
+    raw.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr(
+        wiki_ext._storage_mgr,
+        "get_raw_config",
+        lambda: {"wiki_store_dir": str(tmp_path / "ws")},
+    )
+    monkeypatch.setattr(wiki_ext, "parse_courseware", lambda path, progress=None: "text")
+    monkeypatch.setattr(wiki_ext, "_gateway", lambda *a, **k: (None, "stub-model"))
+    monkeypatch.setattr(wiki_ext, "load_schema", lambda store, course: "")
+    stub_result = types.SimpleNamespace(created=[], updated=[], skipped=False, reason="")
+    monkeypatch.setattr(wiki_ext.wiki_ingest, "ingest_source", lambda *a, **k: stub_result)
+    monkeypatch.setattr(wiki_ext.wiki_ingest, "finalize_ingest", lambda *a, **k: None)
+
+    ja = wiki_ext._create_job("kcsm", "a.pdf")
+    jb = wiki_ext._create_job("kcsm", "b.pdf")
+    with wiki_ext._wiki_pause_cond:
+        wiki_ext._paused_wiki_jobs.add(ja)
+    ta = threading.Thread(
+        target=wiki_ext.bg_ingest_doc,
+        kwargs={"filename": "a.pdf", "course": "kcsm", "job_id": ja, "raw_path": raw},
+        daemon=True,
+    )
+    ta.start()
+    job_a = None
+    for _ in range(100):
+        job_a = next(j for j in wiki_ext._ingest_jobs if j["id"] == ja)
+        if job_a["stage"] == "paused":
+            break
+        time.sleep(0.05)
+    assert job_a["stage"] == "paused", "A 应进入暂停等待"
+
+    # B 在 A 暂停期间必须能跑完：若名额被 A 占着，B 会永远饿死
+    tb = threading.Thread(
+        target=wiki_ext.bg_ingest_doc,
+        kwargs={"filename": "b.pdf", "course": "kcsm", "job_id": jb, "raw_path": raw},
+        daemon=True,
+    )
+    tb.start()
+    tb.join(timeout=5)
+    assert not tb.is_alive(), "暂停任务占用并发名额，其它任务被饿死"
+    assert next(j for j in wiki_ext._ingest_jobs if j["id"] == jb)["stage"] == "done"
+
+    # 恢复 A：从断点续跑并完成
+    with wiki_ext._wiki_pause_cond:
+        wiki_ext._paused_wiki_jobs.discard(ja)
+        wiki_ext._wiki_pause_cond.notify_all()
+    ta.join(timeout=5)
+    assert not ta.is_alive(), "恢复后 A 应续跑完成"
+    assert next(j for j in wiki_ext._ingest_jobs if j["id"] == ja)["stage"] == "done"
+
+
 def test_wiki_queue_stage_update_can_clear_error(wiki_queue):
     wiki_ext._persist_wiki_queue_item(
         {"id": "wc", "filename": "c.pdf", "course": "kcsm", "stage": "failed", "error": "old boom"}

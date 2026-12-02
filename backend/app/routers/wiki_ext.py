@@ -82,10 +82,15 @@ _wiki_pause_cond = threading.Condition()
 _active_wiki_jobs: set[str] = set()
 _wiki_queue_lock = threading.Lock()
 
-# 课件 Wiki 全局并行摄入线程池（默认最多同时摄入 2 份课件，防止大模型限流）
+# 课件 Wiki 全局并行摄入线程池（默认最多同时摄入 2 份课件，防止大模型限流）。
+# 并发名额由 _wiki_work_sem 控制；线程池槽位只提供「等待席」：暂停任务在检查点
+# 阻塞等待时各占一个线程，若池里只有 2 个槽，暂停任务会把池堵死，
+# 恢复/排队任务永远拿不到线程（表现为「继续后迟迟不开始」）。
+# 线程懒创建，空闲等待线程开销极小，槽位上限与任务台账上限 200 对齐。
 _WIKI_INGEST_MAX_WORKERS = max(1, int(os.getenv("WIKI_INGEST_MAX_WORKERS", "2")))
+_wiki_work_sem = threading.Semaphore(_WIKI_INGEST_MAX_WORKERS)
 _wiki_ingest_executor = ThreadPoolExecutor(
-    max_workers=_WIKI_INGEST_MAX_WORKERS,
+    max_workers=max(200, _WIKI_INGEST_MAX_WORKERS),
     thread_name_prefix="wiki-ingest",
 )
 
@@ -356,7 +361,30 @@ def require_admin_dep(authorization: Optional[str] = Header(default=None)) -> di
     return require_admin(get_current_user(authorization))
 
 
-def _wait_if_wiki_paused(job_id: Optional[str], resume_stage: str, resume_progress: int, resume_message: str) -> None:
+class _WikiWorkSlot:
+    """摄入并发名额持有者：暂停等待期间必须释放名额，
+    否则暂停任务占着 2 并发额度，其余任务（含已恢复的）全部饿死。"""
+
+    def __init__(self) -> None:
+        self.held = False
+
+    def acquire(self) -> None:
+        _wiki_work_sem.acquire()
+        self.held = True
+
+    def release(self) -> None:
+        if self.held:
+            _wiki_work_sem.release()
+            self.held = False
+
+
+def _wait_if_wiki_paused(
+    job_id: Optional[str],
+    resume_stage: str,
+    resume_progress: int,
+    resume_message: str,
+    slot: Optional[_WikiWorkSlot] = None,
+) -> None:
     if not job_id:
         return
     was_paused = False
@@ -368,11 +396,16 @@ def _wait_if_wiki_paused(job_id: Optional[str], resume_stage: str, resume_progre
                 raise _WikiJobCancelled()
             if not was_paused:
                 was_paused = True
+                # 暂停等待不占并发名额：让出额度给其它任务跑
+                if slot is not None:
+                    slot.release()
                 _update_job(job_id, stage="paused", message="已暂停摄入，点击「继续」恢复")
             _wiki_pause_cond.wait(timeout=1.0)
         if job_id in _cancelled_wiki_jobs:
             raise _WikiJobCancelled()
     if was_paused:
+        if slot is not None:
+            slot.acquire()
         _update_job(job_id, stage=resume_stage, progress=resume_progress, message=resume_message)
 
 
@@ -585,12 +618,14 @@ def bg_ingest_doc(
     if job_id:
         with _wiki_queue_lock:
             _active_wiki_jobs.add(job_id)
+    slot = _WikiWorkSlot()
     try:
+        slot.acquire()
         paths = _wiki_paths(course)
         store = paths.store
 
         if not text and raw_path is not None:
-            _wait_if_wiki_paused(job_id, "parsing", 20, f"正在解析课件《{filename}》...")
+            _wait_if_wiki_paused(job_id, "parsing", 20, f"正在解析课件《{filename}》...", slot=slot)
             if job_id:
                 _update_job(job_id, stage="parsing", progress=20, message=f"正在解析课件《{filename}》...")
 
@@ -600,7 +635,7 @@ def bg_ingest_doc(
 
             text = parse_courseware(raw_path, progress=_parse_progress)
 
-        _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...")
+        _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...", slot=slot)
         if job_id:
             _update_job(job_id, stage="compiling", progress=40, message=f"正在调用大模型编译《{filename}》...")
 
@@ -624,7 +659,7 @@ def bg_ingest_doc(
                 progress=progress,
                 message=message,
             )
-            _wait_if_wiki_paused(job_id, stage_map.get(stage, "compiling"), progress, message)
+            _wait_if_wiki_paused(job_id, stage_map.get(stage, "compiling"), progress, message, slot=slot)
 
         def _should_continue() -> bool:
             return job_id is None or job_id not in _cancelled_wiki_jobs
@@ -647,7 +682,7 @@ def bg_ingest_doc(
             force=force,
             write_lock=course_lock,
         )
-        _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...")
+        _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...", slot=slot)
         if job_id:
             _update_job(job_id, stage="organizing", progress=80, message="正在整理 index.md 与 log.md...")
         with course_lock:
@@ -693,6 +728,7 @@ def bg_ingest_doc(
             _update_wiki_queue_stage(job_id, "failed", error=str(e))
         raise
     finally:
+        slot.release()
         if job_id:
             with _wiki_queue_lock:
                 _active_wiki_jobs.discard(job_id)
