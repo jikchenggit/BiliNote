@@ -16,6 +16,8 @@ import {
   ArrowDown,
   ArrowUpDown,
   Trash2,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -81,6 +83,27 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
   const [creatingCourse, setCreatingCourse] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
+
+  // 「课程与章节」下的课程分组默认展开；折叠状态记忆到 localStorage，
+  // 支持点右侧箭头或双击菜单项收起，课程多的时候不用一直往下滚。
+  const [courseGroupCollapsed, setCourseGroupCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('bilinote-nav-course-group-collapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const applyCourseGroupCollapsed = (next: boolean) => {
+    setCourseGroupCollapsed(next)
+    try {
+      localStorage.setItem('bilinote-nav-course-group-collapsed', next ? '1' : '0')
+    } catch {
+      // ignore
+    }
+  }
+
+  // 单击 / 双击互斥：单击延迟一小段时间再执行，若期间来了第二次点击就按双击处理（折叠分组）。
+  const courseNavClickTimerRef = useRef<number | null>(null)
 
   const defaultCourseId = courses[0]?.id || 'kcsm'
   const sortedCourses = useMemo(
@@ -264,6 +287,22 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     setActiveDrawer(prev => (prev === drawer ? 'none' : drawer))
   }
 
+  // 「课程与章节」菜单：单击开/关右侧抽屉，双击折叠下方课程分组。
+  // 用 200ms 定时器区分单双击，避免双击时抽屉被打开又立刻关掉造成的闪动。
+  const handleCourseNavClick = () => {
+    if (courseNavClickTimerRef.current !== null) {
+      window.clearTimeout(courseNavClickTimerRef.current)
+      courseNavClickTimerRef.current = null
+      // 已折叠时双击则展开，保证这个手势不会变成「死操作」
+      applyCourseGroupCollapsed(!courseGroupCollapsed)
+      return
+    }
+    courseNavClickTimerRef.current = window.setTimeout(() => {
+      courseNavClickTimerRef.current = null
+      toggleDrawer('history')
+    }, 200)
+  }
+
   // 章节列表抽屉折叠状态（持久化到 localStorage）
   const [historyCollapsed, setHistoryCollapsed] = useState<boolean>(() => {
     try {
@@ -355,10 +394,8 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => toggleDrawer('history')}
-                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                <div
+                  className={`group relative flex w-full items-center rounded-lg transition-colors ${
                     activeDrawer === 'history'
                       ? 'bg-primary-light text-primary'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -367,16 +404,41 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   {activeDrawer === 'history' && (
                     <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
                   )}
-                  <Library className="h-[18px] w-[18px] shrink-0" />
-                  <span className={navCollapsed ? 'hidden' : ''}>课程与章节</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleCourseNavClick}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium"
+                  >
+                    <Library className="h-[18px] w-[18px] shrink-0" />
+                    <span className={`truncate ${navCollapsed ? 'hidden' : ''}`}>课程与章节</span>
+                  </button>
+                  {!navCollapsed && (
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation()
+                        applyCourseGroupCollapsed(!courseGroupCollapsed)
+                      }}
+                      title={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组（双击菜单项也可折叠）'}
+                      aria-label={courseGroupCollapsed ? '展开课程分组' : '折叠课程分组'}
+                      aria-expanded={!courseGroupCollapsed}
+                      className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-black/5 hover:text-foreground"
+                    >
+                      {courseGroupCollapsed ? (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </TooltipTrigger>
-              <TooltipContent side="right">课程与章节列表</TooltipContent>
+              <TooltipContent side="right">课程与章节列表（双击折叠分组）</TooltipContent>
             </Tooltip>
           </TooltipProvider>
 
-          {/* 嵌套在「课程与章节」下方的顶级课程目录 */}
-          {!navCollapsed ? (
+          {/* 嵌套在「课程与章节」下方的顶级课程目录（可折叠） */}
+          {!navCollapsed && !courseGroupCollapsed ? (
             <div className="mb-1 ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-border/80 pl-2">
               {sortedCourses.map((course, idx) => {
                 const chapters = tasksByCourse[course.id] || []
@@ -474,40 +536,43 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 )
               })}
 
-              {/* 管理员快捷操作：新建章节（含单个/批量导入）+ 新建课程 + 课程排序 */}
+              {/* 管理员快捷操作：新建章节（含单个/批量导入）+ 新建课程 并排一行 + 课程排序 */}
               {isAdmin && (
-                <div className="mt-1 flex flex-col gap-0.5 border-t border-border/60 pt-1">
+                <div className="mt-1 flex items-center gap-1 border-t border-border/60 pt-1">
                   <button
                     type="button"
                     onClick={() => toggleDrawer('form')}
                     title="新建章节（支持单个链接/视频与批量导入课程）"
-                    className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                    className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium transition-colors ${
                       activeDrawer === 'form'
                         ? 'bg-primary-light text-primary'
                         : 'text-slate-600 hover:bg-accent hover:text-primary'
                     }`}
                   >
-                    <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
-                    <span>新建章节</span>
+                    <FilePlus2 className="h-3 w-3 shrink-0" />
+                    <span className="truncate">新建章节</span>
                   </button>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setCreatingCourse(v => !v)}
-                      className="flex flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-accent hover:text-primary"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>新建课程</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCycleCourseSort}
-                      title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
-                    >
-                      <ArrowUpDown className="h-3 w-3" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCreatingCourse(v => !v)}
+                    title="在当前课程列表里新建一个课程"
+                    className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium transition-colors ${
+                      creatingCourse
+                        ? 'bg-primary-light text-primary'
+                        : 'text-slate-600 hover:bg-accent hover:text-primary'
+                    }`}
+                  >
+                    <Plus className="h-3 w-3 shrink-0" />
+                    <span className="truncate">新建课程</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCycleCourseSort}
+                    title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700"
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
                 </div>
               )}
 
@@ -538,7 +603,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 </div>
               )}
             </div>
-          ) : (
+          ) : navCollapsed ? (
             <div className="my-0.5 flex flex-col items-center gap-1">
               {sortedCourses.map((course, idx) => {
                 const chapters = tasksByCourse[course.id] || []
@@ -590,7 +655,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 </TooltipProvider>
               )}
             </div>
-          )}
+          ) : null}
 
           {/* 管理分组 */}
           {isAdmin && (
