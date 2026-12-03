@@ -793,10 +793,14 @@ def build_contradiction_content(
 
 
 def contradiction_file_name(claim: str, date: str) -> str:
-    """矛盾记录文件名：主张 slug + 日期（同名已存在时不覆盖，幂等）。"""
-    from .slug import compute_slug
+    """矛盾记录文件名：主张 slug + 日期（同名已存在时不覆盖，幂等）。
 
-    base = compute_slug(claim) or "contradiction"
+    主张是 LLM 输出的整句冲突描述，可能上百字（中文 UTF-8 每字 3 字节），
+    不截断会超 Linux 255 字节文件名上限（Errno 36）导致整次摄入失败。
+    """
+    from .slug import clamp_slug_bytes, compute_slug
+
+    base = clamp_slug_bytes(compute_slug(claim) or "contradiction")
     return f"{base}-{date}.md"
 
 

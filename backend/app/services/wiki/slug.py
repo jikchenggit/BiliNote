@@ -30,6 +30,22 @@ _ALIAS_FOLD = {
     "Ç": "ç",
 }
 
+# Linux 单个文件名分量上限 255 字节（NAME_MAX）；中文 UTF-8 每字 3 字节，
+# LLM 输出的长主张/长标题直接做文件名会超上限（OSError Errno 36）。
+# 留足日期后缀 / 冲突后缀 / .md 的余量，slug 本体统一截到 180 字节。
+MAX_SLUG_BYTES = 180
+
+
+def clamp_slug_bytes(slug: str, max_bytes: int = MAX_SLUG_BYTES) -> str:
+    """按 UTF-8 字节数截断 slug（字符边界安全，去掉尾部连字符，保非空）。"""
+    raw = (slug or "").encode("utf-8")
+    if not raw:
+        return "untitled"
+    if len(raw) <= max_bytes:
+        return slug
+    cut = raw[:max_bytes].decode("utf-8", errors="ignore").rstrip("-")
+    return cut or "untitled"
+
 
 def compute_slug(text: str, preserve_case: bool = False) -> str:
     """把任意标题转换为 Obsidian 友好的文件名主干。"""
@@ -100,7 +116,7 @@ def filter_redundant_aliases(
 def unique_slug(base: str, taken: Iterable[str]) -> str:
     """同名文件冲突时追加 `-2`、`-3`…，保持可读。"""
     taken_set = {str(t).lower() for t in taken}
-    slug = compute_slug(base) or "concept"
+    slug = clamp_slug_bytes(compute_slug(base) or "concept")
     if slug.lower() not in taken_set:
         return slug
     idx = 2

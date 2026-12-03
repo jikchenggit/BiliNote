@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .slug import compute_slug
+from .slug import clamp_slug_bytes, compute_slug
 from .store import WikiStorePaths, find_dedup_source_by_raw_name, list_all_pages, safe_slug
 
 # 队列 / 任务中视为「仍在推进」的阶段（paused 单独展示但同样占位）
@@ -41,7 +41,7 @@ def _note_slug_matches(slug: str, filename: str) -> bool:
     视频笔记没有 raw 文件，溯源页 source_file 按设计为空，只能靠这条
     确定性规则把溯源页回配到摄入任务文件名（前端看板的 match_key）。
     """
-    base = compute_slug(Path(filename).stem or filename)
+    base = clamp_slug_bytes(compute_slug(Path(filename).stem or filename))
     if not base or base.startswith("untitled"):
         return False
     if slug == base:
