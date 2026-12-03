@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import time
 import zipfile
 from pathlib import Path
@@ -26,8 +27,13 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 POLL_INTERVAL = 3.0
-POLL_TIMEOUT = 900.0
+# MinerU 每日前 1000 页走最高优先级队列，超出后自动降级慢速队列，pending 可能远超 15 分钟；
+# 900s 会在慢速队列下频繁超时，形成「失败→重试→重新排队」循环。对齐 MinerU SDK 批量默认 1800s，
+# 并允许 MINERU_POLL_TIMEOUT 环境变量按账号配额情况调档。
+POLL_TIMEOUT = float(os.getenv("MINERU_POLL_TIMEOUT", "1800"))
 MAX_PDF_BYTES = 200 * 1024 * 1024  # MinerU 单文件上限 200MB
+
+_STATE_LABELS = {"pending": "排队中", "running": "解析中", "waiting-file": "等待上传"}
 
 
 def _cfg() -> dict:
@@ -114,9 +120,14 @@ def pdf_to_markdown(
     if up.status_code not in (200, 201):
         raise MineruError(f"MinerU 上传文件失败: HTTP {up.status_code}")
 
+    # batch_id 落日志：服务端排队卡住时凭它可直接查 MinerU 侧批次状态
+    logger.info("MinerU 提交解析: 《%s》 batch=%s model=%s", path.name, batch_id, cfg["model_version"])
     report(24, f"MinerU 正在解析《{path.name}》（排队中）...")
-    deadline = time.monotonic() + POLL_TIMEOUT
+    started = time.monotonic()
+    deadline = started + POLL_TIMEOUT
     zip_url = ""
+    last_state = ""
+    slow_warned = False
     while time.monotonic() < deadline:
         time.sleep(POLL_INTERVAL)
         result = _json_ok(
@@ -126,14 +137,33 @@ def pdf_to_markdown(
         records = (result.get("data") or {}).get("extract_result") or []
         rec = records[0] if records else {}
         state = rec.get("state", "")
+        if state != last_state:
+            logger.info(
+                "MinerU batch=%s 《%s》状态: %s → %s",
+                batch_id, path.name, last_state or "提交", state or "空",
+            )
+            last_state = state
         if state == "done":
             zip_url = rec.get("full_zip_url") or ""
             break
         if state == "failed":
             raise MineruError(f"MinerU 解析失败: {rec.get('err_msg') or '未知错误'}")
-        report(25, f"MinerU 正在解析《{path.name}》（{state or '等待中'}）...")
+        waited = int(time.monotonic() - started)
+        if state == "pending" and waited >= 300 and not slow_warned:
+            slow_warned = True
+            logger.warning(
+                "MinerU batch=%s 《%s》已排队 %ds：每日前 1000 页高优先级配额用尽后降级慢速队列，"
+                "请耐心等待或低峰重试",
+                batch_id, path.name, waited,
+            )
+        label = _STATE_LABELS.get(state, state or "等待中")
+        # 消息带已等待秒数：排队期间进度文案持续变化，前端可见任务仍存活而非冻死
+        report(25, f"MinerU 正在解析《{path.name}》（{label}，已等待 {waited}s）...")
     if not zip_url:
-        raise MineruError(f"MinerU 解析超时（{int(POLL_TIMEOUT)}s），可稍后重试")
+        raise MineruError(
+            f"MinerU 解析超时（{int(POLL_TIMEOUT)}s，batch={batch_id}）：服务端排队拥挤"
+            "（每日前 1000 页高优先级配额用尽后降级慢速队列），建议稍后或低峰重试"
+        )
 
     report(28, f"正在下载《{path.name}》的 MinerU 转换结果...")
     zr = requests.get(zip_url, timeout=120)

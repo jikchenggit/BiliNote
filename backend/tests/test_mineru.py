@@ -162,6 +162,29 @@ def test_pdf_to_markdown_oversize_raises(pdf_file: Path, monkeypatch):
         mineru.pdf_to_markdown(pdf_file)
 
 
+def test_pdf_to_markdown_timeout_message_actionable(pdf_file: Path, monkeypatch):
+    """超时真因可操作：带 batch_id 供查服务端批次，并说明慢速队列降级。"""
+    _enable(monkeypatch)
+    monkeypatch.setattr(mineru, "POLL_TIMEOUT", 0)
+    monkeypatch.setattr(mineru, "requests", _FakeRequests(states=["pending"]))
+    with pytest.raises(mineru.MineruError, match="batch=b-1") as exc:
+        mineru.pdf_to_markdown(pdf_file)
+    assert "慢速队列" in str(exc.value)
+
+
+def test_pdf_to_markdown_pending_message_shows_elapsed(pdf_file: Path, monkeypatch):
+    """排队期间进度文案带已等待秒数且状态译成中文，前端可见任务存活。"""
+    _enable(monkeypatch)
+    fake = _FakeRequests(states=["pending", "pending", "done"], zip_bytes=_zip_with_md("# MD"))
+    monkeypatch.setattr(mineru, "requests", fake)
+    messages: list[str] = []
+    mineru.pdf_to_markdown(pdf_file, progress=lambda s, p, m: messages.append(m))
+    pending_msgs = [m for m in messages if "排队中，已等待" in m]
+    assert len(pending_msgs) == 2
+    assert all("已等待" in m for m in pending_msgs)
+    assert all("pending" not in m for m in pending_msgs)
+
+
 def test_test_connection(pdf_file: Path, monkeypatch):
     _enable(monkeypatch)
     fake = _FakeRequests()
