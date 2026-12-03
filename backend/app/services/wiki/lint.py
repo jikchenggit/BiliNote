@@ -874,6 +874,7 @@ def run_lint(
     *,
     schema_text: str = "",
     detect_duplicates_enabled: bool = True,
+    progress: Callable[[str], None] | None = None,
 ) -> LintReport:
     """执行一次只读巡检（不写任何文件）。"""
     import time
@@ -882,6 +883,10 @@ def run_lint(
     pages = list_all_pages(store)
     report = LintReport(total_pages=len(pages))
 
+    if progress:
+        progress(
+            f"程序化扫描（{len(pages)} 篇词条）：死链 / 孤儿 / 空页 / 别名 / 标签 / 引文接地 / 矛盾标记…"
+        )
     report.findings.extend(scan_alias_deficiency(pages))
     report.findings.extend(scan_dead_links(pages))
     report.findings.extend(scan_orphans(pages))
@@ -891,6 +896,8 @@ def run_lint(
     report.findings.extend(scan_contradiction_markers(pages))
 
     if gateway is not None and detect_duplicates_enabled:
+        if progress:
+            progress("LLM 重复词条判定（耗时步骤，需逐组调用大模型）…")
         report.duplicates = detect_duplicates(
             pages, gateway, build_system_prompt(schema_text)
         )

@@ -54,6 +54,7 @@ ADMIN_WRITE_PATHS = [
     ("/api/ext/wiki/jobs/{job_id}/retry", "POST"),
     ("/api/ext/wiki/regenerate-index", "POST"),
     ("/api/ext/wiki/lint", "POST"),
+    ("/api/ext/wiki/contradiction/resolve", "POST"),
     ("/api/ext/wiki/raw/{filename}", "DELETE"),
     ("/api/ext/wiki/migrate-pages", "POST"),
     ("/api/ext/wiki/ingest-answer", "POST"),

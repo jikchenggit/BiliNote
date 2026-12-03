@@ -50,6 +50,7 @@ from app.db.model_dao import get_all_models
 from app.services.storage_config_manager import StorageConfigManager
 from app.services.ai_roles_manager import AIRolesConfigManager
 from app.services.wiki import graph as wiki_graph
+from app.services.wiki import contradiction as wiki_contradiction
 from app.services.wiki import ingest as wiki_ingest
 from app.services.wiki import ledger as wiki_ledger
 from app.services.wiki import lint as wiki_lint
@@ -925,6 +926,20 @@ class WikiLintReq(BaseModel):
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
     course: str = "kcsm"
+
+
+class WikiContradictionPageEdit(BaseModel):
+    path: str
+    body: str
+
+
+class WikiContradictionResolveReq(BaseModel):
+    course: str = "kcsm"
+    page: str
+    resolution: str
+    # record=裁定留档（保留矛盾页与引用） / resolve=裁定并消解（删页+清引用）
+    action: str = "record"
+    page_edits: list[WikiContradictionPageEdit] = []
 
 
 class WikiNoteIngestReq(BaseModel):
@@ -1959,53 +1974,177 @@ def query_wiki(req: WikiQueryReq):
     }
 
 
+@router.post("/wiki/contradiction/resolve")
+def resolve_wiki_contradiction(
+    req: WikiContradictionResolveReq,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """矛盾记录人工裁定（管理员）：record 留档 / resolve 删页清引用。
+
+    路由只做参数解析与鉴权，落盘语义全部下沉 wiki/contradiction.py。
+    """
+    paths = _wiki_paths(req.course)
+    try:
+        with _get_course_lock(req.course):
+            return wiki_contradiction.resolve_contradiction(
+                paths.store,
+                req.page,
+                req.resolution,
+                action=req.action,
+                page_edits=[e.model_dump() for e in req.page_edits],
+                course_label=_course_label(req.course),
+            )
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+# 同一时刻只允许一个巡检 job（LLM 调用昂贵，防重复提交）
+_lint_state_lock = threading.Lock()
+_lint_running = False
+
+# run_smart_fix_all 的 Phase 0~5 → 任务中心 stage / 进度百分比 / 计数口径
+_LINT_PHASE_PROGRESS: dict[str, tuple[str, int]] = {
+    "0": ("phase0", 30),
+    "1": ("phase1", 42),
+    "2": ("phase2", 55),
+    "3": ("phase3", 66),
+    "4": ("phase4", 78),
+    "5": ("phase5", 88),
+}
+
+
+def _run_lint_job(job_id: str, course: str, gateway, paths, schema_text: str) -> None:
+    from app.services import task_center
+
+    global _lint_running
+
+    def _prog(stage: str, pct: int, msg: str) -> None:
+        task_center.update_job(job_id, stage=stage, progress=pct, message=msg)
+
+    try:
+        # 全程持课程/全局写锁，与摄入/问答沉淀/裁定串行
+        with _get_course_lock(course):
+            _prog("scan", 5, "开始一致性巡检…")
+
+            def _scan_progress(msg: str) -> None:
+                if "重复" in msg:
+                    _prog("dedup", 15, msg)
+                else:
+                    _prog("scan", 8, msg)
+
+            report = wiki_lint.run_lint(
+                paths.store, gateway, schema_text=schema_text, progress=_scan_progress
+            )
+            counts = {
+                "total_pages": report.total_pages,
+                "dead_links": len(report.by_kind("dead_link")),
+                "orphans": len(report.by_kind("orphan")),
+                "empty_pages": len(report.by_kind("empty_page")),
+                "missing_aliases": len(report.by_kind("missing_alias")),
+                "tag_violations": len(report.by_kind("tag_violation")),
+                "ungrounded_quotes": len(report.by_kind("ungrounded_quote")),
+                "contradictions": len(report.by_kind("contradiction")),
+            }
+            _prog(
+                "dedup",
+                25,
+                f"扫描完成：{counts['total_pages']} 篇词条 · 死链 {counts['dead_links']} · "
+                f"孤儿 {counts['orphans']} · 空页 {counts['empty_pages']} · "
+                f"缺别名 {counts['missing_aliases']} · 重复候选 {len(report.duplicates)} 组",
+            )
+
+            phase_suffix = {
+                "0": f"（{counts['missing_aliases']} 条缺别名）",
+                "1": f"（{len(report.duplicates)} 组候选）",
+                "2": f"（{counts['dead_links']} 条死链）",
+                "3": f"（{counts['orphans']} 个孤儿）",
+                "4": f"（{counts['empty_pages']} 个空页）",
+                "5": f"（{counts['tag_violations']} 条越界标签）",
+            }
+
+            def _fix_progress(msg: str) -> None:
+                m = re.match(r"Phase (\d)", msg)
+                if m and m.group(1) in _LINT_PHASE_PROGRESS:
+                    stage, pct = _LINT_PHASE_PROGRESS[m.group(1)]
+                    suffix = phase_suffix.get(m.group(1), "")
+                    _prog(stage, pct, f"{msg.rstrip('…')}{suffix}…")
+                else:
+                    _prog("fix", 50, msg)
+
+            updated = wiki_lint.run_smart_fix_all(
+                paths.store, report, gateway, schema_text=schema_text, progress=_fix_progress
+            )
+            _prog("finalize", 92, "重建索引 / 写巡检报告 / 审计账本…")
+            if updated:
+                wiki_store.regenerate_index_file(paths.store, _course_label(course))
+            wiki_lint.write_lint_report(paths.store, report)
+            wiki_store.append_log_entry(
+                paths.store,
+                op="LINT",
+                title="一致性巡检",
+                updated=updated,
+                summary=(
+                    f"巡检 {report.total_pages} 篇词条，修复 {len(updated)} 篇；"
+                    f"死链 {counts['dead_links']} · 孤儿 {counts['orphans']} · "
+                    f"空页 {counts['empty_pages']} · 缺别名 {counts['missing_aliases']}"
+                ),
+            )
+        task_center.update_job(
+            job_id,
+            stage="done",
+            status="done",
+            progress=100,
+            message=f"巡检完成：修复 {len(updated)} 篇词条",
+            extra={"updated": updated, "counts": counts},
+        )
+    except Exception as exc:
+        logger.error(f"一致性巡检失败: {exc}", exc_info=True)
+        task_center.update_job(job_id, stage="failed", status="failed", progress=100, message=f"巡检失败: {exc}")
+    finally:
+        with _lint_state_lock:
+            _lint_running = False
+
+
 @router.post("/wiki/lint")
 def lint_wiki(
     req: Optional[WikiLintReq] = None,
+    bg: BackgroundTasks = None,
     _admin: dict = Depends(require_admin_dep),
 ):
-    """Lint 算子：全局巡检并按因果顺序一键修复。"""
+    """Lint 算子：后台 job 按因果顺序巡检修复，阶段进度上报任务中心。
+
+    前端拿 job_id 轮询 GET /api/tasks/center 展示进度条与阶段清单；
+    巡检可幂等重跑，崩溃后由用户重新发起（与 merge-courses 同策略）。
+    """
+    from app.services import task_center
+
+    global _lint_running
+
     pid = req.provider_id if req else None
     mname = req.model_name if req else None
     course = req.course if req else "kcsm"
+    # 供应商解析失败（400）在提交前同步暴露，不产生僵尸 job
     gateway, _model = _gateway(pid, mname, role="compile")
     paths = _wiki_paths(course)
     schema_text = load_schema(paths.store, _course_label(course))
 
-    with _get_course_lock(course):
-        report = wiki_lint.run_lint(paths.store, gateway, schema_text=schema_text)
-        updated = wiki_lint.run_smart_fix_all(
-            paths.store, report, gateway, schema_text=schema_text
-        )
-        if updated:
-            wiki_store.regenerate_index_file(paths.store, _course_label(course))
-        wiki_lint.write_lint_report(paths.store, report)
-        wiki_store.append_log_entry(
-            paths.store,
-            op="LINT",
-            title="一致性巡检",
-            updated=updated,
-            summary=(
-                f"巡检 {report.total_pages} 篇词条，修复 {len(updated)} 篇；"
-                f"死链 {len(report.by_kind('dead_link'))} · 孤儿 {len(report.by_kind('orphan'))} · "
-                f"空页 {len(report.by_kind('empty_page'))} · 缺别名 {len(report.by_kind('missing_alias'))}"
-            ),
-        )
-    return {
-        "updated": updated,
-        "report": report.report_text,
-        "duplicates": report.duplicates,
-        "counts": {
-            "total_pages": report.total_pages,
-            "dead_links": len(report.by_kind("dead_link")),
-            "orphans": len(report.by_kind("orphan")),
-            "empty_pages": len(report.by_kind("empty_page")),
-            "missing_aliases": len(report.by_kind("missing_alias")),
-            "tag_violations": len(report.by_kind("tag_violation")),
-            "ungrounded_quotes": len(report.by_kind("ungrounded_quote")),
-            "contradictions": len(report.by_kind("contradiction")),
-        },
-    }
+    with _lint_state_lock:
+        if _lint_running:
+            raise HTTPException(400, "已有一致性巡检正在进行，请等待完成后再发起")
+        _lint_running = True
+    job_id = task_center.create_job(
+        kind="kb",
+        title="Wiki 一致性巡检",
+        course=course,
+        stage="queued",
+        status="running",
+        progress=0,
+        message="已提交一致性巡检任务…",
+    )
+    bg.add_task(_run_lint_job, job_id, course, gateway, paths, schema_text)
+    return {"job_id": job_id, "status": "running"}
 
 
 @router.get("/wiki/lint/report")

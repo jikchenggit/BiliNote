@@ -92,6 +92,41 @@ export function wikiStageLabel(stage?: string): string {
   return WIKI_STAGE_LABELS[String(stage || '')] || String(stage || '')
 }
 
+// Wiki 一致性巡检（POST /api/ext/wiki/lint 后台 job）的阶段标签。
+// stage 序列与后端 wiki_ext._run_lint_job / _LINT_PHASE_PROGRESS 保持一致，改动需同步两处。
+export const LINT_STAGE_LABELS: Record<string, string> = {
+  queued: '排队中',
+  scan: '程序化扫描',
+  dedup: 'LLM 重复判定',
+  phase0: '补齐别名',
+  phase1: '合并重复',
+  phase2: '修复死链',
+  phase3: '链接孤儿',
+  phase4: '补全空页',
+  phase5: '重打标签',
+  fix: '修复中',
+  finalize: '重建索引与报告',
+  done: '已完成',
+  failed: '巡检失败',
+}
+
+// 阶段清单的因果顺序（Lint 六阶段顺序不可调换，见 AGENTS.md）
+export const LINT_STAGE_ORDER: string[] = [
+  'scan',
+  'dedup',
+  'phase0',
+  'phase1',
+  'phase2',
+  'phase3',
+  'phase4',
+  'phase5',
+  'finalize',
+]
+
+export function lintStageLabel(stage?: string): string {
+  return LINT_STAGE_LABELS[String(stage || '')] || String(stage || '')
+}
+
 // 任务中心时间戳存在两种历史格式：全日期 "%Y-%m-%d %H:%M:%S"（视频 mtime、
 // 新版 Wiki 记录）与仅时间 "%H:%M:%S"（旧版 Wiki 记录）。直接按字符串比较
 // 会在跨天时把旧记录误判为最新（导致重试记录取错、配对漏合并），

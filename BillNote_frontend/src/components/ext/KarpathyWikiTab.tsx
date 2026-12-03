@@ -6,7 +6,8 @@ import toast from 'react-hot-toast'
 import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
 import { CourseBindingBoard } from '@/components/ext/CourseBindingBoard'
-import { wikiStageLabel } from '@/utils/taskProgress'
+import { ContradictionResolvePanel } from '@/components/ext/ContradictionResolvePanel'
+import { wikiStageLabel, lintStageLabel, LINT_STAGE_ORDER } from '@/utils/taskProgress'
 import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
@@ -361,6 +362,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [searchText, setSearchText] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadingPage, setLoadingPage] = useState(false)
+  // 一致性巡检后台 job（POST /wiki/lint 返回 job_id，轮询任务中心展示阶段进度）
+  const [lintJob, setLintJob] = useState<{
+    id: string
+    stage: string
+    progress: number
+    message: string
+    status: string
+  } | null>(null)
 
   const pageRefs = useMemo<WikiPageRef[]>(() => overview.page_refs || [], [overview.page_refs])
 
@@ -1175,12 +1184,58 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         alert(`Lint 失败：${d.detail || res.statusText}`)
         return
       }
-      await openView('log')
-      alert(`Lint 一致性巡检完成，更新词条 ${d.updated?.length || 0} 个`)
+      // 后台 job：立即展示进度面板，由轮询 effect 跟进阶段与完成/失败
+      setLintJob({
+        id: d.job_id,
+        stage: 'queued',
+        progress: 0,
+        message: '已提交一致性巡检任务…',
+        status: 'running',
+      })
     } finally {
       setBusy(false)
     }
   }
+
+  // 巡检 job 运行期间每 1.5s 轮询统一任务中心，刷新进度条与阶段清单
+  useEffect(() => {
+    if (!lintJob || lintJob.status !== 'running') return
+    const jobId = lintJob.id
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/tasks/center', { headers: getAuthHeaders() })
+        if (!res.ok) return
+        const d = await res.json()
+        const list = Array.isArray(d.tasks)
+          ? d.tasks
+          : Array.isArray(d.data?.tasks)
+            ? d.data.tasks
+            : []
+        const job = list.find((t: { id?: string }) => t.id === jobId)
+        if (!job) return
+        if (job.status === 'done' || job.stage === 'done') {
+          setLintJob(null)
+          toast.success(job.message || '一致性巡检完成')
+          void openView('log')
+        } else if (job.status === 'failed' || job.stage === 'failed') {
+          setLintJob(null)
+          toast.error(job.message || '一致性巡检失败')
+        } else {
+          setLintJob({
+            id: jobId,
+            stage: String(job.stage || ''),
+            progress: Number(job.progress) || 0,
+            message: String(job.message || ''),
+            status: String(job.status || 'running'),
+          })
+        }
+      } catch {
+        // 静默忽略轮询网络抖动
+      }
+    }, 1500)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lintJob?.id, lintJob?.status])
 
   // Wiki 页只负责知识库浏览；问答已收口到右侧「AI 对话」。
   // 这里保留 qa 分支仅为兼容历史记录（不再产生新的 qa 视图）。
@@ -1669,7 +1724,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               <button
                 type="button"
                 onClick={runLint}
-                disabled={busy}
+                disabled={busy || !!lintJob}
                 title="调用大模型巡检 Wiki：修复前后矛盾、补齐悬空双链、合并重复词条（Lint）"
                 className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
               >
@@ -1697,6 +1752,55 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             </>
           )}
         </div>
+
+        {/* 一致性巡检进度：后台 job 阶段清单（因果序）+ 百分比进度条 + 明细消息 */}
+        {lintJob && (
+          <div className="border-b border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs">
+            <div className="mb-1.5 flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+              <span className="font-semibold text-amber-900">一致性巡检进行中</span>
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+                {lintStageLabel(lintJob.stage)}
+              </span>
+              <span className="ml-auto font-mono text-amber-700">{lintJob.progress}%</span>
+            </div>
+            <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-amber-100">
+              <div
+                className="h-full rounded-full bg-amber-500 transition-all duration-500"
+                style={{ width: `${Math.max(2, lintJob.progress)}%` }}
+              />
+            </div>
+            <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+              {LINT_STAGE_ORDER.map((stage, idx) => {
+                const curIdx = LINT_STAGE_ORDER.indexOf(lintJob.stage)
+                const state =
+                  curIdx < 0 ? 'pending' : idx < curIdx ? 'done' : idx === curIdx ? 'current' : 'pending'
+                return (
+                  <span
+                    key={stage}
+                    className={`inline-flex items-center gap-1 ${
+                      state === 'done'
+                        ? 'text-emerald-600'
+                        : state === 'current'
+                          ? 'font-semibold text-amber-800'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {state === 'done' ? (
+                      <CheckCircle2 className="h-3 w-3" />
+                    ) : state === 'current' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-300" />
+                    )}
+                    {lintStageLabel(stage)}
+                  </span>
+                )
+              })}
+            </div>
+            <div className="text-[11px] leading-4 text-amber-800/80">{lintJob.message}</div>
+          </div>
+        )}
 
         {/* 新手快速使用说明（点击右上角 ? 切换） */}
         {showHelp && (
@@ -2208,6 +2312,24 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                       onLinkClick={target => loadSlug(target)}
                     />
                   </article>
+
+                  {/* 矛盾记录页：管理员人工裁定面板（record 留档 / resolve 删页清引用） */}
+                  {isAdmin && activeView.kind === 'page' && activeView.slug.startsWith('contradictions/') && (
+                    <ContradictionResolvePanel
+                      courseName={courseName}
+                      pageRel={activeView.slug}
+                      content={pageContent}
+                      onOpenPage={slug => loadSlug(slug)}
+                      onResolved={action => {
+                        void fetchOverview()
+                        if (action === 'resolve') {
+                          setActiveView({ kind: 'index' })
+                        } else {
+                          void loadSlug(activeView.slug, false)
+                        }
+                      }}
+                    />
+                  )}
 
                   {outgoingLinks.length > 0 && activeView.kind !== 'index' && (
                     <div className="mt-6 border-t border-slate-200 pt-3">
