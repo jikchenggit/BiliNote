@@ -26,25 +26,16 @@ import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 import { restartBackendService } from '@/services/system'
-import { videoStageInfo, wikiStageLabel } from '@/utils/taskProgress'
+import {
+  buildPipelineRows,
+  isVideoNoteWikiTask,
+  segStageLabel,
+  type CenterTaskItem,
+  type CenterTaskKind,
+  type CenterTaskStatus,
+} from '@/utils/taskPipeline'
 
-export type CenterTaskKind = 'video' | 'wiki' | 'kb' | 'backup' | 'system'
-export type CenterTaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed' | 'cancelled'
-
-export interface CenterTaskItem {
-  id: string
-  kind: CenterTaskKind
-  title: string
-  course?: string
-  stage?: string
-  status: CenterTaskStatus
-  progress: number
-  message?: string
-  download_url?: string
-  created_at?: string | number
-  updated_at?: string | number
-  extra?: Record<string, any>
-}
+export type { CenterTaskItem, CenterTaskKind, CenterTaskStatus }
 
 type FilterKey = 'all' | 'video' | 'wiki' | 'kb' | 'backup'
 
@@ -101,63 +92,9 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
     },
   }
 
-// 视频笔记的 Wiki 摄入任务（文件名以「视频笔记-」开头）归入视频选项卡：
-// 与视频生成同属一条流水线，报错/重试集中在一处查看；课件Wiki 页签只留 PDF 课件。
-const isVideoNoteWikiTask = (t: CenterTaskItem) =>
-  t.kind === 'wiki' && (t.title || '').startsWith('视频笔记-')
-
-// —— 按对象聚合的流水线行（纯展示层收敛）——
+// 按对象聚合的流水线行纯逻辑已抽到 utils/taskPipeline（无 React 依赖，可离线自测）：
 // 视频生成与其「视频笔记-{章节}」入库任务合并为一行；课件按 (课程, 文件名) 去重取最新。
 // 后端任务模型、断点落盘与暂停/继续/取消/重试端点全部不变。
-interface PipelineRow {
-  key: string
-  segments: CenterTaskItem[]
-  primary: CenterTaskItem
-  title: string
-  course: string
-  status: CenterTaskStatus
-  progress: number
-  failedSegment: CenterTaskItem | null
-  errorText: string
-}
-
-const segStageLabel = (t: CenterTaskItem) =>
-  t.kind === 'wiki'
-    ? wikiStageLabel(t.stage)
-    : t.kind === 'video'
-      ? videoStageInfo(t.stage).label
-      : t.stage || ''
-
-function buildPipelineRow(
-  key: string,
-  segments: CenterTaskItem[],
-  title: string,
-  course: string,
-): PipelineRow {
-  const primary = segments[0]
-  const failedSegment = segments.find(s => s.status === 'failed') || null
-  const status: CenterTaskStatus = failedSegment
-    ? 'failed'
-    : segments.some(s => s.status === 'running')
-      ? 'running'
-      : segments.some(s => s.status === 'paused')
-        ? 'paused'
-        : segments.some(s => s.status === 'queued')
-          ? 'queued'
-          : segments.some(s => s.status === 'done')
-            ? 'done'
-            : 'cancelled'
-  // 视频流水线复合进度：笔记生成占 70%，笔记入库占 30%
-  const progress =
-    segments.length === 2 && primary.kind === 'video'
-      ? Math.round(primary.progress * 0.7 + segments[1].progress * 0.3)
-      : primary.progress
-  // 失败真因只取后端持久化字段：wiki 用 extra.error，视频用状态文件里的 message
-  const errorText = failedSegment
-    ? String(failedSegment.extra?.error || failedSegment.message || '')
-    : ''
-  return { key, segments, primary, title, course, status, progress, failedSegment, errorText }
-}
 
 export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   collapsed = false,
@@ -293,81 +230,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
   // 展示层聚合：保持 tasks 的锁定顺序，行在首个成员位置输出；
   // 后端任务本身不删不改，批量操作/轮询/通知仍基于原始任务列表。
-  const pipelineRows = useMemo(() => {
-    const consumed = new Set<string>()
-    const rows: PipelineRow[] = []
-
-    // 同标签的笔记入库任务取最新一条（历史重试记录不再单独成行）
-    const noteWikiByLabel = new Map<string, CenterTaskItem>()
-    for (const t of filteredTasks) {
-      if (!isVideoNoteWikiTask(t)) continue
-      const prev = noteWikiByLabel.get(t.title)
-      if (!prev || String(t.updated_at || '') > String(prev.updated_at || '')) {
-        noteWikiByLabel.set(t.title, t)
-      }
-    }
-    // 预先建立 视频→入库 配对，避免入库任务因 updated_at 更新而排在视频前时漏合并
-    const noteIdToVideoId = new Map<string, string>()
-    for (const t of filteredTasks) {
-      if (t.kind !== 'video') continue
-      const chapter = chapterTitleById.get(t.id) || t.title
-      const note =
-        noteWikiByLabel.get(`视频笔记-${chapter}`) ||
-        noteWikiByLabel.get(`视频笔记-${t.title}`)
-      if (note) noteIdToVideoId.set(note.id, t.id)
-    }
-    // 课件按 (课程, 文件名) 取最新：同一份课件的旧失败/旧完成记录是历史重试，状态以最新为准
-    const coursewareLatest = new Map<string, CenterTaskItem>()
-    for (const t of filteredTasks) {
-      if (t.kind !== 'wiki' || isVideoNoteWikiTask(t)) continue
-      const k = `${t.course || ''}||${t.title}`
-      const prev = coursewareLatest.get(k)
-      if (!prev || String(t.updated_at || '') > String(prev.updated_at || '')) {
-        coursewareLatest.set(k, t)
-      }
-    }
-
-    for (const t of filteredTasks) {
-      if (consumed.has(t.id)) continue
-      if (t.kind === 'video') {
-        const chapter = chapterTitleById.get(t.id) || t.title
-        const labels = new Set([`视频笔记-${chapter}`, `视频笔记-${t.title}`])
-        const note = filteredTasks.find(
-          w => isVideoNoteWikiTask(w) && labels.has(w.title) && noteIdToVideoId.get(w.id) === t.id,
-        )
-        for (const w of filteredTasks) {
-          if (isVideoNoteWikiTask(w) && labels.has(w.title)) consumed.add(w.id)
-        }
-        consumed.add(t.id)
-        const segs = note ? [t, note] : [t]
-        rows.push(buildPipelineRow(t.id, segs, chapter || t.title, courseNameOf(t.id)))
-      } else if (isVideoNoteWikiTask(t)) {
-        // 已与视频任务配对的入库记录由视频分支合并输出，这里跳过避免重复成行
-        if (noteIdToVideoId.has(t.id)) {
-          consumed.add(t.id)
-          continue
-        }
-        // 未匹配到视频任务的入库记录（视频卡片已被清理等）仍单独成行
-        consumed.add(t.id)
-        rows.push(
-          buildPipelineRow(t.id, [t], t.title.replace(/^视频笔记-/, ''), t.course || ''),
-        )
-      } else if (t.kind === 'wiki') {
-        const k = `${t.course || ''}||${t.title}`
-        const latest = coursewareLatest.get(k) || t
-        for (const w of filteredTasks) {
-          if (w.kind === 'wiki' && !isVideoNoteWikiTask(w) && `${w.course || ''}||${w.title}` === k) {
-            consumed.add(w.id)
-          }
-        }
-        rows.push(buildPipelineRow(latest.id, [latest], latest.title, latest.course || ''))
-      } else {
-        consumed.add(t.id)
-        rows.push(buildPipelineRow(t.id, [t], t.title, t.course || ''))
-      }
-    }
-    return rows
-  }, [filteredTasks, chapterTitleById, courseNameOf])
+  const pipelineRows = useMemo(
+    () => buildPipelineRows(filteredTasks, chapterTitleById, courseNameOf),
+    [filteredTasks, chapterTitleById, courseNameOf],
+  )
 
   // 可暂停/恢复的任务（管理员 + 视频/Wiki + 未终态），供多选与一键操作圈定范围
   const isPausable = useCallback(

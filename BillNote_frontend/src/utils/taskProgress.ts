@@ -91,3 +91,40 @@ export const WIKI_STAGE_LABELS: Record<string, string> = {
 export function wikiStageLabel(stage?: string): string {
   return WIKI_STAGE_LABELS[String(stage || '')] || String(stage || '')
 }
+
+// 任务中心时间戳存在两种历史格式：全日期 "%Y-%m-%d %H:%M:%S"（视频 mtime、
+// 新版 Wiki 记录）与仅时间 "%H:%M:%S"（旧版 Wiki 记录）。直接按字符串比较
+// 会在跨天时把旧记录误判为最新（导致重试记录取错、配对漏合并），
+// 统一解析成毫秒值再比较；仅时间的旧记录挂当天日期，若落到未来则回退一天。
+export function parseCenterTimestamp(v?: string | number): number {
+  if (typeof v === 'number') return v
+  const s = String(v || '').trim()
+  if (!s) return 0
+  const full = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/)
+  if (full) {
+    return new Date(
+      Number(full[1]),
+      Number(full[2]) - 1,
+      Number(full[3]),
+      Number(full[4]),
+      Number(full[5]),
+      Number(full[6]),
+    ).getTime()
+  }
+  const time = s.match(/^(\d{2}):(\d{2}):(\d{2})$/)
+  if (time) {
+    const now = new Date()
+    let t = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      Number(time[1]),
+      Number(time[2]),
+      Number(time[3]),
+    ).getTime()
+    if (t > now.getTime() + 60000) t -= 86400000
+    return t
+  }
+  const parsed = Date.parse(s)
+  return Number.isNaN(parsed) ? 0 : parsed
+}

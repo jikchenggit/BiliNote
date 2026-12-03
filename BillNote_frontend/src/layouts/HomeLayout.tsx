@@ -103,6 +103,53 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     }
   }
 
+  // 双击课程名只折叠该课程下方的子项（新建章节入口），按课程记忆到 localStorage。
+  // 与顶级菜单的收栏手势用各自独立的 200ms 单/双击判定 ref，互不干扰；
+  // 连点两个不同课程时先补执行上一个的单击动作，不会被误判成双击。
+  const [collapsedCourseIds, setCollapsedCourseIds] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('bilinote-nav-course-collapsed-ids') || '[]')
+      return Array.isArray(raw) ? raw.filter(x => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const applyCollapsedCourses = (next: string[]) => {
+    setCollapsedCourseIds(next)
+    try {
+      localStorage.setItem('bilinote-nav-course-collapsed-ids', JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  }
+  const courseClickRef = useRef<{ key: string; timer: number; action: () => void } | null>(null)
+  const handleCourseItemClick = (courseId: string, action: () => void) => {
+    const pending = courseClickRef.current
+    if (pending && pending.key === courseId) {
+      window.clearTimeout(pending.timer)
+      courseClickRef.current = null
+      applyCollapsedCourses(
+        collapsedCourseIds.includes(courseId)
+          ? collapsedCourseIds.filter(id => id !== courseId)
+          : [...collapsedCourseIds, courseId],
+      )
+      return
+    }
+    if (pending) {
+      window.clearTimeout(pending.timer)
+      courseClickRef.current = null
+      pending.action()
+    }
+    courseClickRef.current = {
+      key: courseId,
+      action,
+      timer: window.setTimeout(() => {
+        courseClickRef.current = null
+        action()
+      }, 200),
+    }
+  }
+
   // 单击 / 双击互斥的定时器（key 记录点的是哪个菜单项，action 用于快速换菜单时补执行）
   const navClickRef = useRef<{ key: string; timer: number; action: () => void } | null>(null)
 
@@ -488,11 +535,13 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => {
-                        handleSelectCourse(course.id)
-                        setActiveDrawer('history')
-                        setHistoryCollapsed(false)
-                      }}
+                      onClick={() =>
+                        handleCourseItemClick(course.id, () => {
+                          handleSelectCourse(course.id)
+                          setActiveDrawer('history')
+                          setHistoryCollapsed(false)
+                        })
+                      }
                       onKeyDown={e => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
@@ -501,7 +550,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                           setHistoryCollapsed(false)
                         }
                       }}
-                      title={`${course.name}（共 ${chapters.length} 节章节）`}
+                      title={`${course.name}（共 ${chapters.length} 节章节，双击折叠/展开子项）`}
                       className={`group flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors select-none ${
                         isActiveCourse
                           ? 'bg-primary-light/80 font-medium text-primary'
@@ -514,6 +563,13 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         <BookOpen className="h-3.5 w-3.5" />
                       </span>
                       <span className="min-w-0 flex-1 truncate">{course.name}</span>
+
+                      {/* 子项折叠指示：双击课程名切换，管理员悬停时让位给操作按钮 */}
+                      <ChevronDown
+                        className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${
+                          collapsedCourseIds.includes(course.id) ? '-rotate-90' : ''
+                        } ${isAdmin ? 'group-hover:hidden' : ''}`}
+                      />
 
                       {/* 章节数量徽章（管理员悬停时让位给操作按钮） */}
                       <span
@@ -573,8 +629,8 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       )}
                     </div>
 
-                    {/* 新建章节嵌套在课程下方：点击即选中该课程并打开新建表单 */}
-                    {isAdmin && (
+                    {/* 新建章节嵌套在课程下方：点击即选中该课程并打开新建表单；课程折叠时隐藏 */}
+                    {isAdmin && !collapsedCourseIds.includes(course.id) && (
                       <button
                         type="button"
                         onClick={() => handleCreateChapter(course.id)}
@@ -593,27 +649,38 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 )
               })}
 
-              {/* 管理员快捷操作：新建课程独立一行 + 课程排序（新建章节已移入各课程下方） */}
+              {/* 新建课程与课程条目同一列表层级：同缩进/行高/图标字号规格，
+                  不再用分隔线与差异化底色做成外挂工具条；排序入口保留为同排尾部图标 */}
               {isAdmin && (
-                <div className="mt-1 flex items-center gap-1 border-t border-border/60 pt-1">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setCreatingCourse(v => !v)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setCreatingCourse(v => !v)
+                    }
+                  }}
+                  title="新建一个课程"
+                  className={`group flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors select-none ${
+                    creatingCourse
+                      ? 'bg-primary-light/80 font-medium text-primary'
+                      : 'text-slate-600 hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-500">
+                    <Plus className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">新建课程</span>
                   <button
                     type="button"
-                    onClick={() => setCreatingCourse(v => !v)}
-                    title="新建一个课程"
-                    className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                      creatingCourse
-                        ? 'bg-primary-light text-primary'
-                        : 'text-slate-600 hover:bg-accent hover:text-primary'
-                    }`}
-                  >
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">新建课程</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCycleCourseSort}
+                    onClick={e => {
+                      e.stopPropagation()
+                      handleCycleCourseSort()
+                    }}
                     title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-accent hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <ArrowUpDown className="h-3.5 w-3.5" />
                   </button>

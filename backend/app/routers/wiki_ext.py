@@ -258,7 +258,9 @@ def recover_unfinished_wiki_jobs() -> int:
     with _wiki_queue_lock:
         _save_wiki_queue(valid_items)
 
-    now = datetime.now().strftime("%H:%M:%S")
+    # 时间戳统一全日期格式：仅写 %H:%M:%S 会让跨天记录在与视频任务
+    # （mtime 全日期）混排/取最新时按字符串比较误判新旧（展示元数据，不影响状态机）。
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for rec in valid_items:
         jid = rec["id"]
         filename = rec.get("filename") or "courseware"
@@ -412,7 +414,7 @@ def _wait_if_wiki_paused(
 def _create_job(course: str, filename: str) -> str:
     import uuid
     job_id = uuid.uuid4().hex[:10]
-    now = datetime.now().strftime("%H:%M:%S")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     job = {
         "id": job_id,
         "course": course,
@@ -454,7 +456,7 @@ def _update_job(job_id: str, **kwargs) -> None:
         for j in _ingest_jobs:
             if j["id"] == job_id:
                 j.update(kwargs)
-                j["updated_at"] = datetime.now().strftime("%H:%M:%S")
+                j["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 break
 
 
