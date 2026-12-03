@@ -656,6 +656,29 @@ def list_saved_backups() -> list[dict[str, Any]]:
     return items
 
 
+def delete_saved_backup(filename: str) -> dict[str, Any]:
+    """删除指定的历史系统备份 ZIP（仅限 backups 目录内的纯文件名，防路径穿越）。
+
+    只允许删除 `bilinote_backup_*.zip`（与 list_saved_backups 同口径），
+    不波及知识库导出包（bilinote_kb_*）与 _incoming 临时文件。
+    """
+    name = (filename or "").strip()
+    if not name or "/" in name or "\\" in name or name != Path(name).name:
+        raise ValueError("非法的备份文件名")
+    if not name.startswith("bilinote_backup_") or not name.endswith(".zip"):
+        raise ValueError("仅支持删除系统备份文件（bilinote_backup_*.zip）")
+    bdir = _backups_dir().resolve()
+    target = (bdir / name).resolve()
+    if target.parent != bdir:
+        raise ValueError("非法的备份文件名")
+    if not target.is_file():
+        raise FileNotFoundError(name)
+    size = target.stat().st_size
+    target.unlink()
+    logger.info(f"[backup] 已删除系统备份: {name} ({size} bytes)")
+    return {"filename": name, "size_bytes": size}
+
+
 def find_download_file(job_id: str, prefix: str) -> Optional[Path]:
     job = task_center.get_job(job_id)
     if job:

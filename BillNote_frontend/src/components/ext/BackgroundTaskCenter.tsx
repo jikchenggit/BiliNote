@@ -474,18 +474,23 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const handleRestartService = async () => {
     if (restarting) return
     const ok = window.confirm(
-      '确认重启后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行。',
+      '确认重启前后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行；前端页面服务也会一并重启。',
     )
     if (!ok) return
     setRestarting(true)
-    const loadingId = toast.loading('已保存任务断点，正在重启后端服务...')
+    const loadingId = toast.loading('已保存任务断点，正在重启前后端服务...')
     try {
       const result = await restartBackendService(apiBase, useAuthStore.getState().getAuthHeaders())
       const saved = result.videoSaved + result.wikiSaved
+      const scopeLabel = result.frontendStatus === 'restarting' ? '前后端服务' : '后端服务'
+      const feNote =
+        result.frontendStatus === 'restarting' && !result.frontendReady
+          ? '，前端仍在启动，请稍后刷新页面'
+          : result.frontendStatus === 'failed'
+            ? '，前端重启失败，请手动检查'
+            : ''
       toast.success(
-        saved > 0
-          ? `后端服务已重启，已自动恢复 ${saved} 个未完成任务`
-          : '后端服务已重启',
+        (saved > 0 ? `${scopeLabel}已重启，已自动恢复 ${saved} 个未完成任务` : `${scopeLabel}已重启`) + feNote,
         { id: loadingId },
       )
       fetchCenterTasks(true)
@@ -572,7 +577,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     type="button"
                     disabled={restarting}
                     onClick={handleRestartService}
-                    title="保存任务断点并重启后端服务"
+                    title="保存任务断点并重启前后端服务"
                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                   >
                     <Power className="h-3 w-3" />

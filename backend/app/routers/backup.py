@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -214,6 +217,21 @@ def list_backups(_admin: dict = Depends(require_admin_dep)):
     return {"backups": backup_service.list_saved_backups()}
 
 
+@router.delete("/backup/file/{filename}")
+def delete_backup_file(
+    filename: str,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """删除指定的历史系统备份 ZIP（仅管理员，不可恢复）。"""
+    try:
+        result = backup_service.delete_saved_backup(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="备份文件不存在或已被删除")
+    return {"status": "done", **result}
+
+
 @router.post("/backup/restore")
 def restore_backup(
     bg: BackgroundTasks,
@@ -354,14 +372,126 @@ def _perform_process_restart(mode: str, argv: Optional[list[str]], cwd: str) -> 
     os._exit(0)
 
 
+def _scan_frontend_dev_procs(frontend_dir: Path, proc_root: Path = Path("/proc")) -> list[dict[str, Any]]:
+    """扫描 /proc，找出工作目录在前端源码目录里的 dev 进程（pnpm dev / sh -c vite / node vite.js）。
+
+    只匹配 cwd 精确等于本仓库 BillNote_frontend 的进程，避免误杀同机其它项目的 vite。
+    """
+    procs: list[dict[str, Any]] = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return procs
+    resolved_dir = frontend_dir.resolve()
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+            argv = [a.decode("utf-8", "replace") for a in raw.split(b"\0") if a]
+            if not argv:
+                continue
+            joined = " ".join(argv)
+            is_vite = "vite" in joined
+            is_pnpm_dev = "pnpm" in joined and "dev" in argv
+            if not (is_vite or is_pnpm_dev):
+                continue
+            cwd = os.readlink(str(entry / "cwd"))
+            if Path(cwd).resolve() != resolved_dir:
+                continue
+            exe = ""
+            try:
+                exe = os.readlink(str(entry / "exe"))
+            except OSError:
+                pass
+            procs.append({"pid": int(entry.name), "argv": argv, "exe": exe})
+        except (OSError, ValueError):
+            continue
+    return procs
+
+
+def _restart_frontend_dev() -> dict[str, Any]:
+    """随后端一并重启前端 vite dev 进程（仅 POSIX 源码直跑部署）。
+
+    - nginx / 静态托管或未发现 dev 进程：not_detected（无需重启）；
+    - Windows 本地：unsupported，提示手动重启前端；
+    - 找到 dev 进程：记录原始启动命令 → 结束旧进程树 → 原命令拉起替身。
+    """
+    if os.name != "posix":
+        return {"status": "unsupported", "message": "前端进程重启仅支持 Linux 部署，请手动重启前端"}
+    frontend_dir = Path(__file__).resolve().parents[3] / "BillNote_frontend"
+    if not frontend_dir.is_dir():
+        return {"status": "not_detected", "message": "未发现前端源码目录，按静态托管处理"}
+    procs = _scan_frontend_dev_procs(frontend_dir)
+    if not procs:
+        return {"status": "not_detected", "message": "未检测到前端 dev 进程（静态托管无需重启）"}
+    # 优先回放 pnpm dev 根命令，其次回放 vite node 进程
+    root = next((p for p in procs if "pnpm" in " ".join(p["argv"]) and "dev" in p["argv"]), procs[0])
+    argv = list(root["argv"])
+    exe_dir = ""
+    if root["exe"] and os.path.exists(root["exe"]):
+        exe_dir = os.path.dirname(root["exe"])
+        argv[0] = root["exe"]
+    elif not (os.path.isabs(argv[0]) or shutil.which(argv[0])):
+        return {"status": "failed", "message": f"无法解析前端启动命令: {argv[0]}"}
+    pids = [p["pid"] for p in procs]
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        alive = False
+        for pid in pids:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError:
+                pass
+        if not alive:
+            break
+        time.sleep(0.2)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    # 留出端口释放窗口，避免 vite 发现 3015 被占后自动递增到其它端口
+    time.sleep(0.5)
+    try:
+        log_dir = Path(os.getenv("BILINOTE_LOG_DIR", "logs"))
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_fh = open(log_dir / "frontend.out", "ab")
+        env = os.environ.copy()
+        if exe_dir:
+            # node 可能来自 nvm 等非默认 PATH，把原进程解释器目录补进子进程 PATH
+            env["PATH"] = exe_dir + os.pathsep + env.get("PATH", "")
+        subprocess.Popen(
+            argv,
+            cwd=str(frontend_dir),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=log_fh,
+            start_new_session=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - 前端拉起失败不阻断后端重启，但要把错误透出去
+        logger.error(f"[restart] 拉起前端 dev 替身进程失败: {exc}")
+        return {"status": "failed", "message": f"前端进程拉起失败: {exc}"}
+    logger.info(f"[restart] 前端 dev 进程已重启: pids={pids} argv={argv}")
+    return {"status": "restarting", "pids": pids, "message": "前端开发服务正在重启"}
+
+
 @router.post("/system/restart")
 def restart_system(
     _admin: dict = Depends(require_admin_dep),
 ):
-    """保存未完成任务断点并重启后端服务进程（仅管理员）。
+    """保存未完成任务断点并重启前后端服务进程（仅管理员）。
 
     断点保存与进程重启都走同步路径：先落盘（视频 meta / Wiki 队列），再延迟退出进程，
-    重启后由 `main.py` 的 startup 钩子自动恢复。返回的 `boot_id` 是「旧进程」的标识，
+    重启后由 `main.py` 的 startup 钩子自动恢复。前端 vite dev 进程（若存在）先于后端重启，
+    静态托管（nginx/Docker）无 dev 进程时自动跳过。返回的 `boot_id` 是「旧进程」的标识，
     前端据此判断服务是否真的换了一个进程，而不是旧进程还没断气就先返回 200。
     """
     global _restart_in_progress
@@ -400,6 +530,12 @@ def restart_system(
         logger.warning(f"[restart] 保存课件摄入断点失败: {exc}")
 
     logger.info(f"[restart] mode={mode} argv={argv} 已保存断点: 视频={v_cnt} Wiki={w_cnt}")
+    # 前端 dev 进程先重启（此时后端还活着，页面可继续轮询就绪状态）
+    try:
+        fe_result = _restart_frontend_dev()
+    except Exception as exc:  # noqa: BLE001 - 前端重启异常不阻断后端重启
+        logger.warning(f"[restart] 前端重启失败: {exc}")
+        fe_result = {"status": "failed", "message": str(exc)}
     # 0.8s 让当前 HTTP 响应先 flush 出去，再结束进程
     timer = threading.Timer(0.8, _perform_process_restart, args=(mode, argv, os.getcwd()))
     timer.daemon = True
@@ -410,5 +546,6 @@ def restart_system(
         "mode": mode,
         "boot_id": BOOT_ID,
         "recovered_saved": {"video": v_cnt, "wiki": w_cnt},
-        "message": "已保存任务断点，服务正在重启...",
+        "frontend": fe_result,
+        "message": "已保存任务断点，前后端服务正在重启...",
     }

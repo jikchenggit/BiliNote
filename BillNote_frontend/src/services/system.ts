@@ -61,15 +61,35 @@ export interface RestartResult {
   wikiSaved: number
   /** 重启方式：supervisor（Docker/supervisord）/ systemd / standalone */
   mode: string
+  /** 前端 dev 进程重启结果：restarting / not_detected（静态托管）/ unsupported / failed */
+  frontendStatus: string
+  /** 前端页面源是否重新可达（仅 frontendStatus=restarting 时轮询） */
+  frontendReady: boolean
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** 轮询页面源（vite dev / nginx）直到重新可达，用于确认前端进程重启完成 */
+async function waitFrontendOrigin(timeoutMs = 30000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(window.location.origin, { cache: 'no-store' })
+      if (res.ok) return true
+    } catch {
+      // 前端重启中连接拒绝属正常现象，继续轮询
+    }
+    await sleep(1000)
+  }
+  return false
+}
+
 /**
- * 重启后端服务并等待新进程就绪。
+ * 重启前后端服务并等待新进程就绪。
  *
  * 关键点：旧进程退出前仍可能应答 `/api/sys_health`，只判断 HTTP 200 会把「旧进程还没断气」
- * 当成「已就绪」。因此先取当前进程的 `boot_id`，轮询到 **boot_id 变化** 才认为重启完成。
+ * 当成「已就绪」。因此先取当前进程的 `boot_id`，轮询到 **boot_id 变化** 才认为后端重启完成；
+ * 若后端报告前端 dev 进程也在重启（frontend.status=restarting），再轮询页面源可达。
  * 后端在重启前已把未完成任务的断点落盘，新进程启动会自动续跑。
  */
 export async function restartBackendService(
@@ -89,6 +109,7 @@ export async function restartBackendService(
   const videoSaved = Number(data?.recovered_saved?.video || 0)
   const wikiSaved = Number(data?.recovered_saved?.wiki || 0)
   const mode = String(data?.mode || '')
+  const frontendStatus = String(data?.frontend?.status || '')
   const previousBootId = String(data?.boot_id || '')
 
   // 给旧进程留出退出时间，避免第一次轮询打到还没断气的旧进程
@@ -103,7 +124,8 @@ export async function restartBackendService(
         const bootId = String(payload?.data?.boot_id || '')
         // 老版本后端没有 boot_id 时退化为「只要能应答就算就绪」
         if (!previousBootId || (bootId && bootId !== previousBootId)) {
-          return { videoSaved, wikiSaved, mode }
+          const frontendReady = frontendStatus === 'restarting' ? await waitFrontendOrigin() : true
+          return { videoSaved, wikiSaved, mode, frontendStatus, frontendReady }
         }
       }
     } catch {

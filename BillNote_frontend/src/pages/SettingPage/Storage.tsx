@@ -289,6 +289,7 @@ export default function StorageSettings() {
   const [scope, setScope] = useState<BackupScope>('all')
   const [backupList, setBackupList] = useState<BackupListItem[]>([])
   const [loadingBackups, setLoadingBackups] = useState(false)
+  const [deletingBackup, setDeletingBackup] = useState<string | null>(null)
   const [backupJob, setBackupJob] = useState<TrackedJobState | null>(null)
   const [showInitConfirm, setShowInitConfirm] = useState(false)
   const [initConfirmInput, setInitConfirmInput] = useState('')
@@ -318,6 +319,26 @@ export default function StorageSettings() {
       // ignore
     } finally {
       setLoadingBackups(false)
+    }
+  }
+
+  const handleDeleteBackup = async (item: BackupListItem) => {
+    const ok = window.confirm(`确认删除备份「${item.filename}」？\n删除后不可恢复，建议先下载留档。`)
+    if (!ok) return
+    setDeletingBackup(item.filename)
+    try {
+      const res = await fetch(`${apiBase}/api/admin/backup/file/${encodeURIComponent(item.filename)}`, {
+        method: 'DELETE',
+        headers: useAuthStore.getState().getAuthHeaders(),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.detail || `删除失败 (${res.status})`)
+      toast.success('备份已删除')
+      fetchBackups()
+    } catch (e: any) {
+      toast.error(e?.message || '删除备份失败，请稍后重试')
+    } finally {
+      setDeletingBackup(null)
     }
   }
 
@@ -1443,10 +1464,10 @@ export default function StorageSettings() {
                   <div>
                     <p className="flex items-center gap-1.5 text-sm font-medium text-amber-800">
                       <RefreshCw className="h-4 w-4" />
-                      重启后端服务
+                      重启服务（前后端）
                     </p>
                     <p className="mt-0.5 text-xs text-amber-700/80">
-                      先落盘进行中与排队中任务的断点再重启进程，启动后自动续跑未完成任务，不丢进度。
+                      先落盘进行中与排队中任务的断点，再同时重启后端与前端服务，启动后自动续跑未完成任务，不丢进度。
                     </p>
                   </div>
                   <Button
@@ -1456,18 +1477,23 @@ export default function StorageSettings() {
                     disabled={restartingService}
                     onClick={async () => {
                       const ok = window.confirm(
-                        '确认重启后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行。',
+                        '确认重启前后端服务？\n当前进行中与排队中的视频/课件任务会自动保存断点，并在服务重启后自动恢复执行；前端页面服务也会一并重启。',
                       )
                       if (!ok) return
                       setRestartingService(true)
-                      const lid = toast.loading('已保存任务断点，正在重启后端服务...')
+                      const lid = toast.loading('已保存任务断点，正在重启前后端服务...')
                       try {
                         const result = await restartBackendService(apiBase, useAuthStore.getState().getAuthHeaders())
                         const saved = result.videoSaved + result.wikiSaved
+                        const scopeLabel = result.frontendStatus === 'restarting' ? '前后端服务' : '后端服务'
+                        const feNote =
+                          result.frontendStatus === 'restarting' && !result.frontendReady
+                            ? '，前端仍在启动，请稍后刷新页面'
+                            : result.frontendStatus === 'failed'
+                              ? '，前端重启失败，请手动检查'
+                              : ''
                         toast.success(
-                          saved > 0
-                            ? `后端服务已重启，已自动恢复 ${saved} 个未完成任务`
-                            : '后端服务已重启',
+                          (saved > 0 ? `${scopeLabel}已重启，已自动恢复 ${saved} 个未完成任务` : `${scopeLabel}已重启`) + feNote,
                           { id: lid },
                         )
                         window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
@@ -1479,7 +1505,7 @@ export default function StorageSettings() {
                       }
                     }}
                     className="border-amber-300 bg-card text-amber-700 hover:bg-amber-50"
-                    title="保存断点后重启后端进程，未完成任务自动恢复"
+                    title="保存断点后重启前后端进程，未完成任务自动恢复"
                   >
                     <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${restartingService ? 'animate-spin' : ''}`} />
                     {restartingService ? '正在重启服务...' : '重启服务（断点续跑）'}
@@ -1586,14 +1612,26 @@ export default function StorageSettings() {
                               {item.created_at && <span>{item.created_at}</span>}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleAuthDownload(dlUrl, item.filename)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-primary-light hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                          >
-                            <Download className="h-3 w-3" />
-                            <span>下载</span>
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleAuthDownload(dlUrl, item.filename)}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-primary-light hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>下载</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBackup(item)}
+                              disabled={deletingBackup === item.filename}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-card px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                              title="删除该备份文件（不可恢复）"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>{deletingBackup === item.filename ? '删除中' : '删除'}</span>
+                            </button>
+                          </div>
                         </div>
                       )
                     })}
