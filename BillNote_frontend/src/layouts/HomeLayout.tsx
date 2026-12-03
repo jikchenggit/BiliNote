@@ -12,8 +12,6 @@ import {
   PanelLeftOpen,
   BookOpen,
   Plus,
-  ArrowUp,
-  ArrowDown,
   ArrowUpDown,
   Trash2,
   ChevronDown,
@@ -131,7 +129,6 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const removeCourse = useCourseStore(state => state.removeCourse)
   const setActiveCourse = useCourseStore(state => state.setActiveCourse)
   const setCourseSortMode = useCourseStore(state => state.setCourseSortMode)
-  const moveCourse = useCourseStore(state => state.moveCourse)
 
   const [creatingCourse, setCreatingCourse] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
@@ -209,7 +206,6 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     () => sortCourses(courses, courseSortMode),
     [courses, courseSortMode],
   )
-  const sortedCourseIds = useMemo(() => sortedCourses.map(c => c.id), [sortedCourses])
 
   const tasksByCourse = useMemo(() => {
     const map: Record<string, typeof tasks> = {}
@@ -633,37 +629,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         {chapters.length}
                       </span>
 
-                      {/* 管理员悬停操作：上移 / 下移 / 删除课程 */}
+                      {/* 管理员悬停操作：删除课程（上移/下移已移除，排序统一走顶部循环按钮） */}
                       {isAdmin && (
                         <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                          {sortedCourses.length > 1 && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={e => {
-                                  e.stopPropagation()
-                                  moveCourse(course.id, 'up', sortedCourseIds)
-                                }}
-                                title="课程上移"
-                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-30"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === sortedCourses.length - 1}
-                                onClick={e => {
-                                  e.stopPropagation()
-                                  moveCourse(course.id, 'down', sortedCourseIds)
-                                }}
-                                title="课程下移"
-                                className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-30"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
                           <button
                             type="button"
                             onClick={e => handleDeleteCourse(e, course, chapters)}

@@ -134,6 +134,41 @@ def _item_from_raw(raw: dict[str, Any], kind: str) -> Optional[IngestItem]:
     )
 
 
+# 逐字校验前统一去掉 Markdown 装饰字符（加粗/行内代码等），避免格式差异误杀真实引用
+_MD_DECOR_RE = re.compile(r"[*`_]+")
+
+
+def _norm_for_verbatim(text: str) -> str:
+    """空白归一 + 去 Markdown 装饰 + casefold，用于逐字子串比对。"""
+    return re.sub(r"\s+", " ", _MD_DECOR_RE.sub("", text or "")).strip().casefold()
+
+
+def _verbatim_mentions(mentions: Sequence[str], source_text: str) -> list[str]:
+    """
+    只保留在原文中逐字出现的引用（容忍空白/大小写/Markdown 装饰差异）。
+
+    抽取模型可能把自身思考过程（thinking / CoT）或改写句子当成
+    `mentions_in_source` 输出；这些文本不在原文里，必须在此丢弃，
+    否则会经 `inject_mentions_section` 以「逐字引用」名义污染 Wiki。
+    含省略号的引用按片段逐段校验。
+    """
+    haystack = _norm_for_verbatim(source_text)
+    if not haystack:
+        return []
+    kept: list[str] = []
+    seen: set[str] = set()
+    for quote in mentions:
+        original = (quote or "").strip()
+        needle = _norm_for_verbatim(original)
+        if not original or not needle or needle in seen:
+            continue
+        parts = [p.strip() for p in re.split(r"(?:\.{3,}|…+)", needle) if p.strip()]
+        if parts and all(p in haystack for p in parts):
+            seen.add(needle)
+            kept.append(original)
+    return kept
+
+
 def _chunk_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
     """按段落切块，尽量不切断句子。"""
     text = (text or "").strip()
@@ -232,6 +267,8 @@ def _extract_items(
                 item = _item_from_raw(raw, "entity" if kind == "entities" else "concept")
                 if item is None:
                     continue
+                # 引用必须逐字命中原文（含未送入本轮的后续分段），防 thinking/改写混入
+                item.mentions = _verbatim_mentions(item.mentions, content)
                 key = alias_key(item.name)
                 if not key or key in seen_keys:
                     continue
