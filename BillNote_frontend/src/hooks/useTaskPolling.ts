@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTaskStore } from '@/store/taskStore'
-import { useCourseStore } from '@/store/courseStore'
+import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 import { useNotificationStore } from '@/store/notificationStore'
 import { get_task_status } from '@/services/note.ts'
@@ -164,6 +164,23 @@ export const useTaskPolling = (interval = 3000) => {
                 }
               } else if (status === 'FAILED') {
                 updateTaskContent(task.id, { status })
+                // 失败也要进消息中心（与成功同口径）：带后端持久化真因，
+                // 点击跳任务中心定位重试；dedupeKey 与任务中心轮询共用防重复。
+                const courseState = useCourseStore.getState()
+                const cid = courseState.taskCourseMap[task.id] || courseState.activeCourseId
+                const courseName =
+                  courseState.courses.find(c => c.id === cid)?.name ||
+                  courseState.courses[0]?.name ||
+                  'KCSM'
+                useNotificationStore.getState().addNotification({
+                  kind: 'video',
+                  failed: true,
+                  title: `笔记生成失败：${extractChapterName(task) || '未命名视频'}`,
+                  detail: res.message || '后端未记录失败原因，可在任务中心查看并重试',
+                  course: courseName,
+                  taskId: task.id,
+                  dedupeKey: `video-failed:${task.id}`,
+                })
                 console.warn(`⚠️ 任务 ${task.id} 失败`)
               } else {
                 updateTaskContent(task.id, { status })

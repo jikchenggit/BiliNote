@@ -175,6 +175,34 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 dedupeKey: `wiki-done:${t.id}`,
               })
             }
+            // 失败同样进消息中心（与成功同口径）：视频生成 / 课件摄入 / 视频笔记
+            // 入库在失败转变时发红色通知带真因；视频笔记入库归视频页签约定。
+            // dedupeKey 与 useTaskPolling 的 video-failed 共用，双通道不重复弹窗。
+            if (
+              t.status === 'failed' &&
+              prevMap.has(t.id) &&
+              prevStatus !== 'failed' &&
+              (t.kind === 'video' || t.kind === 'wiki')
+            ) {
+              const isNote = isVideoNoteWikiTask(t)
+              const noteTitle = t.title.trim().replace(/^视频笔记-/, '')
+              notifyStore.addNotification({
+                kind: t.kind === 'video' || isNote ? 'video' : 'wiki',
+                failed: true,
+                title:
+                  t.kind === 'video'
+                    ? `笔记生成失败：${t.title}`
+                    : isNote
+                      ? `笔记入库失败：${noteTitle}`
+                      : `课件摄入失败：${t.title}`,
+                detail: String(
+                  t.extra?.error || t.message || '后端未记录失败原因，可在任务中心重试',
+                ),
+                course: t.course,
+                taskId: t.id,
+                dedupeKey: `${t.kind}-failed:${t.id}`,
+              })
+            }
           }
         } else {
           initializedRef.current = true

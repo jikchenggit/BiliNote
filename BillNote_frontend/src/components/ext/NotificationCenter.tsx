@@ -57,7 +57,14 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
       markAsRead(item.id)
     }
     if (item.taskId) {
-      useTaskStore.getState().setCurrentTask(item.taskId)
+      if (item.failed) {
+        // 失败消息的可操作入口是任务中心（定位 + 重试），而非查看章节
+        window.dispatchEvent(
+          new CustomEvent('bilinote-open-task-center', { detail: { taskId: item.taskId } }),
+        )
+      } else {
+        useTaskStore.getState().setCurrentTask(item.taskId)
+      }
       onClose()
     }
   }
@@ -152,7 +159,7 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
                       ? '消息全部已读后会自动归档到这里，可随时回查'
                       : archived.length > 0
                         ? '已读消息已自动归档，可切换到「归档」页查看'
-                        : '视频笔记生成与课件摄入完成后将在此汇总提示'}
+                        : '视频笔记生成与课件摄入的完成 / 失败将在此汇总提示'}
                   </span>
                 </div>
               ) : (
@@ -174,7 +181,9 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
                         } ${
                           item.read
                             ? 'border-slate-200 bg-white hover:border-slate-300'
-                            : 'border-blue-200 bg-blue-50/35 hover:border-blue-300'
+                            : item.failed
+                              ? 'border-red-200 bg-red-50/35 hover:border-red-300'
+                              : 'border-blue-200 bg-blue-50/35 hover:border-blue-300'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -192,6 +201,11 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
                                 <Icon className="h-3 w-3" />
                                 {badgeLabel}
                               </span>
+                              {item.failed && (
+                                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
+                                  失败
+                                </span>
+                              )}
                               {item.course && (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
                                   {item.course}
@@ -202,7 +216,11 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
                               {item.title}
                             </p>
                             {item.detail && (
-                              <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
+                              <p
+                                className={`mt-1 line-clamp-2 text-[11px] ${
+                                  item.failed ? 'text-red-600' : 'text-slate-600'
+                                }`}
+                              >
                                 {item.detail}
                               </p>
                             )}
@@ -210,7 +228,7 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
                               <span>{item.createdAt}</span>
                               {item.taskId && (
                                 <span className="text-blue-600 opacity-0 transition-opacity group-hover:opacity-100">
-                                  点击查看章节 →
+                                  {item.failed ? '点击定位任务 →' : '点击查看章节 →'}
                                 </span>
                               )}
                             </div>

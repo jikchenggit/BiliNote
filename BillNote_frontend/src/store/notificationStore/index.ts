@@ -13,6 +13,8 @@ export interface NotificationItem {
   createdAt: string
   read: boolean
   dedupeKey?: string
+  /** 失败通知：红色呈现，点击跳任务中心定位而非查看章节（旧数据无此字段视为成功类） */
+  failed?: boolean
 }
 
 interface NotificationState {
@@ -25,6 +27,7 @@ interface NotificationState {
     course?: string
     taskId?: string
     dedupeKey?: string
+    failed?: boolean
   }) => void
   markAsRead: (id: string) => void
   markAllAsRead: () => void
@@ -82,6 +85,7 @@ export const useNotificationStore = create<NotificationState>()(
           createdAt: formatNow(),
           read: false,
           dedupeKey: payload.dedupeKey,
+          failed: payload.failed,
         }
         set({
           items: [newItem, ...current].slice(0, MAX_NOTIFICATIONS),
