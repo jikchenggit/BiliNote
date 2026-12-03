@@ -24,10 +24,10 @@ const FILTER_TABS: { key: FilterTab; label: string }[] = [
   { key: 'archive', label: '归档' },
 ]
 
-export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
-  collapsed = false,
+export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
+  open,
+  onClose,
 }) => {
-  const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState<FilterTab>('all')
 
   const items = useNotificationStore(state => state.items)
@@ -52,64 +52,21 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
     return items.filter(it => it.kind === filter)
   }, [items, archived, filter])
 
-  const handleOpen = () => {
-    setOpen(true)
-  }
-
   const handleItemClick = (item: NotificationItem) => {
     if (!item.read) {
       markAsRead(item.id)
     }
     if (item.taskId) {
       useTaskStore.getState().setCurrentTask(item.taskId)
-      setOpen(false)
+      onClose()
     }
   }
 
-  const badgeText = unreadCount > 99 ? '99+' : String(unreadCount)
-
   return (
     <>
-      {collapsed ? (
-        <button
-          type="button"
-          onClick={handleOpen}
-          className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          title={unreadCount > 0 ? `消息中心（${unreadCount} 条未读）` : '消息中心'}
-        >
-          <Bell className={`h-[18px] w-[18px] ${unreadCount > 0 ? 'text-blue-600' : 'text-slate-500'}`} />
-          {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 py-0 text-[9px] leading-4 font-semibold text-white">
-              {badgeText}
-            </span>
-          )}
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleOpen}
-          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
-          title="查看视频笔记生成与课件 Wiki 摄入成功消息"
-        >
-          <span className="flex items-center gap-2">
-            <Bell className={`h-4 w-4 ${unreadCount > 0 ? 'text-blue-600' : 'text-slate-500'}`} />
-            <span>消息中心</span>
-          </span>
-          {unreadCount > 0 ? (
-            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-              {badgeText}
-            </span>
-          ) : items.length > 0 ? (
-            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-              {items.length}
-            </span>
-          ) : null}
-        </button>
-      )}
-
       {open && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
-          <div className="flex-1" onClick={() => setOpen(false)} />
+          <div className="flex-1" onClick={onClose} />
           <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-lg">
             {/* Header */}
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
@@ -147,7 +104,7 @@ export const NotificationCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={onClose}
                   title="关闭"
                   className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
