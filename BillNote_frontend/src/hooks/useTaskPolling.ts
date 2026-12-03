@@ -7,6 +7,7 @@ import { get_task_status } from '@/services/note.ts'
 import { stripThinking } from '@/utils/thinking'
 
 const AUTO_INGESTED_KEY = 'bilinote-auto-ingested-tasks'
+const TRANSCRIPT_REFRESH_KEY = 'bilinote-transcript-refresh-v1'
 
 function hasBeenAutoIngested(taskId: string): boolean {
   try {
@@ -44,6 +45,40 @@ export const useTaskPolling = (interval = 3000) => {
   // 每次 tasks 更新，把最新的 tasks 同步进去
   useEffect(() => {
     tasksRef.current = tasks
+  }, [tasks])
+
+  // 一次性回源：服务器磁盘转写统一繁→简后，浏览器旧缓存里的繁体副本
+  // 按 SUCCESS 任务回源替换一次（think 已由 taskStore migrate 清洗）
+  const transcriptRefreshedRef = useRef(false)
+  useEffect(() => {
+    if (transcriptRefreshedRef.current) return
+    try {
+      if (localStorage.getItem(TRANSCRIPT_REFRESH_KEY)) return
+    } catch {
+      return
+    }
+    const successTasks = tasks.filter(t => t.status === 'SUCCESS')
+    if (successTasks.length === 0) return
+    transcriptRefreshedRef.current = true
+    ;(async () => {
+      await Promise.allSettled(
+        successTasks.map(async t => {
+          try {
+            const res = await get_task_status(t.id)
+            if (res?.status === 'SUCCESS' && res.result?.transcript) {
+              useTaskStore.getState().refreshTaskTranscript(t.id, res.result.transcript)
+            }
+          } catch (e) {
+            console.warn(`⚠️ 任务 ${t.id} 转写回源失败，保留本地副本：`, e)
+          }
+        }),
+      )
+      try {
+        localStorage.setItem(TRANSCRIPT_REFRESH_KEY, '1')
+      } catch {
+        // ignore
+      }
+    })()
   }, [tasks])
 
   useEffect(() => {

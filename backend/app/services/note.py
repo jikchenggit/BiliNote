@@ -38,6 +38,7 @@ from app.utils.screenshot_marker import extract_screenshot_timestamps
 from app.utils.status_code import StatusCode
 from app.utils.video_helper import generate_screenshot
 from app.utils.video_reader import VideoReader
+from app.utils.zh_hans import simplify_transcript
 
 # ------------------ 环境变量与全局配置 ------------------
 
@@ -211,6 +212,12 @@ class NoteGenerator:
                     status_phase=TaskStatus.TRANSCRIBING,
                     task_id=task_id,
                 )
+
+            # 3.5 繁→简统一出口：缓存/平台字幕/各转写器拿到的结果都过一遍，
+            # 并回写缓存，保证磁盘与入库口径一致
+            transcript = simplify_transcript(transcript)
+            if transcript is not None:
+                write_json_atomic(str(transcript_cache_file), asdict(transcript))
 
             # 4. GPT 总结
             _check_pause(TaskStatus.SUMMARIZING)

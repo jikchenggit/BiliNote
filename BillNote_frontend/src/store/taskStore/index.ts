@@ -67,6 +67,7 @@ interface TaskStore {
   setCurrentTask: (taskId: string | null) => void
   getCurrentTask: () => Task | null
   retryTask: (id: string) => void
+  refreshTaskTranscript: (id: string, transcript: Transcript) => void
 }
 
 export const useTaskStore = create<TaskStore>()(
@@ -229,6 +230,13 @@ export const useTaskStore = create<TaskStore>()(
       clearTasks: () => set({ tasks: [], currentTaskId: null }),
 
       setCurrentTask: taskId => set({ currentTaskId: taskId }),
+
+      // 存量缓存回源专用：SUCCESS 任务不再轮询，繁→简清理后需强制替换转写副本，
+      // 不走 updateTaskContent（其对 SUCCESS→SUCCESS 早退且会追加版本）
+      refreshTaskTranscript: (id, transcript) =>
+        set(state => ({
+          tasks: state.tasks.map(t => (t.id === id ? { ...t, transcript } : t)),
+        })),
     }),
     {
       name: 'task-storage',
