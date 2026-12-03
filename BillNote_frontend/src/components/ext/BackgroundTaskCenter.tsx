@@ -92,6 +92,17 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
     },
   }
 
+// 状态组排序权重：正在执行/待执行/需处理的排前面，终态沉底，
+// 避免已完成任务占满首屏导致找不到正在执行的任务。
+const STATUS_RANK: Record<CenterTaskStatus, number> = {
+  running: 0,
+  queued: 1,
+  paused: 2,
+  failed: 3,
+  done: 4,
+  cancelled: 5,
+}
+
 // 按对象聚合的流水线行纯逻辑已抽到 utils/taskPipeline（无 React 依赖，可离线自测）：
 // 视频生成与其「视频笔记-{章节}」入库任务合并为一行；课件按 (课程, 文件名) 去重取最新。
 // 后端任务模型、断点落盘与暂停/继续/取消/重试端点全部不变。
@@ -155,9 +166,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         for (const t of list) nextMap.set(t.id, t.status)
         prevTaskStatusRef.current = nextMap
 
-        // 锁定已见任务的相对位置：后端按 updated_at/状态组排序，进度刷新与
-        // 暂停/继续都会改变排序键，直接 setTasks 会让卡片跳来跳去。
-        // 这里只更新状态不重排，新任务按后端顺序插到最前。
+        // 锁定已见任务的相对位置：后端按 updated_at/状态组排序，进度刷新会改变
+        // 排序键，直接 setTasks 会让卡片跳来跳去。这里只更新状态不重排，
+        // 新任务按后端顺序插到最前；状态组间的先后由行层 STATUS_RANK 稳定排序决定。
         setTasks(prev => {
           if (!prev.length) return list
           const pos = new Map(prev.map((t, i) => [t.id, i] as const))
@@ -233,12 +244,13 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     [courses, taskCourseMap],
   )
 
-  // 展示层聚合：保持 tasks 的锁定顺序，行在首个成员位置输出；
+  // 展示层聚合：行在首个成员位置输出；再按状态组稳定排序（组内保持锁定顺序，
+  // 进度刷新不跳动；状态变迁时行随组移动，完成的任务自动沉底）。
   // 后端任务本身不删不改，批量操作/轮询/通知仍基于原始任务列表。
-  const pipelineRows = useMemo(
-    () => buildPipelineRows(filteredTasks, chapterTitleById, courseNameOf),
-    [filteredTasks, chapterTitleById, courseNameOf],
-  )
+  const pipelineRows = useMemo(() => {
+    const rows = buildPipelineRows(filteredTasks, chapterTitleById, courseNameOf)
+    return rows.sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status])
+  }, [filteredTasks, chapterTitleById, courseNameOf])
 
   // 可暂停/恢复的任务（管理员 + 视频/Wiki + 未终态），供多选与一键操作圈定范围
   const isPausable = useCallback(
