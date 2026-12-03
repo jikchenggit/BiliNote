@@ -20,11 +20,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
+from app.utils.thinking import strip_thinking as _strip_all_forms
+
 # `<think>...</think>` / `<thinking>...` / `<reasoning>...</reasoning>`
-_THINKING_RE = re.compile(
-    r"<(think|thinking|reasoning|thought)\b[^>]*>.*?</\1>",
-    re.DOTALL | re.IGNORECASE,
-)
 _FENCE_RE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.DOTALL)
 
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
@@ -53,7 +51,8 @@ def strip_thinking(text: str) -> str:
     """剥离模型的思考块（<think> / <thinking> / <reasoning>）。"""
     if not text:
         return ""
-    return _THINKING_RE.sub("", text).strip()
+    # 与笔记入库同口径：成对 / 孤儿闭合前缀 / 未闭合开标签三形态统一剥离
+    return _strip_all_forms(text)
 
 
 def extract_json_payload(text: str) -> str:

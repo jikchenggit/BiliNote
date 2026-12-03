@@ -30,6 +30,7 @@ from .frontmatter import (
     today_str,
 )
 from .llm import LlmGateway
+from app.utils.thinking import strip_thinking
 from .prompts import (
     SECTION_LABELS,
     ANALYZE_SOURCE_PROMPT,
@@ -684,6 +685,9 @@ def ingest_source(
     result = IngestResult()
     today = today_str()
     system_prompt = build_system_prompt(schema_text)
+    # 入库前剥离思考块（与笔记同口径）：防旧前端副本/兼容端点把 think 带进 Wiki；
+    # 只清洗内存输入，不回写 raw 原件
+    content = strip_thinking(content)
     content_hash = compute_content_hash(content)
 
     if not force:
@@ -933,6 +937,8 @@ def ingest_conversation(
     result = IngestResult()
     today = today_str()
     system_prompt = build_system_prompt(schema_text)
+    question = strip_thinking(question)
+    answer = strip_thinking(answer)
     text = f"问题：{question}\n\n解答：{answer}"
 
     # 同一段问答重复沉淀是幂等的：按来源页内容哈希直接判重，
