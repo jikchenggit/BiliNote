@@ -151,7 +151,8 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     }
   }
 
-  // 双击课程名只折叠该课程下方的子项（新建章节入口），按课程记忆到 localStorage。
+  // 单击课程名展开/收起该课程下方的子菜单（新建章节入口），按课程记忆到 localStorage；
+  // 双击课程名才选中课程并打开章节列表抽屉。
   // 与顶级菜单的收栏手势用各自独立的 200ms 单/双击判定 ref，互不干扰；
   // 连点两个不同课程时先补执行上一个的单击动作，不会被误判成双击。
   const [collapsedCourseIds, setCollapsedCourseIds] = useState<string[]>(() => {
@@ -171,16 +172,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     }
   }
   const courseClickRef = useRef<{ key: string; timer: number; action: () => void } | null>(null)
-  const handleCourseItemClick = (courseId: string, action: () => void) => {
+  const handleCourseItemClick = (courseId: string, action: () => void, doubleAction: () => void) => {
     const pending = courseClickRef.current
     if (pending && pending.key === courseId) {
       window.clearTimeout(pending.timer)
       courseClickRef.current = null
-      applyCollapsedCourses(
-        collapsedCourseIds.includes(courseId)
-          ? collapsedCourseIds.filter(id => id !== courseId)
-          : [...collapsedCourseIds, courseId],
-      )
+      doubleAction()
       return
     }
     if (pending) {
@@ -583,11 +580,22 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       role="button"
                       tabIndex={0}
                       onClick={() =>
-                        handleCourseItemClick(course.id, () => {
-                          handleSelectCourse(course.id)
-                          setActiveDrawer('history')
-                          setHistoryCollapsed(false)
-                        })
+                        handleCourseItemClick(
+                          course.id,
+                          // 单击：展开/收起课程子菜单
+                          () =>
+                            applyCollapsedCourses(
+                              collapsedCourseIds.includes(course.id)
+                                ? collapsedCourseIds.filter(id => id !== course.id)
+                                : [...collapsedCourseIds, course.id],
+                            ),
+                          // 双击：选中课程并显示章节列表
+                          () => {
+                            handleSelectCourse(course.id)
+                            setActiveDrawer('history')
+                            setHistoryCollapsed(false)
+                          },
+                        )
                       }
                       onKeyDown={e => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -597,7 +605,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                           setHistoryCollapsed(false)
                         }
                       }}
-                      title={`${course.name}（共 ${chapters.length} 节章节，双击折叠/展开子项）`}
+                      title={`${course.name}（共 ${chapters.length} 节章节，单击展开/收起菜单，双击显示章节列表）`}
                       className={`group flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors select-none ${
                         isActiveCourse
                           ? 'bg-primary-light/80 font-medium text-primary'
@@ -611,7 +619,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       </span>
                       <span className="min-w-0 flex-1 truncate">{course.name}</span>
 
-                      {/* 子项折叠指示：双击课程名切换，管理员悬停时让位给操作按钮 */}
+                      {/* 子菜单折叠指示：单击课程名切换，管理员悬停时让位给操作按钮 */}
                       <ChevronDown
                         className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${
                           collapsedCourseIds.includes(course.id) ? '-rotate-90' : ''
