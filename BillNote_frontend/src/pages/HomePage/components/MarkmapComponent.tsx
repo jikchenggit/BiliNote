@@ -143,7 +143,8 @@ function filterMarkdownByDetail(markdown: string, level: MindmapDetailLevel): st
     const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
     if (headingMatch) {
       const depth = headingMatch[1].length
-      if (level === 'compact' && depth > 3) continue
+      // 精简只留 H1/H2 章节骨架：H3 及以下不再成节点，其下要点归入父章节限额
+      if (level === 'compact' && depth > 2) continue
       if (level === 'medium' && depth > 4) continue
       bulletCountInSection = 0
       out.push(`${headingMatch[1]} ${headingMatch[2]}`)
@@ -158,9 +159,15 @@ function filterMarkdownByDetail(markdown: string, level: MindmapDetailLevel): st
       if (!content) continue
 
       if (level === 'compact') {
-        // 精简模式：只保留顶层列表，每节最多 2 条，单条简短提炼
+        // 精简模式：只保留顶层列表，每章节最多 2 条；去掉加粗/行内代码/链接
+        // 装饰后限长 24 字，节点只留关键词级短语，避免长句撑爆导图
         if (indent >= 2 || bulletCountInSection >= 2) continue
-        if (content.length > 36) content = `${content.slice(0, 36)}…`
+        content = content
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/\*\*|__|`/g, '')
+          .trim()
+        if (!content) continue
+        if (content.length > 24) content = `${content.slice(0, 24)}…`
         bulletCountInSection += 1
         out.push(`- ${content}`)
       } else {
