@@ -22,6 +22,8 @@ import {
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
 import { useNotificationStore } from '@/store/notificationStore'
+import { useTaskStore } from '@/store/taskStore'
+import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 import { restartBackendService } from '@/services/system'
 import { videoStageInfo, wikiStageLabel } from '@/utils/taskProgress'
@@ -104,6 +106,59 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
 const isVideoNoteWikiTask = (t: CenterTaskItem) =>
   t.kind === 'wiki' && (t.title || '').startsWith('视频笔记-')
 
+// —— 按对象聚合的流水线行（纯展示层收敛）——
+// 视频生成与其「视频笔记-{章节}」入库任务合并为一行；课件按 (课程, 文件名) 去重取最新。
+// 后端任务模型、断点落盘与暂停/继续/取消/重试端点全部不变。
+interface PipelineRow {
+  key: string
+  segments: CenterTaskItem[]
+  primary: CenterTaskItem
+  title: string
+  course: string
+  status: CenterTaskStatus
+  progress: number
+  failedSegment: CenterTaskItem | null
+  errorText: string
+}
+
+const segStageLabel = (t: CenterTaskItem) =>
+  t.kind === 'wiki'
+    ? wikiStageLabel(t.stage)
+    : t.kind === 'video'
+      ? videoStageInfo(t.stage).label
+      : t.stage || ''
+
+function buildPipelineRow(
+  key: string,
+  segments: CenterTaskItem[],
+  title: string,
+  course: string,
+): PipelineRow {
+  const primary = segments[0]
+  const failedSegment = segments.find(s => s.status === 'failed') || null
+  const status: CenterTaskStatus = failedSegment
+    ? 'failed'
+    : segments.some(s => s.status === 'running')
+      ? 'running'
+      : segments.some(s => s.status === 'paused')
+        ? 'paused'
+        : segments.some(s => s.status === 'queued')
+          ? 'queued'
+          : segments.some(s => s.status === 'done')
+            ? 'done'
+            : 'cancelled'
+  // 视频流水线复合进度：笔记生成占 70%，笔记入库占 30%
+  const progress =
+    segments.length === 2 && primary.kind === 'video'
+      ? Math.round(primary.progress * 0.7 + segments[1].progress * 0.3)
+      : primary.progress
+  // 失败真因只取后端持久化字段：wiki 用 extra.error，视频用状态文件里的 message
+  const errorText = failedSegment
+    ? String(failedSegment.extra?.error || failedSegment.message || '')
+    : ''
+  return { key, segments, primary, title, course, status, progress, failedSegment, errorText }
+}
+
 export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   collapsed = false,
 }) => {
@@ -116,6 +171,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+  const localTasks = useTaskStore(state => state.tasks)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const courses = useCourseStore(state => state.courses)
   const prevTaskStatusRef = useRef<Map<string, CenterTaskStatus>>(new Map())
   const initializedRef = useRef(false)
 
@@ -223,6 +281,89 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     return tasks.filter(t => t.kind === filter)
   }, [tasks, filter])
 
+  // 本机章节标题表：视频任务 id → 章节名，用于匹配「视频笔记-{章节}」入库任务
+  const chapterTitleById = useMemo(
+    () => new Map(localTasks.map(t => [t.id, extractChapterName(t)] as const)),
+    [localTasks],
+  )
+  const courseNameOf = useCallback(
+    (taskId: string) => courses.find(c => c.id === taskCourseMap[taskId])?.name || '',
+    [courses, taskCourseMap],
+  )
+
+  // 展示层聚合：保持 tasks 的锁定顺序，行在首个成员位置输出；
+  // 后端任务本身不删不改，批量操作/轮询/通知仍基于原始任务列表。
+  const pipelineRows = useMemo(() => {
+    const consumed = new Set<string>()
+    const rows: PipelineRow[] = []
+
+    // 同标签的笔记入库任务取最新一条（历史重试记录不再单独成行）
+    const noteWikiByLabel = new Map<string, CenterTaskItem>()
+    for (const t of filteredTasks) {
+      if (!isVideoNoteWikiTask(t)) continue
+      const prev = noteWikiByLabel.get(t.title)
+      if (!prev || String(t.updated_at || '') > String(prev.updated_at || '')) {
+        noteWikiByLabel.set(t.title, t)
+      }
+    }
+    // 预先建立 视频→入库 配对，避免入库任务因 updated_at 更新而排在视频前时漏合并
+    const noteIdToVideoId = new Map<string, string>()
+    for (const t of filteredTasks) {
+      if (t.kind !== 'video') continue
+      const chapter = chapterTitleById.get(t.id) || t.title
+      const note =
+        noteWikiByLabel.get(`视频笔记-${chapter}`) ||
+        noteWikiByLabel.get(`视频笔记-${t.title}`)
+      if (note) noteIdToVideoId.set(note.id, t.id)
+    }
+    // 课件按 (课程, 文件名) 取最新：同一份课件的旧失败/旧完成记录是历史重试，状态以最新为准
+    const coursewareLatest = new Map<string, CenterTaskItem>()
+    for (const t of filteredTasks) {
+      if (t.kind !== 'wiki' || isVideoNoteWikiTask(t)) continue
+      const k = `${t.course || ''}||${t.title}`
+      const prev = coursewareLatest.get(k)
+      if (!prev || String(t.updated_at || '') > String(prev.updated_at || '')) {
+        coursewareLatest.set(k, t)
+      }
+    }
+
+    for (const t of filteredTasks) {
+      if (consumed.has(t.id)) continue
+      if (t.kind === 'video') {
+        const chapter = chapterTitleById.get(t.id) || t.title
+        const labels = new Set([`视频笔记-${chapter}`, `视频笔记-${t.title}`])
+        const note = filteredTasks.find(
+          w => isVideoNoteWikiTask(w) && labels.has(w.title) && noteIdToVideoId.get(w.id) === t.id,
+        )
+        for (const w of filteredTasks) {
+          if (isVideoNoteWikiTask(w) && labels.has(w.title)) consumed.add(w.id)
+        }
+        consumed.add(t.id)
+        const segs = note ? [t, note] : [t]
+        rows.push(buildPipelineRow(t.id, segs, chapter || t.title, courseNameOf(t.id)))
+      } else if (isVideoNoteWikiTask(t)) {
+        // 未匹配到视频任务的入库记录（视频卡片已被清理等）仍单独成行
+        consumed.add(t.id)
+        rows.push(
+          buildPipelineRow(t.id, [t], t.title.replace(/^视频笔记-/, ''), t.course || ''),
+        )
+      } else if (t.kind === 'wiki') {
+        const k = `${t.course || ''}||${t.title}`
+        const latest = coursewareLatest.get(k) || t
+        for (const w of filteredTasks) {
+          if (w.kind === 'wiki' && !isVideoNoteWikiTask(w) && `${w.course || ''}||${w.title}` === k) {
+            consumed.add(w.id)
+          }
+        }
+        rows.push(buildPipelineRow(latest.id, [latest], latest.title, latest.course || ''))
+      } else {
+        consumed.add(t.id)
+        rows.push(buildPipelineRow(t.id, [t], t.title, t.course || ''))
+      }
+    }
+    return rows
+  }, [filteredTasks, chapterTitleById, courseNameOf])
+
   // 可暂停/恢复的任务（管理员 + 视频/Wiki + 未终态），供多选与一键操作圈定范围
   const isPausable = useCallback(
     (t: CenterTaskItem) =>
@@ -242,14 +383,6 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   )
   const allSelected = pausableTasks.length > 0 && selectedTargets.length === pausableTasks.length
   const someSelected = selectedTargets.length > 0 && !allSelected
-
-  const toggleOne = (id: string) =>
-    setSelectedIds(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
 
   const toggleAll = () =>
     setSelectedIds(prev => {
@@ -397,6 +530,24 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       fetchCenterTasks()
     } catch (e: any) {
       toast.error(e?.message || '重试失败')
+    }
+  }
+
+  // 视频失败重试：复用 taskStore.retryTask（原参数 + 同 task_id 重新 generate_note），
+  // 不新增后端端点；本机无该任务记录时诚实提示去工作区重新发起。
+  const handleRetryVideo = async (task: CenterTaskItem) => {
+    const local = useTaskStore.getState().tasks.find(t => t.id === task.id)
+    if (!local?.formData) {
+      toast.error('该任务不在本机记录中，请到学习工作区重新发起生成')
+      return
+    }
+    await useTaskStore.getState().retryTask(task.id)
+    const after = useTaskStore.getState().tasks.find(t => t.id === task.id)
+    if (after?.status === 'PENDING') {
+      toast.success('已按原参数重新发起视频笔记生成')
+      fetchCenterTasks()
+    } else {
+      toast.error('重试未生效，请检查转写模型与供应商配置后重试')
     }
   }
 
@@ -663,57 +814,82 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
             {/* Task list */}
             <div className="flex-1 overflow-y-auto p-3">
-              {filteredTasks.length === 0 ? (
+              {pipelineRows.length === 0 ? (
                 <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-xs text-slate-400">
                   <Activity className="h-8 w-8 text-slate-300" />
                   <p>当前分类下暂无后台任务</p>
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {filteredTasks.map(task => {
-                    const kindMeta = isVideoNoteWikiTask(task)
-                      ? { label: '笔记入库', badgeClass: 'bg-primary-light text-primary', icon: Video }
-                      : KIND_META[task.kind] || KIND_META.system
-                    const statusMeta = STATUS_META[task.status] || STATUS_META.running
-                    const stageText =
-                      task.kind === 'wiki'
-                        ? wikiStageLabel(task.stage)
-                        : task.kind === 'video'
-                          ? videoStageInfo(task.stage).label
-                          : task.stage || ''
-                    const KindIcon = kindMeta.icon
-                    const pct = Math.max(0, Math.min(100, Math.round(task.progress || 0)))
-                    const isFinished =
-                      task.status === 'done' ||
-                      task.status === 'failed' ||
-                      task.status === 'cancelled'
+                  {pipelineRows.map(row => {
+                    const primary = row.primary
+                    const isPipeline = row.segments.length > 1
+                    const kindMeta =
+                      isPipeline || primary.kind === 'video'
+                        ? KIND_META.video
+                        : isVideoNoteWikiTask(primary)
+                          ? { label: '笔记入库', badgeClass: 'bg-primary-light text-primary', icon: Video }
+                          : KIND_META[primary.kind] || KIND_META.system
+                    const statusMeta = STATUS_META[row.status] || STATUS_META.running
+                    const pct = Math.max(0, Math.min(100, Math.round(row.progress || 0)))
+                    const pausableSegs = row.segments.filter(isPausable)
+                    const rowSelected =
+                      pausableSegs.length > 0 && pausableSegs.every(s => selectedIds.has(s.id))
+                    const activeSeg = row.segments.find(
+                      s => s.status === 'running' || s.status === 'queued' || s.status === 'paused',
+                    )
                     const canPauseResume =
                       isAdmin &&
-                      (task.kind === 'video' || task.kind === 'wiki') &&
-                      (task.status === 'running' ||
-                        task.status === 'queued' ||
-                        task.status === 'paused')
-                    const canCancel =
-                      isAdmin &&
-                      task.kind === 'wiki' &&
-                      (task.status === 'running' ||
-                        task.status === 'queued' ||
-                        task.status === 'paused')
-                    const canRetry =
-                      isAdmin && task.kind === 'wiki' && task.status === 'failed'
+                      !!activeSeg &&
+                      (activeSeg.kind === 'video' || activeSeg.kind === 'wiki')
+                    const cancelSeg = isAdmin
+                      ? row.segments.find(
+                          s =>
+                            s.kind === 'wiki' &&
+                            (s.status === 'running' || s.status === 'queued' || s.status === 'paused'),
+                        )
+                      : undefined
+                    const failedSeg = row.failedSegment
+                    const canRetryFailed =
+                      isAdmin && !!failedSeg && (failedSeg.kind === 'wiki' || failedSeg.kind === 'video')
+                    const isFinished =
+                      row.status === 'done' || row.status === 'failed' || row.status === 'cancelled'
+                    const stageText = segStageLabel(primary)
+                    const messageText =
+                      primary.message || stageText || (row.status === 'done' ? '处理完成' : '')
+                    const failedLabel = failedSeg
+                      ? failedSeg.kind === 'video'
+                        ? '笔记生成失败'
+                        : isVideoNoteWikiTask(failedSeg)
+                          ? '笔记入库失败'
+                          : '课件摄入失败'
+                      : '任务失败'
+                    const KindIcon = kindMeta.icon
 
                     return (
                       <div
-                        key={task.id}
-                        className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs transition-colors hover:border-slate-300"
+                        key={row.key}
+                        className={`rounded-xl border p-3 shadow-xs transition-colors ${
+                          row.status === 'failed'
+                            ? 'border-red-300 bg-red-50/40'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          {canPauseResume && (
+                          {pausableSegs.length > 0 && (
                             <input
                               type="checkbox"
-                              checked={selectedIds.has(task.id)}
-                              onChange={() => toggleOne(task.id)}
-                              aria-label={`选择任务 ${task.title || task.id}`}
+                              checked={rowSelected}
+                              onChange={() =>
+                                setSelectedIds(prev => {
+                                  const next = new Set(prev)
+                                  pausableSegs.forEach(s =>
+                                    rowSelected ? next.delete(s.id) : next.add(s.id),
+                                  )
+                                  return next
+                                })
+                              }
+                              aria-label={`选择任务 ${row.title || row.key}`}
                               className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
                             />
                           )}
@@ -725,28 +901,28 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 <KindIcon className="h-2.5 w-2.5" />
                                 {kindMeta.label}
                               </span>
-                              {task.course && (
+                              {row.course && (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                                  {task.course}
+                                  {row.course}
                                 </span>
                               )}
                               <span
                                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}
                               >
-                                {task.status === 'running' && (
+                                {row.status === 'running' && (
                                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
                                 )}
-                                {task.status === 'queued' && <Clock className="h-2.5 w-2.5" />}
-                                {task.status === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
-                                {task.status === 'failed' && <XCircle className="h-2.5 w-2.5" />}
+                                {row.status === 'queued' && <Clock className="h-2.5 w-2.5" />}
+                                {row.status === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
+                                {row.status === 'failed' && <XCircle className="h-2.5 w-2.5" />}
                                 {statusMeta.label}
                               </span>
                             </div>
                             <p
                               className="truncate text-xs font-semibold text-slate-800"
-                              title={task.title}
+                              title={row.title}
                             >
-                              {task.title || task.id}
+                              {row.title || row.key}
                             </p>
                           </div>
 
@@ -755,7 +931,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                           </span>
                         </div>
 
-                        {/* Progress bar */}
+                        {/* 总进度条（视频流水线为复合进度） */}
                         <div
                           role="progressbar"
                           aria-valuemin={0}
@@ -766,34 +942,70 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         >
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${statusMeta.barColor} ${
-                              task.status === 'running' ? 'animate-pulse' : ''
+                              row.status === 'running' ? 'animate-pulse' : ''
                             }`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
 
+                        {/* 流水线阶段链：笔记生成 → 笔记入库，同屏可见各段阶段与进度 */}
+                        {isPipeline && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                            {row.segments.map((s, i) => (
+                              <span
+                                key={s.id}
+                                title={s.message || segStageLabel(s)}
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  s.status === 'failed'
+                                    ? 'bg-red-100 text-red-700'
+                                    : s.status === 'done'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : s.status === 'running'
+                                        ? 'bg-primary-light text-primary'
+                                        : s.status === 'paused'
+                                          ? 'bg-amber-50 text-amber-700'
+                                          : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {i === 0 ? '笔记生成' : '笔记入库'} · {segStageLabel(s)}{' '}
+                                {Math.max(0, Math.min(100, Math.round(s.progress || 0)))}%
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* 失败真因：直接展示后端持久化的 error/message，不猜测不吞掉 */}
+                        {row.status === 'failed' && (
+                          <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] leading-4 text-red-700">
+                            <span className="font-semibold">{failedLabel}：</span>
+                            <span className="whitespace-pre-wrap break-words">
+                              {row.errorText || '后端未记录失败原因'}
+                            </span>
+                          </div>
+                        )}
+
                         {/* Message & Actions */}
                         <div className="mt-2 flex items-center justify-between gap-2">
                           <p
                             className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
-                            title={task.message || stageText}
+                            title={messageText}
                           >
-                            {task.message || stageText || (task.status === 'done' ? '处理完成' : '')}
+                            {row.status === 'failed' ? '' : messageText}
                           </p>
 
                           <div className="flex shrink-0 items-center gap-1">
-                            {canPauseResume && (
+                            {canPauseResume && activeSeg && (
                               <button
                                 type="button"
-                                onClick={() => handlePauseResume(task)}
-                                title={task.status === 'paused' ? '恢复执行该任务' : '暂停该任务，可随时恢复'}
+                                onClick={() => handlePauseResume(activeSeg)}
+                                title={activeSeg.status === 'paused' ? '恢复执行该任务' : '暂停该任务，可随时恢复'}
                                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                                  task.status === 'paused'
+                                  activeSeg.status === 'paused'
                                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                     : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                                 }`}
                               >
-                                {task.status === 'paused' ? (
+                                {activeSeg.status === 'paused' ? (
                                   <>
                                     <Play className="h-3 w-3" />
                                     继续
@@ -807,10 +1019,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               </button>
                             )}
 
-                            {canCancel && (
+                            {cancelSeg && (
                               <button
                                 type="button"
-                                onClick={() => handleCancelWiki(task)}
+                                onClick={() => handleCancelWiki(cancelSeg)}
                                 title="彻底取消该任务（不再写入 Wiki）"
                                 className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
@@ -819,11 +1031,19 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               </button>
                             )}
 
-                            {canRetry && (
+                            {canRetryFailed && failedSeg && (
                               <button
                                 type="button"
-                                onClick={() => handleRetryWiki(task)}
-                                title="按原参数重新摄入该课件"
+                                onClick={() =>
+                                  failedSeg.kind === 'wiki'
+                                    ? handleRetryWiki(failedSeg)
+                                    : handleRetryVideo(failedSeg)
+                                }
+                                title={
+                                  failedSeg.kind === 'wiki'
+                                    ? '按原参数重新摄入'
+                                    : '按原参数重新发起视频笔记生成'
+                                }
                                 className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary-light px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
                                 <RefreshCw className="h-3 w-3" />
@@ -831,13 +1051,13 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               </button>
                             )}
 
-                            {task.download_url && task.status === 'done' && (
+                            {primary.download_url && row.status === 'done' && (
                               <button
                                 type="button"
                                 onClick={() =>
                                   handleAuthenticatedDownload(
-                                    task.download_url!,
-                                    `${task.id || 'archive'}.zip`,
+                                    primary.download_url!,
+                                    `${primary.id || 'archive'}.zip`,
                                   )
                                 }
                                 className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -850,8 +1070,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                             {isFinished && (
                               <button
                                 type="button"
-                                onClick={() => handleDismiss(task.id)}
-                                title="清除此条记录"
+                                onClick={() => row.segments.forEach(s => handleDismiss(s.id))}
+                                title="清除此条记录（含流水线内各段任务）"
                                 className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
                                 <Trash2 className="h-3 w-3" />

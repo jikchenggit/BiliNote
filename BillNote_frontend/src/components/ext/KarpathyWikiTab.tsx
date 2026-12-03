@@ -5,6 +5,7 @@ import { useTaskStore } from '@/store/taskStore'
 import toast from 'react-hot-toast'
 import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
+import { CourseBindingBoard } from '@/components/ext/CourseBindingBoard'
 import { wikiStageLabel } from '@/utils/taskProgress'
 import type { Transcript } from '@/store/taskStore'
 import {
@@ -42,6 +43,7 @@ import {
   X,
   Crosshair,
   Video,
+  Network,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -311,6 +313,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [followBanner, setFollowBanner] = useState('')
   const [showHelp, setShowHelp] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
+  const [showBoard, setShowBoard] = useState(false)
   const [ledger, setLedger] = useState<LedgerItem[]>([])
   const [ledgerLoading, setLedgerLoading] = useState(false)
   const [ledgerError, setLedgerError] = useState('')
@@ -1558,6 +1561,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowBoard(true)}
+            title="一屏查看视频（章节）与课件（PDF）的 N:M 绑定全貌与摄入状态，孤立/失败节点一目了然"
+            className={`flex items-center gap-1 rounded px-2 py-1 ${
+              showBoard
+                ? 'bg-violet-100 font-semibold text-violet-800'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <Network className="h-3.5 w-3.5" />
+            <span>关联看板</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => fetchOverview()}
             title="刷新目录与词条列表"
             className="rounded border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100"
@@ -2216,6 +2233,18 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* 视频 ↔ 课件 N:M 关联看板（只读查看 + 定位，全员可用） */}
+      {showBoard && (
+        <CourseBindingBoard
+          courseName={courseName}
+          onClose={() => setShowBoard(false)}
+          onOpenPage={slug => {
+            setShowBoard(false)
+            loadSlug(slug)
+          }}
+        />
+      )}
     </div>
   )
 }

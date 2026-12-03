@@ -1,0 +1,725 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  X,
+  RefreshCw,
+  ZoomIn,
+  ZoomOut,
+  Maximize,
+  Video,
+  FileText,
+  ExternalLink,
+  Activity,
+  AlertCircle,
+} from 'lucide-react'
+import { useAuthStore } from '@/store/authStore'
+import { useCourseStore, extractChapterName } from '@/store/courseStore'
+import { useTaskStore } from '@/store/taskStore'
+import { wikiStageLabel, videoStageInfo } from '@/utils/taskProgress'
+
+/**
+ * 视频（章节）↔ 课件（PDF）N:M 关联看板。
+ *
+ * 数据源（不新建本地状态）：
+ * - 绑定关系：courseStore.chapterPdfsMap（N:M 主数据源，兼容旧版单文件 map）
+ * - 课件摄入状态：GET /api/ext/wiki/ingest-ledger（后端逐源台账）
+ * - 视频/入库实时进度：GET /api/tasks/center（统一任务中心，学员 401 时静默降级为本机任务状态）
+ *
+ * 交互边界：只读「查看 + 定位」，不提供绑定/解绑/摄入等写操作；
+ * 失败节点展示后端持久化 error，并可跳转来源词条或任务中心。
+ */
+
+interface CenterTask {
+  id: string
+  kind: string
+  title: string
+  course?: string
+  stage?: string
+  status: string
+  progress: number
+  message?: string
+  extra?: Record<string, any>
+}
+
+interface LedgerItem {
+  kind: 'courseware' | 'video-note'
+  name: string
+  match_key?: string
+  status: string
+  source_page: string
+  error: string
+  touched_pages: string[]
+  updated: string
+}
+
+type VideoState = 'no_note' | 'note_ready' | 'ingested' | 'ingest_failed'
+type PdfState = 'not_ingested' | 'ingesting' | 'ingested' | 'failed'
+
+interface BoardNode {
+  id: string
+  side: 'video' | 'pdf'
+  label: string
+  state: VideoState | PdfState
+  stateLabel: string
+  /** 失败原因 / 进行中阶段提示（来自后端持久化字段） */
+  detail: string
+  sourcePage: string
+  orphan: boolean
+  /** 关联对端节点 id 列表 */
+  links: string[]
+}
+
+interface BoardEdge {
+  videoId: string
+  pdfId: string
+}
+
+// SVG 填充需要具体色值（Tailwind class 不作用于 SVG 属性）
+const VIDEO_STATE_META: Record<VideoState, { label: string; fill: string; stroke: string; text: string }> = {
+  no_note: { label: '笔记未生成', fill: '#f8fafc', stroke: '#cbd5e1', text: '#64748b' },
+  note_ready: { label: '已生成未入库', fill: '#fffbeb', stroke: '#fcd34d', text: '#b45309' },
+  ingested: { label: '入库成功', fill: '#ecfdf5', stroke: '#6ee7b7', text: '#047857' },
+  ingest_failed: { label: '入库失败', fill: '#fef2f2', stroke: '#f87171', text: '#b91c1c' },
+}
+
+const PDF_STATE_META: Record<PdfState, { label: string; fill: string; stroke: string; text: string }> = {
+  not_ingested: { label: '未摄入', fill: '#f8fafc', stroke: '#cbd5e1', text: '#64748b' },
+  ingesting: { label: '摄入中', fill: '#f5f3ff', stroke: '#c4b5fd', text: '#6d28d9' },
+  ingested: { label: '已摄入', fill: '#ecfdf5', stroke: '#6ee7b7', text: '#047857' },
+  failed: { label: '摄入失败', fill: '#fef2f2', stroke: '#f87171', text: '#b91c1c' },
+}
+
+const RUNNING_LEDGER_STAGES = new Set(['queued', 'parsing', 'compiling', 'analyzing', 'writing', 'organizing', 'paused'])
+
+const NODE_W = 250
+const NODE_H = 54
+const ROW_GAP = 70
+const COL_VIDEO_X = 40
+const COL_PDF_X = 620
+const TOP_PAD = 56
+
+function nodeMeta(node: BoardNode) {
+  return node.side === 'video'
+    ? VIDEO_STATE_META[node.state as VideoState]
+    : PDF_STATE_META[node.state as PdfState]
+}
+
+function truncateLabel(s: string, max = 18): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s
+}
+
+interface CourseBindingBoardProps {
+  courseName: string
+  onClose: () => void
+  /** 跳转打开 Wiki 来源词条（由 KarpathyWikiTab 提供 loadSlug） */
+  onOpenPage: (slug: string) => void
+}
+
+export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
+  courseName,
+  onClose,
+  onOpenPage,
+}) => {
+  const courses = useCourseStore(state => state.courses)
+  const taskCourseMap = useCourseStore(state => state.taskCourseMap)
+  const chapterPdfsMap = useCourseStore(state => state.chapterPdfsMap)
+  const chapterPdfMap = useCourseStore(state => state.chapterPdfMap)
+  const tasks = useTaskStore(state => state.tasks)
+
+  const [course, setCourse] = useState(courseName || courses[0]?.name || 'KCSM')
+  const [ledger, setLedger] = useState<LedgerItem[]>([])
+  const [centerTasks, setCenterTasks] = useState<CenterTask[]>([])
+  const [loading, setLoading] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [view, setView] = useState({ x: 0, y: 0, k: 1 })
+
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const panRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null)
+  const viewRef = useRef(view)
+  viewRef.current = view
+
+  const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+
+  const fetchAll = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setLoading(true)
+      const qs = `course=${encodeURIComponent(course)}`
+      try {
+        const res = await fetch(`/api/ext/wiki/ingest-ledger?${qs}`)
+        if (res.ok) {
+          const d = await res.json()
+          setLedger(Array.isArray(d.items) ? d.items : [])
+        }
+      } catch {
+        // 静默忽略轮询网络抖动
+      }
+      try {
+        const res = await fetch(`${apiBase}/api/tasks/center`, {
+          headers: useAuthStore.getState().getAuthHeaders(),
+        })
+        // 学员/未登录 401：静默降级为仅本机任务状态 + 台账
+        if (res.ok) {
+          const d = await res.json()
+          setCenterTasks(Array.isArray(d.tasks) ? d.tasks : [])
+        }
+      } catch {
+        // 静默
+      } finally {
+        if (showSpinner) setLoading(false)
+      }
+    },
+    [course, apiBase],
+  )
+
+  // 打开即拉取 + 5 秒轮询（随任务进度刷新）
+  useEffect(() => {
+    fetchAll(true)
+    const timer = window.setInterval(() => fetchAll(), 5000)
+    return () => window.clearInterval(timer)
+  }, [fetchAll])
+
+  // ── 节点与连线派生（全部来自主数据源，不落本地状态）──
+  const chapters = useMemo(() => {
+    const defaultCourseId = courses[0]?.id || 'kcsm'
+    return tasks.filter(t => {
+      const cid = taskCourseMap[t.id]
+      const resolved = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
+      return courses.find(c => c.id === resolved)?.name === course
+    })
+  }, [tasks, taskCourseMap, courses, course])
+
+  const pdfsOf = useCallback(
+    (taskId: string): string[] => {
+      const list = chapterPdfsMap[taskId]
+      if (Array.isArray(list) && list.length > 0) return list.filter(Boolean)
+      const single = chapterPdfMap[taskId]
+      return single ? [single] : []
+    },
+    [chapterPdfsMap, chapterPdfMap],
+  )
+
+  const { nodes, edges } = useMemo(() => {
+    const videoNodes: BoardNode[] = []
+    const edgeList: BoardEdge[] = []
+    const pdfNames = new Set<string>()
+
+    for (const t of chapters) {
+      const title = extractChapterName(t) || t.id
+      const matchKey = `视频笔记-${title}`
+      const cv = centerTasks.find(c => c.kind === 'video' && c.id === t.id)
+      const noteItem = ledger.find(
+        i => i.kind === 'video-note' && ((i.match_key || '').trim() === matchKey || i.name === title),
+      )
+      const noteGenerated = t.status === 'SUCCESS' || cv?.status === 'done'
+
+      let state: VideoState = 'no_note'
+      let detail = ''
+      let sourcePage = ''
+      if (noteItem?.status === 'done') {
+        state = 'ingested'
+        sourcePage = noteItem.source_page || ''
+      } else if (noteItem?.status === 'failed') {
+        state = 'ingest_failed'
+        detail = noteItem.error || '后端未记录失败原因'
+      } else if (noteGenerated) {
+        state = 'note_ready'
+        if (noteItem && RUNNING_LEDGER_STAGES.has(noteItem.status)) {
+          detail = `笔记入库中：${wikiStageLabel(noteItem.status)}`
+        }
+      } else if (cv?.status === 'failed') {
+        detail = cv.message || '后端未记录失败原因'
+      } else if (cv && (cv.status === 'running' || cv.status === 'queued' || cv.status === 'paused')) {
+        detail = `笔记生成中：${videoStageInfo(cv.stage).label} ${Math.round(cv.progress || 0)}%`
+      }
+
+      const bound = pdfsOf(t.id)
+      bound.forEach(fn => {
+        pdfNames.add(fn)
+        edgeList.push({ videoId: t.id, pdfId: fn })
+      })
+      videoNodes.push({
+        id: t.id,
+        side: 'video',
+        label: title,
+        state,
+        stateLabel: VIDEO_STATE_META[state].label,
+        detail,
+        sourcePage,
+        orphan: bound.length === 0,
+        links: bound,
+      })
+    }
+
+    // 课件全集 = 后端台账 raw/ 目录 ∪ 本地绑定引用（台账缺失时绑定仍可见）
+    for (const i of ledger) {
+      if (i.kind === 'courseware') pdfNames.add(i.name)
+    }
+    const pdfNodes: BoardNode[] = []
+    for (const fn of Array.from(pdfNames).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))) {
+      const item = ledger.find(i => i.kind === 'courseware' && i.name === fn)
+      let state: PdfState = 'not_ingested'
+      let detail = ''
+      if (item) {
+        if (item.status === 'done') state = 'ingested'
+        else if (item.status === 'failed') {
+          state = 'failed'
+          detail = item.error || '后端未记录失败原因'
+        } else if (RUNNING_LEDGER_STAGES.has(item.status)) {
+          state = 'ingesting'
+          detail = `摄入中：${wikiStageLabel(item.status)}`
+        }
+      }
+      const links = edgeList.filter(e => e.pdfId === fn).map(e => e.videoId)
+      pdfNodes.push({
+        id: fn,
+        side: 'pdf',
+        label: fn,
+        state,
+        stateLabel: PDF_STATE_META[state].label,
+        detail,
+        sourcePage: item?.source_page || '',
+        orphan: links.length === 0,
+        links,
+      })
+    }
+
+    // 只保留两端都存在的连线（课件被删除等历史绑定不画）
+    const videoIds = new Set(videoNodes.map(n => n.id))
+    const validEdges = edgeList.filter(e => videoIds.has(e.videoId) && pdfNames.has(e.pdfId))
+    return { nodes: [...videoNodes, ...pdfNodes], edges: validEdges }
+  }, [chapters, ledger, centerTasks, pdfsOf])
+
+  // ── 自动布局：双列 + barycenter 排序减少连线交叉 ──
+  const layout = useMemo(() => {
+    let videos = nodes.filter(n => n.side === 'video')
+    let pdfs = nodes.filter(n => n.side === 'pdf')
+    const edgeSet = edges
+    for (let pass = 0; pass < 3; pass++) {
+      const vPos = new Map(videos.map((n, i) => [n.id, i] as const))
+      pdfs = [...pdfs].sort((a, b) => {
+        const bary = (n: BoardNode, pos: Map<string, number>, fallback: number) => {
+          const idx = edgeSet
+            .filter(e => e.pdfId === n.id)
+            .map(e => pos.get(e.videoId))
+            .filter((x): x is number => x !== undefined)
+          return idx.length ? idx.reduce((s, x) => s + x, 0) / idx.length : fallback
+        }
+        return bary(a, vPos, videos.length) - bary(b, vPos, videos.length)
+      })
+      const pPos = new Map(pdfs.map((n, i) => [n.id, i] as const))
+      videos = [...videos].sort((a, b) => {
+        const bary = (n: BoardNode, pos: Map<string, number>, fallback: number) => {
+          const idx = edgeSet
+            .filter(e => e.videoId === n.id)
+            .map(e => pos.get(e.pdfId))
+            .filter((x): x is number => x !== undefined)
+          return idx.length ? idx.reduce((s, x) => s + x, 0) / idx.length : fallback
+        }
+        return bary(a, pPos, pdfs.length) - bary(b, pPos, pdfs.length)
+      })
+    }
+    const pos = new Map<string, { x: number; y: number }>()
+    videos.forEach((n, i) => pos.set(n.id, { x: COL_VIDEO_X, y: TOP_PAD + i * ROW_GAP }))
+    pdfs.forEach((n, i) => pos.set(n.id, { x: COL_PDF_X, y: TOP_PAD + i * ROW_GAP }))
+    const contentW = COL_PDF_X + NODE_W + 40
+    const contentH = TOP_PAD + Math.max(videos.length, pdfs.length) * ROW_GAP + 30
+    return { videos, pdfs, pos, contentW, contentH }
+  }, [nodes, edges])
+
+  const resetView = useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    const cw = el.clientWidth
+    const ch = el.clientHeight
+    const k = Math.min(cw / layout.contentW, ch / layout.contentH, 1)
+    setView({ x: (cw - layout.contentW * k) / 2, y: 12, k })
+  }, [layout.contentW, layout.contentH])
+
+  // 数据/课程变化后自适应视图（首次打开、切课程、节点数变化）
+  useEffect(() => {
+    resetView()
+  }, [resetView, course])
+
+  // 滚轮缩放（native listener 才能 preventDefault，React onWheel 是 passive）
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      const cx = e.clientX - rect.left
+      const cy = e.clientY - rect.top
+      const v = viewRef.current
+      const factor = Math.exp(-e.deltaY * 0.0012)
+      const k = Math.max(0.25, Math.min(3, v.k * factor))
+      const scale = k / v.k
+      setView({ k, x: cx - (cx - v.x) * scale, y: cy - (cy - v.y) * scale })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const zoomBy = (factor: number) => {
+    const el = containerRef.current
+    if (!el) return
+    const cx = el.clientWidth / 2
+    const cy = el.clientHeight / 2
+    const v = viewRef.current
+    const k = Math.max(0.25, Math.min(3, v.k * factor))
+    const scale = k / v.k
+    setView({ k, x: cx - (cx - v.x) * scale, y: cy - (cy - v.y) * scale })
+  }
+
+  const selected = nodes.find(n => n.id === selectedId) || null
+  const orphanCount = nodes.filter(n => n.orphan).length
+  const failedCount = nodes.filter(n => n.state === 'ingest_failed' || n.state === 'failed').length
+
+  const edgeFailed = (e: BoardEdge) => {
+    const v = nodes.find(n => n.id === e.videoId)
+    const p = nodes.find(n => n.id === e.pdfId)
+    return v?.state === 'ingest_failed' || p?.state === 'failed'
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
+      <div className="flex h-full max-h-[860px] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        {/* Header */}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
+          <Activity className="h-4 w-4 text-violet-600" />
+          <h2 className="text-sm font-semibold text-slate-900">视频 ↔ 课件关联看板</h2>
+          <select
+            value={course}
+            onChange={e => {
+              setCourse(e.target.value)
+              setSelectedId(null)
+            }}
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-300"
+            title="切换课程查看绑定全貌"
+          >
+            {courses.map(c => (
+              <option key={c.id} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <span className="text-[11px] text-slate-500">
+            {layout.videos.length} 节视频 · {layout.pdfs.length} 份课件 · {edges.length} 条绑定
+            {orphanCount > 0 && <span className="ml-1 text-amber-600">· {orphanCount} 个孤立</span>}
+            {failedCount > 0 && <span className="ml-1 text-red-600">· {failedCount} 个失败</span>}
+          </span>
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => zoomBy(1.25)}
+              title="放大"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => zoomBy(0.8)}
+              title="缩小"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={resetView}
+              title="重置视图（自适应画布）"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <Maximize className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => fetchAll(true)}
+              title="刷新绑定与摄入状态"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              title="关闭看板"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+          {/* 画布 */}
+          <div
+            ref={containerRef}
+            className="relative min-w-0 flex-1 cursor-grab touch-none overflow-hidden bg-slate-50 active:cursor-grabbing"
+            onPointerDown={e => {
+              panRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                baseX: viewRef.current.x,
+                baseY: viewRef.current.y,
+              }
+              ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
+            }}
+            onPointerMove={e => {
+              const p = panRef.current
+              if (!p) return
+              setView(v => ({ ...v, x: p.baseX + (e.clientX - p.startX), y: p.baseY + (e.clientY - p.startY) }))
+            }}
+            onPointerUp={() => {
+              panRef.current = null
+            }}
+            onPointerCancel={() => {
+              panRef.current = null
+            }}
+          >
+            {nodes.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                <Activity className="h-8 w-8 text-slate-300" />
+                <p>当前课程还没有视频章节或课件</p>
+                <p>先在「课程与章节」上传视频 / 课件并生成课程</p>
+              </div>
+            ) : (
+              <svg className="h-full w-full select-none" role="img" aria-label="视频与课件绑定关系图">
+                <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
+                  {/* 列标题 */}
+                  <text x={COL_VIDEO_X + NODE_W / 2} y={30} textAnchor="middle" fontSize={13} fontWeight={600} fill="#475569">
+                    视频（章节）
+                  </text>
+                  <text x={COL_PDF_X + NODE_W / 2} y={30} textAnchor="middle" fontSize={13} fontWeight={600} fill="#475569">
+                    课件（PDF）
+                  </text>
+
+                  {/* 连线（先画线再画节点，节点覆盖线端） */}
+                  {edges.map(e => {
+                    const a = layout.pos.get(e.videoId)
+                    const b = layout.pos.get(e.pdfId)
+                    if (!a || !b) return null
+                    const x1 = a.x + NODE_W
+                    const y1 = a.y + NODE_H / 2
+                    const x2 = b.x
+                    const y2 = b.y + NODE_H / 2
+                    const mx = (x1 + x2) / 2
+                    const highlighted = selectedId === e.videoId || selectedId === e.pdfId
+                    const failed = edgeFailed(e)
+                    return (
+                      <path
+                        key={`${e.videoId}::${e.pdfId}`}
+                        d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                        fill="none"
+                        stroke={failed ? '#f87171' : highlighted ? '#7c3aed' : '#c4b5fd'}
+                        strokeWidth={highlighted ? 2.5 : 1.5}
+                        opacity={selectedId && !highlighted ? 0.3 : 0.9}
+                      />
+                    )
+                  })}
+
+                  {/* 节点 */}
+                  {nodes.map(n => {
+                    const p = layout.pos.get(n.id)
+                    if (!p) return null
+                    const meta = nodeMeta(n)
+                    const isSel = selectedId === n.id
+                    const isFailed = n.state === 'ingest_failed' || n.state === 'failed'
+                    return (
+                      <g
+                        key={`${n.side}:${n.id}`}
+                        transform={`translate(${p.x},${p.y})`}
+                        className="cursor-pointer"
+                        onPointerDown={e => e.stopPropagation()}
+                        onClick={() => setSelectedId(isSel ? null : n.id)}
+                      >
+                        <rect
+                          width={NODE_W}
+                          height={NODE_H}
+                          rx={10}
+                          fill={meta.fill}
+                          stroke={isSel ? '#7c3aed' : meta.stroke}
+                          strokeWidth={isSel ? 2.5 : isFailed ? 2 : 1.2}
+                        />
+                        {/* 类型图标位（用简单图形区分视频/课件） */}
+                        <circle cx={16} cy={NODE_H / 2} r={5} fill={meta.stroke} />
+                        <text x={30} y={22} fontSize={11.5} fontWeight={600} fill="#1e293b">
+                          {truncateLabel(n.label)}
+                        </text>
+                        <text x={30} y={40} fontSize={10} fill={meta.text}>
+                          {n.stateLabel}
+                          {n.orphan ? ' · 孤立' : ''}
+                        </text>
+                        {n.orphan && (
+                          <g transform={`translate(${NODE_W - 40}, 8)`}>
+                            <rect width={32} height={16} rx={8} fill="#fef3c7" stroke="#fcd34d" strokeWidth={0.8} />
+                            <text x={16} y={11.5} textAnchor="middle" fontSize={9} fill="#b45309">
+                              孤立
+                            </text>
+                          </g>
+                        )}
+                        {isFailed && (
+                          <g transform={`translate(${NODE_W - 18}, ${NODE_H - 18})`}>
+                            <circle cx={7} cy={7} r={7} fill="#ef4444" />
+                            <text x={7} y={11} textAnchor="middle" fontSize={10} fontWeight={700} fill="#fff">
+                              !
+                            </text>
+                          </g>
+                        )}
+                        <title>{`${n.label}\n${n.stateLabel}${n.detail ? `\n${n.detail}` : ''}`}</title>
+                      </g>
+                    )
+                  })}
+                </g>
+              </svg>
+            )}
+            <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/85 px-2 py-1 text-[10px] text-slate-400">
+              拖拽平移 · 滚轮缩放 · 点击节点查看详情
+            </div>
+          </div>
+
+          {/* 详情面板 */}
+          {selected && (
+            <div className="w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-3 text-xs">
+              <div className="mb-2 flex items-start justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-800">
+                  {selected.side === 'video' ? (
+                    <Video className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  )}
+                  <span className="break-all">{selected.label}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  title="关闭详情"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span
+                  className="rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                  style={{
+                    backgroundColor: nodeMeta(selected).fill,
+                    borderColor: nodeMeta(selected).stroke,
+                    color: nodeMeta(selected).text,
+                  }}
+                >
+                  {selected.stateLabel}
+                </span>
+                {selected.orphan && (
+                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                    孤立：{selected.side === 'video' ? '未绑定任何课件' : '未绑定任何视频'}
+                  </span>
+                )}
+              </div>
+
+              {selected.detail && (
+                <div
+                  className={`mb-2 rounded-md border px-2 py-1.5 text-[11px] leading-4 ${
+                    selected.state === 'ingest_failed' || selected.state === 'failed'
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-violet-200 bg-violet-50 text-violet-700'
+                  }`}
+                >
+                  {(selected.state === 'ingest_failed' || selected.state === 'failed') && (
+                    <span className="mb-0.5 flex items-center gap-1 font-semibold">
+                      <AlertCircle className="h-3 w-3" /> 失败原因（后端记录）
+                    </span>
+                  )}
+                  <span className="whitespace-pre-wrap break-words">{selected.detail}</span>
+                </div>
+              )}
+
+              <div className="mb-2">
+                <p className="mb-1 font-medium text-slate-500">
+                  {selected.side === 'video' ? '绑定的课件' : '绑定的视频'}（{selected.links.length}）
+                </p>
+                {selected.links.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">
+                    暂无绑定，可在「课程与章节 → 配套 PDF」中补齐关联
+                  </p>
+                ) : (
+                  <ul className="space-y-1">
+                    {selected.links.map(id => {
+                      const other = nodes.find(n => n.id === id)
+                      return (
+                        <li key={id}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(id)}
+                            className="w-full truncate rounded bg-slate-50 px-2 py-1 text-left text-[11px] text-slate-600 hover:bg-violet-50 hover:text-violet-700"
+                            title={other?.label || id}
+                          >
+                            {other?.label || id}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {selected.sourcePage && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPage(selected.sourcePage)}
+                    className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-violet-700"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    打开来源词条 [[{selected.sourcePage}]]
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('bilinote-open-task-center'))
+                    onClose()
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  <Activity className="h-3 w-3" />
+                  在任务中心查看 / 重试
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 图例 */}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200 bg-slate-50/70 px-4 py-2 text-[10px] text-slate-500">
+          <span className="font-medium text-slate-600">视频状态:</span>
+          {(Object.keys(VIDEO_STATE_META) as VideoState[]).map(k => (
+            <span key={k} className="inline-flex items-center gap-1">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-sm border"
+                style={{ backgroundColor: VIDEO_STATE_META[k].fill, borderColor: VIDEO_STATE_META[k].stroke }}
+              />
+              {VIDEO_STATE_META[k].label}
+            </span>
+          ))}
+          <span className="ml-2 font-medium text-slate-600">课件状态:</span>
+          {(Object.keys(PDF_STATE_META) as PdfState[]).map(k => (
+            <span key={k} className="inline-flex items-center gap-1">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-sm border"
+                style={{ backgroundColor: PDF_STATE_META[k].fill, borderColor: PDF_STATE_META[k].stroke }}
+              />
+              {PDF_STATE_META[k].label}
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-100" />
+            孤立（无绑定）
+          </span>
+          <span className="ml-auto">绑定以课程 N:M 绑定表为准 · 状态以后端台账与任务中心为准 · 每 5 秒自动刷新</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default CourseBindingBoard
