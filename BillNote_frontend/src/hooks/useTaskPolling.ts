@@ -176,7 +176,7 @@ export const useTaskPolling = (interval = 3000) => {
                   kind: 'video',
                   failed: true,
                   title: `笔记生成失败：${extractChapterName(task) || '未命名视频'}`,
-                  detail: res.message || '后端未记录失败原因，可在任务中心查看并重试',
+                  detail: (res as any).message || '后端未记录失败原因，可在任务中心查看并重试',
                   course: courseName,
                   taskId: task.id,
                   dedupeKey: `video-failed:${task.id}`,
