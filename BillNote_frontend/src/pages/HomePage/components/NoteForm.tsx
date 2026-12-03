@@ -173,6 +173,14 @@ function nameMatchScore(videoName: string, pdfName: string): number {
   return 0
 }
 
+/** generateNote 实际返回：响应拦截器已解包为业务 payload（服务层类型声明仍是 AxiosResponse，此处断言对齐运行时） */
+type GenerateNoteResult = {
+  task_id: string
+  skipped?: boolean
+  reason?: string
+  existing_title?: string
+}
+
 /* -------------------- 主组件 -------------------- */
 const NoteForm = () => {
   const navigate = useNavigate()
@@ -650,7 +658,7 @@ const NoteForm = () => {
           provider_id: matchedModel.provider_id,
           // 新建任务不传 task_id（后端校验器拒绝空串，省略即走新建 uuid 分支）
         }
-        const data = await generateNote(payload, { silent: true })
+        const data = (await generateNote(payload, { silent: true })) as GenerateNoteResult
         // 幂等跳过：后端判定同一视频已有成功笔记，复用旧 task_id，不新建任务
         if (data.skipped) {
           skipped += 1
@@ -701,7 +709,7 @@ const NoteForm = () => {
           provider_id: matchedModel.provider_id,
           // 新建任务不传 task_id（后端校验器拒绝空串，省略即走新建 uuid 分支）
         }
-        const data = await generateNote(payload, { silent: true })
+        const data = (await generateNote(payload, { silent: true })) as GenerateNoteResult
         // 幂等跳过：复用已有成功任务；跳过生成不等于跳过关联，仍参与 N:M 绑定
         if (data.skipped) {
           skippedVideos += 1
@@ -796,7 +804,7 @@ const NoteForm = () => {
     }
 
     try {
-      const data = await generateNote(payload)
+      const data = (await generateNote(payload)) as GenerateNoteResult
       if (data.skipped) {
         toast.success(data.reason || '已存在，已跳过重复生成')
       }
