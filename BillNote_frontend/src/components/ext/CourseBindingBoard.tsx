@@ -103,6 +103,12 @@ const RUNNING_LEDGER_STAGES = new Set(['queued', 'parsing', 'compiling', 'analyz
 /** 全局共享模式下的「全部课程」哨兵值（course 模式不会出现） */
 const ALL_COURSES = '__all__'
 
+/** 课程归一化键（与后端 ledger.course_key 同口径）：台账 course 可能是目录名 kcsm 或显示名 KCSM，全等比较会失配 */
+function courseKey(name?: string): string {
+  const n = (name || '').trim().toLowerCase()
+  return !n || n === 'default' || n === 'kcsm' ? 'kcsm' : n
+}
+
 const NODE_W = 250
 const NODE_H = 54
 const ROW_GAP = 70
@@ -312,9 +318,9 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
       const noteCandidates = ledger.filter(
         i => i.kind === 'video-note' && ((i.match_key || '').trim() === matchKey || i.name === title),
       )
-      // 跨课程同名章节 match_key 歧义：先按课程归属匹配，无 course 条目回退旧行为
+      // 跨课程同名章节 match_key 歧义：先按课程归属匹配（归一化比较），无 course 条目回退旧行为
       const noteItem =
-        noteCandidates.find(i => i.course && i.course === taskCourseName) ||
+        noteCandidates.find(i => i.course && courseKey(i.course) === courseKey(taskCourseName)) ||
         noteCandidates.find(i => !i.course) ||
         (isGlobal ? undefined : noteCandidates[0])
       const noteGenerated = t.status === 'SUCCESS' || cv?.status === 'done'
@@ -361,7 +367,13 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     for (const i of ledger) {
       if (i.kind !== 'courseware') continue
       // global 单课程视图：只显示归属该课程 ∪ 已绑定到该课程视频的课件；无标签历史课件仅全貌视图
-      if (isGlobal && course !== ALL_COURSES && i.course !== course && !pdfNames.has(i.name)) continue
+      if (
+        isGlobal &&
+        course !== ALL_COURSES &&
+        (!i.course || courseKey(i.course) !== courseKey(course)) &&
+        !pdfNames.has(i.name)
+      )
+        continue
       pdfNames.add(i.name)
     }
     const pdfNodes: BoardNode[] = []
