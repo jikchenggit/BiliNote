@@ -4,6 +4,7 @@ import { useCourseStore } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 import { useNotificationStore } from '@/store/notificationStore'
 import { get_task_status } from '@/services/note.ts'
+import { stripThinking } from '@/utils/thinking'
 
 const AUTO_INGESTED_KEY = 'bilinote-auto-ingested-tasks'
 
@@ -62,7 +63,10 @@ export const useTaskPolling = (interval = 3000) => {
 
             if (status && status !== task.status) {
               if (status === 'SUCCESS') {
-                const { markdown, transcript, audio_meta } = res.result
+                const { markdown: rawMarkdown, transcript, audio_meta } = res.result
+                // 入库/入缓存/自动入 Wiki 前统一剥离思考块（与后端同口径）
+                const markdown =
+                  typeof rawMarkdown === 'string' ? stripThinking(rawMarkdown) : rawMarkdown
                 const courseState = useCourseStore.getState()
                 const cid = courseState.taskCourseMap[task.id] || courseState.activeCourseId
                 const courseName =

@@ -4,6 +4,7 @@ import { delete_task, generateNote } from '@/services/note.ts'
 import { v4 as uuidv4 } from 'uuid'
 import toast from 'react-hot-toast'
 import { get, set, del } from 'idb-keyval'
+import { cleanNoteMarkdown, stripThinking } from '@/utils/thinking'
 
 
 export type TaskStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILD'
@@ -113,6 +114,11 @@ export const useTaskStore = create<TaskStore>()(
 
               if (task.status === 'SUCCESS' && data.status === 'SUCCESS') return task
 
+              // 写入时统一剥离思考块（与后端入库同口径），不让 think 进缓存与版本历史
+              if (data.markdown !== undefined) {
+                data = { ...data, markdown: cleanNoteMarkdown(data.markdown) }
+              }
+
               // 如果是 markdown 字符串，封装为版本
               if (typeof data.markdown === 'string') {
                 const prev = task.markdown
@@ -133,7 +139,7 @@ export const useTaskStore = create<TaskStore>()(
                     ...(typeof prev === 'string' && prev
                         ? [{
                           ver_id: `${task.id}-${uuidv4()}`,
-                          content: prev,
+                          content: stripThinking(prev),
                           style: task.formData.style || '',
                           model_name: task.formData.model_name || '',
                           created_at: new Date().toISOString(),
@@ -226,6 +232,19 @@ export const useTaskStore = create<TaskStore>()(
     }),
     {
       name: 'task-storage',
+      version: 1,
+      // v0→v1：剥离缓存笔记里混入的思考块（think）。服务器磁盘清理后
+      // 浏览器旧副本仍会渲染 think 前缀，必须在 rehydrate 时同步清洗。
+      migrate: (persisted: any, version: number) => {
+        if (version < 1 && persisted && Array.isArray(persisted.tasks)) {
+          persisted.tasks = persisted.tasks.map((t: any) =>
+            t && t.markdown !== undefined
+              ? { ...t, markdown: cleanNoteMarkdown(t.markdown) }
+              : t,
+          )
+        }
+        return persisted
+      },
       storage: createJSONStorage(() => ({
         getItem: async (name: string): Promise<string | null> => {
           const value = await get(name)
