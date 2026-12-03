@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from app.services.wiki import ingest as wiki_ingest
+from app.services.wiki import ledger as wiki_ledger
 from app.services.wiki import lint as wiki_lint
 from app.services.wiki import query as wiki_query
 from app.services.wiki import store as wiki_store
@@ -399,3 +400,65 @@ def test_lint_merges_duplicates_and_retargets_links(store: Path):
     assert "[[concepts/wal|旧词条]]" in merged
     assert merged.startswith("---")
     assert "type: concept" in merged
+
+
+# ── 重复上传幂等跳过：命中 / 换名可见性 / 部分重复 / force 重跑 ──────────────
+
+
+def test_duplicate_upload_new_name_skipped_and_ledger_visible(store: Path, gateway: LlmGateway):
+    text = "KingbaseES 支持 WAL 日志。"
+    first = wiki_ingest.ingest_source(store, "lesson.md", text, gateway, raw_rel_path="raw/lesson.md")
+    assert not first.skipped
+    second = wiki_ingest.ingest_source(
+        store, "lesson-copy.md", text, gateway, raw_rel_path="raw/lesson-copy.md"
+    )
+    assert second.skipped
+    assert second.source_page == first.source_page
+
+    # 重复摄入索引：换名的原始文件也能回指同一溯源页
+    entry = wiki_store.find_dedup_source_by_raw_name(store, "lesson-copy.md")
+    assert entry is not None
+    assert entry["source_page"] == first.source_page
+    assert "lesson.md" in entry["raw_names"]
+
+    # 台账：raw/ 两份文件，重复那份判 done + skipped（不再误报未摄入）
+    paths = wiki_store.get_wiki_store(store, "kcsm")
+    (paths.raw_dir / "lesson.md").write_text(text, encoding="utf-8")
+    (paths.raw_dir / "lesson-copy.md").write_text(text, encoding="utf-8")
+    ledger = wiki_ledger.build_ingest_ledger(paths, "kcsm", queue=[], jobs=[])
+    items = {i["name"]: i for i in ledger["items"] if i["kind"] == "courseware"}
+    assert items["lesson.md"]["status"] == "done"
+    assert items["lesson.md"]["skipped"] is False
+    assert items["lesson-copy.md"]["status"] == "done"
+    assert items["lesson-copy.md"]["skipped"] is True
+    assert items["lesson-copy.md"]["source_page"] == first.source_page
+    assert "已跳过" in items["lesson-copy.md"]["skip_reason"]
+
+
+def test_partial_duplicate_batch_only_new_consumes_llm(store: Path, gateway: LlmGateway, fake_client: _FakeClient):
+    text = "KingbaseES 支持 WAL 日志。"
+    wiki_ingest.ingest_source(store, "lesson.md", text, gateway, raw_rel_path="raw/lesson.md")
+    calls_before = len(fake_client.chat.completions.calls)
+
+    dup = wiki_ingest.ingest_source(store, "lesson-copy.md", text, gateway, raw_rel_path="raw/lesson-copy.md")
+    assert dup.skipped
+    # 命中跳过不允许再消耗任何 LLM 调用
+    assert len(fake_client.chat.completions.calls) == calls_before
+
+    fresh = wiki_ingest.ingest_source(
+        store, "lesson2.md", "KingbaseES 还支持热备。", gateway, raw_rel_path="raw/lesson2.md"
+    )
+    assert not fresh.skipped
+    assert len(fake_client.chat.completions.calls) > calls_before
+
+
+def test_force_reingests_duplicate_content(store: Path, gateway: LlmGateway, fake_client: _FakeClient):
+    text = "KingbaseES 支持 WAL 日志。"
+    first = wiki_ingest.ingest_source(store, "lesson.md", text, gateway, raw_rel_path="raw/lesson.md")
+    assert not first.skipped
+    calls_before = len(fake_client.chat.completions.calls)
+    forced = wiki_ingest.ingest_source(
+        store, "lesson.md", text, gateway, raw_rel_path="raw/lesson.md", force=True
+    )
+    assert not forced.skipped
+    assert len(fake_client.chat.completions.calls) > calls_before

@@ -254,6 +254,9 @@ def _collect_wiki_tasks(dismissed: set[str]) -> list[dict[str, Any]]:
                 "extra": {
                     "touched_pages": j.get("touched_pages") or [],
                     "error": j.get("error") or "",
+                    "skipped": bool((j.get("extra") or {}).get("skipped")),
+                    "skip_reason": str((j.get("extra") or {}).get("skip_reason") or ""),
+                    "source_page": str((j.get("extra") or {}).get("source_page") or ""),
                 },
             }
         )

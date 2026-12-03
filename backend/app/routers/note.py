@@ -555,6 +555,21 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks, _user: 
         if missing:
             return R.error(msg=f"本地文件不存在: {missing}，请重新上传视频后再生成")
 
+        # 幂等跳过：同一视频已有 SUCCESS 笔记时复用旧任务，不重复消耗转写/LLM。
+        # 判定口径在 service 层（note_dedup）；显式携带 task_id 的重试不受限制。
+        if not data.task_id:
+            from app.services.note_dedup import find_reusable_note
+
+            reuse = find_reusable_note(data.video_url, data.platform)
+            if reuse:
+                logger.info(f"generate_note 幂等跳过：{data.video_url} -> {reuse['task_id']}")
+                return R.success({
+                    "task_id": reuse["task_id"],
+                    "skipped": True,
+                    "reason": reuse["reason"],
+                    "existing_title": reuse["title"],
+                })
+
         # 就绪门禁：本地转写引擎（fast-whisper / mlx-whisper）必须等模型下载完才能跑视频，
         # 否则任务会卡在首次下载（慢 / OOM / 截断），用户只看到一个静默失败的任务。
         # 客户端已抓好字幕（prefetched_transcript）则不需要转写，跳过检查。

@@ -4,6 +4,7 @@ audit log writer (512 KB H2-aligned trim), schema manager, and mentions injector
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -797,5 +798,58 @@ def contradiction_file_name(claim: str, date: str) -> str:
 
     base = compute_slug(claim) or "contradiction"
     return f"{base}-{date}.md"
+
+
+# ── 重复摄入索引（幂等跳过的可见性证据）─────────────────────────────────────
+# 重复上传的课件若换了文件名，raw/ 里会多出一份没有溯源页的原始文件；
+# 仅靠 sources/ 的 source_file 回指会让台账把它误判成「未摄入」。
+# 这里用 content_hash -> {source_page, raw_names[]} 索引登记「同一内容的全部
+# 原始文件名」，摄入成功与命中跳过时都追加，供台账/看板给出「已存在，已跳过」。
+DEDUP_INDEX_FILE = "_dedup_index.json"
+
+
+def load_dedup_index(store: Path) -> dict:
+    """读取重复摄入索引；文件缺失/损坏时返回空表（不影响主流程）。"""
+    path = store / "wiki" / DEDUP_INDEX_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def register_dedup_entry(
+    store: Path,
+    content_hash: str,
+    source_rel: str,
+    raw_name: str,
+) -> None:
+    """登记「内容哈希 -> 溯源页 + 原始文件名」；只追加文件名，不覆盖已有证据。"""
+    if not content_hash or not source_rel or not raw_name:
+        return
+    index = load_dedup_index(store)
+    entry = index.get(content_hash) or {}
+    names = list(entry.get("raw_names") or [])
+    if raw_name not in names:
+        names.append(raw_name)
+    entry["source_page"] = source_rel
+    entry["raw_names"] = names
+    entry["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    index[content_hash] = entry
+    path = store / "wiki" / DEDUP_INDEX_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(DEDUP_INDEX_FILE + ".tmp")
+    tmp.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def find_dedup_source_by_raw_name(store: Path, raw_name: str) -> Optional[dict]:
+    """按原始文件名查重复摄入证据（命中说明该文件内容已摄入过）。"""
+    if not raw_name:
+        return None
+    for entry in load_dedup_index(store).values():
+        if isinstance(entry, dict) and raw_name in (entry.get("raw_names") or []):
+            return entry
+    return None
 
 

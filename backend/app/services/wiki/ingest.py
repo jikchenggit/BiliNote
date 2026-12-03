@@ -53,6 +53,7 @@ from .store import (
     list_all_pages,
     load_page_record,
     regenerate_index_file,
+    register_dedup_entry,
     stamp_source_page_head,
     write_page_file,
 )
@@ -691,6 +692,9 @@ def ingest_source(
             result.skipped = True
             result.reason = "该课件内容已摄入（内容哈希一致）"
             result.source_page = existing_source.rel_path
+            # 登记本次重复上传的原始文件名，让台账/看板能展示「已存在，已跳过」
+            raw_name = Path(raw_rel_path).name if raw_rel_path else ""
+            register_dedup_entry(store, content_hash, existing_source.rel_path, raw_name)
             return result
 
     if progress:
@@ -790,6 +794,12 @@ def ingest_source(
         )
         if source_file is not None:
             result.source_page = source_rel
+            register_dedup_entry(
+                store,
+                content_hash,
+                source_rel,
+                Path(raw_rel_path).name if raw_rel_path else "",
+            )
 
         result.created = created
         result.updated = updated

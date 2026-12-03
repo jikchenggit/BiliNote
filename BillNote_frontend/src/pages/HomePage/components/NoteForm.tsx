@@ -634,6 +634,7 @@ const NoteForm = () => {
     }
     try {
       const vids = [...stagedVideos]
+      let skipped = 0
       for (let i = 0; i < vids.length; i++) {
         setGenProgress({
           current: i + 1,
@@ -650,12 +651,23 @@ const NoteForm = () => {
           // 新建任务不传 task_id（后端校验器拒绝空串，省略即走新建 uuid 分支）
         }
         const data = await generateNote(payload, { silent: true })
-        addPendingTask(data.task_id, payload.platform, payload)
+        // 幂等跳过：后端判定同一视频已有成功笔记，复用旧 task_id，不新建任务
+        if (data.skipped) {
+          skipped += 1
+          toast.success(data.reason || '已存在，已跳过重复生成')
+        }
+        if (!useTaskStore.getState().tasks.some(t => t.id === data.task_id)) {
+          addPendingTask(data.task_id, payload.platform, payload)
+        }
         assignTaskToCourse(data.task_id, activeCourseId)
         removeStagedVideo(activeCourseId, vids[i].url)
       }
       setTimeout(() => setGenProgress(null), 1200)
-      toast.success(`已提交 ${vids.length} 节视频生成任务`)
+      toast.success(
+        skipped > 0
+          ? `已提交 ${vids.length} 节视频（${skipped} 节已存在成功笔记，跳过生成）`
+          : `已提交 ${vids.length} 节视频生成任务`,
+      )
       window.dispatchEvent(new CustomEvent('bilinote-open-task-center'))
     } catch (e) {
       console.error('提交视频任务失败', e)
@@ -670,6 +682,7 @@ const NoteForm = () => {
     const pdfs = [...stagedCourseware]
     const totalSteps = vids.length + (pdfs.length > 0 ? 1 : 0)
     const createdVideos: { taskId: string; name: string }[] = []
+    let skippedVideos = 0
 
     try {
       // 1. 提交所有暂存视频
@@ -689,7 +702,14 @@ const NoteForm = () => {
           // 新建任务不传 task_id（后端校验器拒绝空串，省略即走新建 uuid 分支）
         }
         const data = await generateNote(payload, { silent: true })
-        addPendingTask(data.task_id, payload.platform, payload)
+        // 幂等跳过：复用已有成功任务；跳过生成不等于跳过关联，仍参与 N:M 绑定
+        if (data.skipped) {
+          skippedVideos += 1
+          toast.success(data.reason || '已存在，已跳过重复生成')
+        }
+        if (!useTaskStore.getState().tasks.some(t => t.id === data.task_id)) {
+          addPendingTask(data.task_id, payload.platform, payload)
+        }
         assignTaskToCourse(data.task_id, activeCourseId)
         createdVideos.push({ taskId: data.task_id, name: vids[i].name })
       }
@@ -727,7 +747,9 @@ const NoteForm = () => {
       // 4. 清空当前课程暂存缓存并通知后台任务中心
       clearCourseStaging(activeCourseId)
       toast.success(
-        `已生成课程任务：${createdVideos.length} 节视频${pdfs.length ? `、${pdfs.length} 份课件` : ''}`,
+        `已生成课程任务：${createdVideos.length} 节视频${pdfs.length ? `、${pdfs.length} 份课件` : ''}${
+          skippedVideos > 0 ? `（${skippedVideos} 节视频已存在，跳过生成）` : ''
+        }`,
       )
       window.dispatchEvent(new CustomEvent('bilinote-open-task-center'))
     } catch (e: any) {
@@ -775,7 +797,12 @@ const NoteForm = () => {
 
     try {
       const data = await generateNote(payload)
-      addPendingTask(data.task_id, values.platform, payload)
+      if (data.skipped) {
+        toast.success(data.reason || '已存在，已跳过重复生成')
+      }
+      if (!useTaskStore.getState().tasks.some(t => t.id === data.task_id)) {
+        addPendingTask(data.task_id, values.platform, payload)
+      }
       assignTaskToCourse(data.task_id, activeCourseId)
       window.dispatchEvent(new CustomEvent('bilinote-refresh-task-center'))
     } catch (e: any) {

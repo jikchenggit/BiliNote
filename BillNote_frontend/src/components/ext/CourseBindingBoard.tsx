@@ -10,11 +10,15 @@ import {
   ExternalLink,
   Activity,
   AlertCircle,
+  Pencil,
+  Link2,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { useTaskStore } from '@/store/taskStore'
 import { wikiStageLabel, videoStageInfo } from '@/utils/taskProgress'
+import toast from 'react-hot-toast'
+import { bindChapterPdfApi, unbindChapterPdfApi } from '@/services/chapter.ts'
 
 /**
  * 视频（章节）↔ 课件（PDF）N:M 关联看板。
@@ -24,7 +28,9 @@ import { wikiStageLabel, videoStageInfo } from '@/utils/taskProgress'
  * - 课件摄入状态：GET /api/ext/wiki/ingest-ledger（后端逐源台账）
  * - 视频/入库实时进度：GET /api/tasks/center（统一任务中心，学员 401 时静默降级为本机任务状态）
  *
- * 交互边界：只读「查看 + 定位」，不提供绑定/解绑/摄入等写操作；
+ * 交互边界：默认只读「查看 + 定位」；管理员可开启「编辑关联」模式：
+ * 视频节点拖拽到课件节点建立绑定、点击连线二次确认解除、详情面板勾选多选；
+ * 绑定主数据源仍为 courseStore.chapterPdfsMap，落库复用既有 bind/unbind 接口。
  * 失败节点展示后端持久化 error，并可跳转来源词条或任务中心。
  */
 
@@ -49,6 +55,8 @@ interface LedgerItem {
   error: string
   touched_pages: string[]
   updated: string
+  skipped?: boolean
+  skip_reason?: string
 }
 
 type VideoState = 'no_note' | 'note_ready' | 'ingested' | 'ingest_failed'
@@ -131,6 +139,22 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   const [loading, setLoading] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [view, setView] = useState({ x: 0, y: 0, k: 1 })
+  // ── 编辑关联模式（仅管理员）：与只读手势隔离，退出即清空编辑态 ──
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+  const bindChapterPdf = useCourseStore(state => state.bindChapterPdf)
+  const unbindChapterPdf = useCourseStore(state => state.unbindChapterPdf)
+  const [editMode, setEditMode] = useState(false)
+  const [selectedEdge, setSelectedEdge] = useState<BoardEdge | null>(null)
+  const [confirmUnbind, setConfirmUnbind] = useState(false)
+  const [linkDrag, setLinkDrag] = useState<{
+    fromId: string
+    x: number
+    y: number
+    startClientX: number
+    startClientY: number
+  } | null>(null)
+  const linkDragRef = useRef(linkDrag)
+  linkDragRef.current = linkDrag
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const panRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null)
@@ -197,6 +221,57 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     [chapterPdfsMap, chapterPdfMap],
   )
 
+  /** 乐观更新 + 失败回滚：本地先改 chapterPdfsMap，再调既有接口落库主绑定 */
+  const doBind = useCallback(
+    async (taskId: string, filename: string) => {
+      const prev = pdfsOf(taskId)
+      if (prev.includes(filename)) {
+        toast.success('该关联已存在，无需重复绑定')
+        return
+      }
+      bindChapterPdf(taskId, filename)
+      try {
+        await bindChapterPdfApi(taskId, filename)
+        toast.success(`已建立关联：${filename}`)
+      } catch {
+        // 回滚：先清空再按原顺序重建，保证主绑定（legacy 首项）不变
+        unbindChapterPdf(taskId)
+        prev.forEach(f => bindChapterPdf(taskId, f))
+        toast.error('绑定未同步到服务器，已回滚本地改动')
+      }
+    },
+    [pdfsOf, bindChapterPdf, unbindChapterPdf],
+  )
+
+  const doUnbind = useCallback(
+    async (taskId: string, filename: string) => {
+      const prev = pdfsOf(taskId)
+      if (!prev.includes(filename)) return
+      const remaining = prev.filter(f => f !== filename)
+      unbindChapterPdf(taskId, filename)
+      try {
+        // 与 ChapterPdfTab 同语义：还有剩余绑定则同步首项为主绑定，否则整体解绑
+        if (remaining.length > 0) await bindChapterPdfApi(taskId, remaining[0])
+        else await unbindChapterPdfApi(taskId)
+        toast.success(`已解除关联：${filename}`)
+      } catch {
+        unbindChapterPdf(taskId)
+        prev.forEach(f => bindChapterPdf(taskId, f))
+        toast.error('解绑未同步到服务器，已回滚本地改动')
+      }
+    },
+    [pdfsOf, bindChapterPdf, unbindChapterPdf],
+  )
+
+  /** 屏幕坐标 → 画布内容坐标（拖拽命中判定用） */
+  const toContent = (clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect()
+    const v = viewRef.current
+    const sx = clientX - (rect?.left || 0)
+    const sy = clientY - (rect?.top || 0)
+    return { x: (sx - v.x) / v.k, y: (sy - v.y) / v.k }
+  }
+
   const { nodes, edges } = useMemo(() => {
     const videoNodes: BoardNode[] = []
     const edgeList: BoardEdge[] = []
@@ -259,8 +334,12 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
       let state: PdfState = 'not_ingested'
       let detail = ''
       if (item) {
-        if (item.status === 'done') state = 'ingested'
-        else if (item.status === 'failed') {
+        if (item.status === 'done') {
+          state = 'ingested'
+          if (item.skipped) {
+            detail = `已存在，已跳过：${item.skip_reason || '内容哈希一致，重复上传未重复摄入'}`
+          }
+        } else if (item.status === 'failed') {
           state = 'failed'
           detail = item.error || '后端未记录失败原因'
         } else if (RUNNING_LEDGER_STAGES.has(item.status)) {
@@ -324,6 +403,22 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     const contentH = TOP_PAD + Math.max(videos.length, pdfs.length) * ROW_GAP + 30
     return { videos, pdfs, pos, contentW, contentH }
   }, [nodes, edges])
+
+  // 拖拽悬停命中的课件节点（高亮提示落点）
+  const dragTargetId = useMemo(() => {
+    if (!linkDrag) return null
+    const hit = layout.pdfs.find(n => {
+      const p = layout.pos.get(n.id)
+      return (
+        p &&
+        linkDrag.x >= p.x &&
+        linkDrag.x <= p.x + NODE_W &&
+        linkDrag.y >= p.y &&
+        linkDrag.y <= p.y + NODE_H
+      )
+    })
+    return hit?.id || null
+  }, [linkDrag, layout])
 
   const resetView = useCallback(() => {
     const el = containerRef.current
@@ -407,6 +502,26 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             {failedCount > 0 && <span className="ml-1 text-red-600">· {failedCount} 个失败</span>}
           </span>
           <div className="ml-auto flex items-center gap-1">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditMode(v => !v)
+                  setSelectedEdge(null)
+                  setConfirmUnbind(false)
+                  setLinkDrag(null)
+                }}
+                title={editMode ? '退出编辑关联模式' : '进入编辑关联模式：拖拽建立绑定 / 点击连线解除'}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                  editMode
+                    ? 'bg-violet-600 text-white hover:bg-violet-700'
+                    : 'border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                编辑关联
+              </button>
+            )}
             <button
               type="button"
               onClick={() => zoomBy(1.25)}
@@ -450,6 +565,28 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
           </div>
         </div>
 
+        {/* 编辑态视觉提示：与只读态明确区分 */}
+        {editMode && isAdmin && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-violet-200 bg-violet-50 px-4 py-1.5 text-[11px] text-violet-700">
+            <Pencil className="h-3 w-3 shrink-0" />
+            <span>
+              编辑关联模式：从视频节点按住拖拽到课件节点建立绑定；点击连线选中后可解除；详情面板支持勾选多选。
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditMode(false)
+                setSelectedEdge(null)
+                setConfirmUnbind(false)
+                setLinkDrag(null)
+              }}
+              className="ml-auto rounded border border-violet-300 bg-white px-2 py-0.5 font-medium hover:bg-violet-100"
+            >
+              退出编辑
+            </button>
+          </div>
+        )}
+
         <div className="flex min-h-0 flex-1">
           {/* 画布 */}
           <div
@@ -465,15 +602,45 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
             }}
             onPointerMove={e => {
+              const d = linkDragRef.current
+              if (d) {
+                const pt = toContent(e.clientX, e.clientY)
+                setLinkDrag({ ...d, x: pt.x, y: pt.y })
+                return
+              }
               const p = panRef.current
               if (!p) return
               setView(v => ({ ...v, x: p.baseX + (e.clientX - p.startX), y: p.baseY + (e.clientY - p.startY) }))
             }}
-            onPointerUp={() => {
+            onPointerUp={e => {
+              const d = linkDragRef.current
+              if (d) {
+                setLinkDrag(null)
+                // 位移极小视为点击（编辑态视频节点的选中入口）
+                const moved = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY)
+                if (moved < 4) {
+                  setSelectedId(prev => (prev === d.fromId ? null : d.fromId))
+                  return
+                }
+                const pt = toContent(e.clientX, e.clientY)
+                const target = layout.pdfs.find(n => {
+                  const p = layout.pos.get(n.id)
+                  return (
+                    p &&
+                    pt.x >= p.x &&
+                    pt.x <= p.x + NODE_W &&
+                    pt.y >= p.y &&
+                    pt.y <= p.y + NODE_H
+                  )
+                })
+                if (target) void doBind(d.fromId, target.id)
+                return
+              }
               panRef.current = null
             }}
             onPointerCancel={() => {
               panRef.current = null
+              setLinkDrag(null)
             }}
           >
             {nodes.length === 0 ? (
@@ -505,15 +672,43 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     const mx = (x1 + x2) / 2
                     const highlighted = selectedId === e.videoId || selectedId === e.pdfId
                     const failed = edgeFailed(e)
+                    const isSelectedEdge =
+                      selectedEdge?.videoId === e.videoId && selectedEdge?.pdfId === e.pdfId
+                    const d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`
                     return (
-                      <path
-                        key={`${e.videoId}::${e.pdfId}`}
-                        d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
-                        fill="none"
-                        stroke={failed ? '#f87171' : highlighted ? '#7c3aed' : '#c4b5fd'}
-                        strokeWidth={highlighted ? 2.5 : 1.5}
-                        opacity={selectedId && !highlighted ? 0.3 : 0.9}
-                      />
+                      <React.Fragment key={`${e.videoId}::${e.pdfId}`}>
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={
+                            isSelectedEdge
+                              ? '#dc2626'
+                              : failed
+                                ? '#f87171'
+                                : highlighted
+                                  ? '#7c3aed'
+                                  : '#c4b5fd'
+                          }
+                          strokeWidth={isSelectedEdge ? 3 : highlighted ? 2.5 : 1.5}
+                          opacity={selectedId && !highlighted && !isSelectedEdge ? 0.3 : 0.9}
+                        />
+                        {/* 编辑态加宽透明热区：点击连线选中（与节点/平移手势隔离） */}
+                        {editMode && (
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="transparent"
+                            strokeWidth={14}
+                            style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                            onPointerDown={ev => ev.stopPropagation()}
+                            onClick={() => {
+                              setSelectedEdge(e)
+                              setConfirmUnbind(false)
+                              setSelectedId(null)
+                            }}
+                          />
+                        )}
+                      </React.Fragment>
                     )
                   })}
 
@@ -528,8 +723,22 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       <g
                         key={`${n.side}:${n.id}`}
                         transform={`translate(${p.x},${p.y})`}
-                        className="cursor-pointer"
-                        onPointerDown={e => e.stopPropagation()}
+                        className={editMode && n.side === 'video' ? 'cursor-crosshair' : 'cursor-pointer'}
+                        onPointerDown={e => {
+                          e.stopPropagation()
+                          // 编辑态：视频节点按下即进入连线拖拽（捕获指针到画布容器）
+                          if (editMode && isAdmin && n.side === 'video') {
+                            const pt = toContent(e.clientX, e.clientY)
+                            setLinkDrag({
+                              fromId: n.id,
+                              x: pt.x,
+                              y: pt.y,
+                              startClientX: e.clientX,
+                              startClientY: e.clientY,
+                            })
+                            containerRef.current?.setPointerCapture(e.pointerId)
+                          }
+                        }}
                         onClick={() => setSelectedId(isSel ? null : n.id)}
                       >
                         <rect
@@ -537,8 +746,9 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                           height={NODE_H}
                           rx={10}
                           fill={meta.fill}
-                          stroke={isSel ? '#7c3aed' : meta.stroke}
-                          strokeWidth={isSel ? 2.5 : isFailed ? 2 : 1.2}
+                          stroke={dragTargetId === n.id || isSel ? '#7c3aed' : meta.stroke}
+                          strokeWidth={dragTargetId === n.id || isSel ? 2.5 : isFailed ? 2 : 1.2}
+                          strokeDasharray={dragTargetId === n.id ? '5 3' : undefined}
                         />
                         {/* 类型图标位（用简单图形区分视频/课件） */}
                         <circle cx={16} cy={NODE_H / 2} r={5} fill={meta.stroke} />
@@ -569,11 +779,85 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       </g>
                     )
                   })}
+
+                  {/* 连线拖拽临时线（编辑态） */}
+                  {linkDrag &&
+                    (() => {
+                      const a = layout.pos.get(linkDrag.fromId)
+                      if (!a) return null
+                      return (
+                        <path
+                          d={`M ${a.x + NODE_W} ${a.y + NODE_H / 2} L ${linkDrag.x} ${linkDrag.y}`}
+                          fill="none"
+                          stroke="#7c3aed"
+                          strokeWidth={2}
+                          strokeDasharray="6 4"
+                        />
+                      )
+                    })()}
                 </g>
               </svg>
             )}
+
+            {/* 连线选中确认条：二次确认后才真正解绑 */}
+            {selectedEdge && editMode && (
+              <div className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-violet-200 bg-white px-3 py-2 text-xs shadow-md">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+                <span
+                  className="max-w-[280px] truncate text-slate-700"
+                  title={`${selectedEdge.videoId} ↔ ${selectedEdge.pdfId}`}
+                >
+                  {nodes.find(n => n.id === selectedEdge.videoId)?.label || selectedEdge.videoId}
+                  {' ↔ '}
+                  {nodes.find(n => n.id === selectedEdge.pdfId)?.label || selectedEdge.pdfId}
+                </span>
+                {confirmUnbind ? (
+                  <>
+                    <span className="font-medium text-red-600">确认解除该条关联？</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const edge = selectedEdge
+                        setSelectedEdge(null)
+                        setConfirmUnbind(false)
+                        void doUnbind(edge.videoId, edge.pdfId)
+                      }}
+                      className="rounded-md bg-red-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-700"
+                    >
+                      确认解除
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnbind(false)}
+                      className="rounded-md border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnbind(true)}
+                      className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                    >
+                      解除绑定
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEdge(null)}
+                      className="rounded-md border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                    >
+                      取消
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/85 px-2 py-1 text-[10px] text-slate-400">
-              拖拽平移 · 滚轮缩放 · 点击节点查看详情
+              {editMode
+                ? '编辑态：视频节点拖拽到课件节点建立绑定 · 点击连线解除 · 空白处拖拽平移'
+                : '拖拽平移 · 滚轮缩放 · 点击节点查看详情'}
             </div>
           </div>
 
@@ -636,8 +920,51 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               <div className="mb-2">
                 <p className="mb-1 font-medium text-slate-500">
                   {selected.side === 'video' ? '绑定的课件' : '绑定的视频'}（{selected.links.length}）
+                  {editMode && isAdmin && (
+                    <span className="ml-1 font-normal text-violet-600">· 勾选即改绑</span>
+                  )}
                 </p>
-                {selected.links.length === 0 ? (
+                {editMode && isAdmin ? (
+                  /* 编辑态：对端全集多选列表（拖拽不便时的等价入口）；
+                     取消勾选走与连线解除同一条二次确认链路 */
+                  <ul className="space-y-1">
+                    {(selected.side === 'video' ? layout.pdfs : layout.videos).map(other => {
+                      const checked = selected.links.includes(other.id)
+                      const videoId = selected.side === 'video' ? selected.id : other.id
+                      const pdfId = selected.side === 'video' ? other.id : selected.id
+                      return (
+                        <li key={other.id}>
+                          <label className="flex cursor-pointer items-center gap-1.5 rounded bg-slate-50 px-2 py-1 text-[11px] text-slate-600 hover:bg-violet-50">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                if (checked) {
+                                  setSelectedEdge({ videoId, pdfId })
+                                  setConfirmUnbind(true)
+                                } else {
+                                  void doBind(videoId, pdfId)
+                                }
+                              }}
+                              className="h-3 w-3 shrink-0 cursor-pointer accent-violet-600"
+                            />
+                            <span className="truncate" title={other.label}>
+                              {other.label}
+                            </span>
+                            <span className="ml-auto shrink-0 text-[10px] text-slate-400">
+                              {other.stateLabel}
+                            </span>
+                          </label>
+                        </li>
+                      )
+                    })}
+                    {(selected.side === 'video' ? layout.pdfs : layout.videos).length === 0 && (
+                      <li className="text-[11px] text-slate-400">
+                        当前课程暂无{selected.side === 'video' ? '课件' : '视频'}节点
+                      </li>
+                    )}
+                  </ul>
+                ) : selected.links.length === 0 ? (
                   <p className="text-[11px] text-slate-400">
                     暂无绑定，可在「课程与章节 → 配套 PDF」中补齐关联
                   </p>

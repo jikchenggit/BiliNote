@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .store import WikiStorePaths, list_all_pages, safe_slug
+from .store import WikiStorePaths, find_dedup_source_by_raw_name, list_all_pages, safe_slug
 
 # 队列 / 任务中视为「仍在推进」的阶段（paused 单独展示但同样占位）
 RUNNING_STAGES = {"queued", "parsing", "compiling", "analyzing", "organizing", "paused"}
@@ -77,11 +77,15 @@ def build_ingest_ledger(
     )
     for name in raw_names:
         rec = source_by_file.get(f"raw/{name}")
+        # 重复上传换名的课件没有自己的溯源页，靠重复摄入索引认定「已摄入（跳过）」
+        dedup = None if rec else find_dedup_source_by_raw_name(paths.store, name)
         q = next((x for x in course_queue if _queue_matches_courseware(x, name)), None)
         job = course_jobs.get(q.get("id")) if q else None
         if q:
             matched_queue.add(q.get("id"))
         if rec:
+            status = "done"
+        elif dedup:
             status = "done"
         elif job and job.get("stage") == "failed":
             status = "failed"
@@ -97,10 +101,12 @@ def build_ingest_ledger(
             "kind": "courseware",
             "name": name,
             "status": status,
-            "source_page": rec.rel_path if rec else "",
+            "source_page": rec.rel_path if rec else (dedup or {}).get("source_page", ""),
             "error": (job or {}).get("error", ""),
             "touched_pages": (job or {}).get("touched_pages", []),
             "updated": (job or {}).get("updated_at", "") or (rec.updated if rec else ""),
+            "skipped": bool(dedup),
+            "skip_reason": "该课件内容已摄入（内容哈希一致），重复上传已跳过" if dedup else "",
         })
 
     # ── 视频笔记：已摄入的溯源页 ──
@@ -116,6 +122,8 @@ def build_ingest_ledger(
             "error": "",
             "touched_pages": [],
             "updated": rec.updated,
+            "skipped": False,
+            "skip_reason": "",
         })
 
     # ── 视频笔记：仍在队列里（进行中 / 失败 / 暂停）且尚无溯源页的 ──
@@ -134,6 +142,8 @@ def build_ingest_ledger(
             "error": (job or {}).get("error", ""),
             "touched_pages": (job or {}).get("touched_pages", []),
             "updated": (job or {}).get("updated_at", ""),
+            "skipped": bool(((job or {}).get("extra") or {}).get("skipped")),
+            "skip_reason": str(((job or {}).get("extra") or {}).get("skip_reason") or ""),
         })
 
     return {"course": course, "items": items}

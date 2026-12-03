@@ -721,13 +721,19 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         )
                       : undefined
                     const failedSeg = row.failedSegment
+                    // 幂等跳过段：后端 extra.skipped 裁定，展示「已存在，已跳过」而非普通完成
+                    const skippedSeg = row.segments.find(s => s.extra?.skipped)
+                    const rowSkipped = !!skippedSeg && row.status === 'done'
                     const canRetryFailed =
                       isAdmin && !!failedSeg && (failedSeg.kind === 'wiki' || failedSeg.kind === 'video')
                     const isFinished =
                       row.status === 'done' || row.status === 'failed' || row.status === 'cancelled'
                     const stageText = segStageLabel(primary)
-                    const messageText =
-                      primary.message || stageText || (row.status === 'done' ? '处理完成' : '')
+                    const messageText = skippedSeg
+                      ? skippedSeg.message ||
+                        String(skippedSeg.extra?.skip_reason || '') ||
+                        '已存在，已跳过'
+                      : primary.message || stageText || (row.status === 'done' ? '处理完成' : '')
                     const failedLabel = failedSeg
                       ? failedSeg.kind === 'video'
                         ? '笔记生成失败'
@@ -778,7 +784,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 </span>
                               )}
                               <span
-                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  rowSkipped ? 'bg-slate-100 text-slate-600' : statusMeta.className
+                                }`}
                               >
                                 {row.status === 'running' && (
                                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -786,7 +794,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 {row.status === 'queued' && <Clock className="h-2.5 w-2.5" />}
                                 {row.status === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
                                 {row.status === 'failed' && <XCircle className="h-2.5 w-2.5" />}
-                                {statusMeta.label}
+                                {rowSkipped ? '已存在，已跳过' : statusMeta.label}
                               </span>
                             </div>
                             <p
@@ -829,16 +837,19 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                                   s.status === 'failed'
                                     ? 'bg-red-100 text-red-700'
-                                    : s.status === 'done'
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : s.status === 'running'
-                                        ? 'bg-primary-light text-primary'
-                                        : s.status === 'paused'
-                                          ? 'bg-amber-50 text-amber-700'
-                                          : 'bg-slate-100 text-slate-500'
+                                    : s.extra?.skipped
+                                      ? 'bg-slate-100 text-slate-600'
+                                      : s.status === 'done'
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : s.status === 'running'
+                                          ? 'bg-primary-light text-primary'
+                                          : s.status === 'paused'
+                                            ? 'bg-amber-50 text-amber-700'
+                                            : 'bg-slate-100 text-slate-500'
                                 }`}
                               >
-                                {i === 0 ? '笔记生成' : '笔记入库'} · {segStageLabel(s)}{' '}
+                                {i === 0 ? '笔记生成' : '笔记入库'} ·{' '}
+                                {s.extra?.skipped ? '已跳过' : segStageLabel(s)}{' '}
                                 {Math.max(0, Math.min(100, Math.round(s.progress || 0)))}%
                               </span>
                             ))}

@@ -706,9 +706,14 @@ def bg_ingest_doc(
                 message=(
                     f"摄入完成，新增 {len(result.created)} 篇、更新 {len(result.updated)} 篇词条"
                     if not result.skipped
-                    else result.reason
+                    else f"已存在，已跳过：{result.reason}"
                 ),
                 touched_pages=touched,
+                extra={
+                    "skipped": bool(result.skipped),
+                    "skip_reason": result.reason if result.skipped else "",
+                    "source_page": result.source_page if result.skipped else "",
+                },
             )
             _remove_wiki_queue_item(job_id)
     except _WikiJobCancelled:

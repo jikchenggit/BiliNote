@@ -50,6 +50,8 @@ def test_courseware_without_evidence_is_not_ingested(paths):
             "error": "",
             "touched_pages": [],
             "updated": "",
+            "skipped": False,
+            "skip_reason": "",
         }
     ]
 
