@@ -314,6 +314,20 @@ def _spawn_replacement(argv: list[str], cwd: str) -> bool:
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
+        # 标准 I/O 不得继承父进程终端：父进程若从临时终端拉起且终端已关闭，
+        # fd 指向 deleted pty，替身进程的裸 print 会同样抛 [Errno 5]。
+        # 统一重定向到 logs/server.out 并断开 stdin，切断死 pty 继承链。
+        try:
+            log_dir = os.path.join(cwd, os.getenv("BILINOTE_LOG_DIR", "logs"))
+            os.makedirs(log_dir, exist_ok=True)
+            log_fh = open(os.path.join(log_dir, "server.out"), "ab")
+            kwargs["stdin"] = subprocess.DEVNULL
+            kwargs["stdout"] = log_fh
+            kwargs["stderr"] = log_fh
+        except OSError:
+            kwargs["stdin"] = subprocess.DEVNULL
+            kwargs["stdout"] = subprocess.DEVNULL
+            kwargs["stderr"] = subprocess.DEVNULL
     try:
         subprocess.Popen([sys.executable, "-c", launcher, cwd, *argv], **kwargs)
         return True

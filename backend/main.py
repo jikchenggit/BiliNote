@@ -1,9 +1,47 @@
 import gzip
 import io
 import os
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
+
+
+def _ensure_live_stdio() -> None:
+    """标准 I/O 存活探针（必须在导入 app 模块之前执行）。
+
+    进程若从临时终端（SSH 会话 / 本地 shell）拉起且该终端随后关闭，
+    stdout/stderr 会指向 deleted pty：任何裸 print / 控制台日志写入都会抛
+    OSError [Errno 5] Input/output error，再被接口 except 透传成前端 toast
+    （表现为「刷新页面报 Errno 5」）。这里用零字节写探针检测死流，
+    并把它们重定向到 logs/server.out，使所有 print 链路不再炸。
+    """
+    dead: list[str] = []
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            continue
+        try:
+            fd = stream.fileno()
+        except (OSError, ValueError, AttributeError):
+            continue  # pytest 捕获流等无 fd 场景保持原样
+        try:
+            os.write(fd, b"")
+        except OSError:
+            dead.append(name)
+    if not dead:
+        return
+    log_dir = os.getenv("BILINOTE_LOG_DIR", "logs")
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+        target = open(os.path.join(log_dir, "server.out"), "a", encoding="utf-8", buffering=1)
+    except OSError:
+        target = open(os.devnull, "w", encoding="utf-8")
+    for name in dead:
+        setattr(sys, name, target)
+
+
+_ensure_live_stdio()
 
 import uvicorn
 from fastapi import FastAPI

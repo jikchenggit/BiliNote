@@ -12,6 +12,9 @@ from app.db.provider_dao import (
 )
 from app.gpt.gpt_factory import GPTFactory
 from app.models.model_config import ModelConfig
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class ProviderService:
@@ -82,7 +85,7 @@ class ProviderService:
             logo = 'custom'
             return insert_provider(id, name, api_key, base_url, logo, type_, enabled)
         except Exception as  e:
-            print('创建模式失败',e)
+            logger.error(f"创建供应商失败: {e}")
             raise
     @staticmethod
     def provider_to_dict(p: Provider):
@@ -133,7 +136,7 @@ class ProviderService:
             # 如果用户未重新输入直接保存，带星号的值不应覆盖原 key。
             if 'api_key' in filtered_data and '*' in str(filtered_data.get('api_key', '')):
                 filtered_data.pop('api_key')
-            print('更新模型供应商',filtered_data)
+            logger.info(f"更新模型供应商字段: {sorted(filtered_data.keys())}")
             update_provider(id, **filtered_data)
             # 获取更新后的供应商信息
             updated_provider = get_provider_by_id(id)
@@ -143,7 +146,7 @@ class ProviderService:
             }
 
         except Exception as e:
-            print('更新模型供应商失败：',e)
+            logger.error(f"更新模型供应商失败: {e}")
             return None
 
     @staticmethod

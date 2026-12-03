@@ -345,7 +345,7 @@ class NoteGenerator:
 
         NOTE_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         status_file = NOTE_OUTPUT_DIR / f"{task_id}.status.json"
-        print(f"写入状态文件: {status_file} 当前状态: {status}")
+        logger.debug(f"写入状态文件: {status_file} 当前状态: {status}")
         data = {"status": status.value if isinstance(status, TaskStatus) else status}
         if message:
             data["message"] = message
@@ -355,7 +355,7 @@ class NoteGenerator:
         # 正式 json 文件，会让轮询接口读到非 JSON 内容而 500。
         try:
             write_json_atomic(str(status_file), data)
-            print(f"状态文件写入成功: {status_file}")
+            logger.debug(f"状态文件写入成功: {status_file}")
         except Exception as e:
             logger.error(f"写入状态文件失败 (task_id={task_id})：{e}")
 

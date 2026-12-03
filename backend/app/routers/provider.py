@@ -8,6 +8,9 @@ from app.services.model import ModelService
 from app.utils.auth_deps import require_admin_dep
 from app.utils.response import ResponseWrapper as R
 from app.services.provider import ProviderService
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -89,7 +92,7 @@ def update_provider(data: ProviderUpdateRequest, _user: dict = Depends(require_a
         else:
             return R.error(msg='更新模型供应商失败')
     except Exception as e:
-        print(e)
+        logger.error(f"更新模型供应商异常: {e}")
         return R.error(msg=str(e))
 
 @router.post('/connect_test')

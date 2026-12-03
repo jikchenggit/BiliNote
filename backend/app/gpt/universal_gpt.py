@@ -12,8 +12,11 @@ from app.gpt.prompt import BASE_PROMPT, AI_SUM, SCREENSHOT, LINK, MERGE_PROMPT
 from app.gpt.utils import fix_markdown
 from app.gpt.request_chunker import RequestChunker
 from app.models.transcriber_model import TranscriptSegment
+from app.utils.logger import get_logger
 from datetime import timedelta
 from typing import List
+
+logger = get_logger(__name__)
 
 
 class UniversalGPT(GPT):
@@ -207,7 +210,7 @@ class UniversalGPT(GPT):
             )
         except Exception as exc:
             if self._is_temperature_unsupported_error(exc):
-                print(f"[universal_gpt] 模型 {self.model} 不支持自定义 temperature，改用默认值重试")
+                logger.info(f"[universal_gpt] 模型 {self.model} 不支持自定义 temperature，改用默认值重试")
                 return self.client.chat.completions.create(
                     model=self.model,
                     messages=messages,
