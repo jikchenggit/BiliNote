@@ -342,6 +342,11 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         const segs = note ? [t, note] : [t]
         rows.push(buildPipelineRow(t.id, segs, chapter || t.title, courseNameOf(t.id)))
       } else if (isVideoNoteWikiTask(t)) {
+        // 已与视频任务配对的入库记录由视频分支合并输出，这里跳过避免重复成行
+        if (noteIdToVideoId.has(t.id)) {
+          consumed.add(t.id)
+          continue
+        }
         // 未匹配到视频任务的入库记录（视频卡片已被清理等）仍单独成行
         consumed.add(t.id)
         rows.push(
