@@ -156,6 +156,34 @@ def list_pdf_bindings():
         db.close()
 
 
+# 按改名映射批量改写 PDF 绑定文件名（课程库全局合并迁移用，幂等）
+def remap_pdf_filenames(mapping: dict):
+    if not mapping:
+        return 0
+    db = next(get_db())
+    try:
+        rows = (
+            db.query(VideoTask)
+            .filter(VideoTask.pdf_filename.in_(list(mapping.keys())))
+            .all()
+        )
+        changed = 0
+        for row in rows:
+            new_name = mapping.get(row.pdf_filename)
+            if new_name and new_name != row.pdf_filename:
+                row.pdf_filename = new_name
+                changed += 1
+        if changed:
+            db.commit()
+        logger.info(f"PDF bindings remapped: {changed} rows")
+        return changed
+    except Exception as e:
+        logger.error(f"Failed to remap pdf filenames: {e}")
+        return 0
+    finally:
+        db.close()
+
+
 # 已落库的全部 task_id（含未绑定课件的），前端用它区分「从没绑过」和「主动解绑」
 def list_known_task_ids():
     db = next(get_db())

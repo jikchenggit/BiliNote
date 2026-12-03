@@ -186,12 +186,18 @@ def _seed_jobs_history_from_sources() -> list[dict]:
             if sub.is_dir() and (sub / "wiki").is_dir():
                 stores.append((sub.name, sub))
     seeded: list[dict] = []
+    seen: set[tuple] = set()
     for course, store in stores:
         for rec in list_all_pages(store):
             if rec.folder != "sources" or not rec.source_file:
                 continue
             src = rec.source_file
             filename = Path(src).name if src.startswith("raw/") else src
+            # 全局合并后跳过的同名课程副本仍在原地，按内容哈希去重防止种出重复历史
+            dedup_key = (filename, rec.content_hash) if rec.content_hash else (course, src)
+            if dedup_key in seen:
+                continue
+            seen.add(dedup_key)
             digest = hashlib.md5(f"{course}:{src}".encode("utf-8")).hexdigest()[:10]
             seeded.append(
                 {
@@ -435,7 +441,8 @@ def shutdown_wiki_ingest_executor() -> None:
 
 
 def _get_course_lock(course: str = "kcsm") -> threading.Lock:
-    key = (course or "kcsm").strip().lower() or "kcsm"
+    # 全局共享模式下所有课程写同一个根库，统一单锁串行化跨课程写入
+    key = "__global__" if _is_wiki_global() else ((course or "kcsm").strip().lower() or "kcsm")
     with _course_locks_guard:
         lock = _course_locks.get(key)
         if lock is None:
@@ -571,8 +578,29 @@ def _store_base() -> Path:
     return Path(_storage_mgr.get_raw_config()["wiki_store_dir"])
 
 
+def _wiki_scope() -> str:
+    """Wiki 知识库范围：course=按课程隔离（默认）/ global=全课程共享根库。"""
+    scope = _storage_mgr.get_raw_config().get("wiki_scope", "course")
+    return scope if scope in ("course", "global") else "course"
+
+
+def _is_wiki_global() -> bool:
+    return _wiki_scope() == "global"
+
+
+def _course_label(course: str = "kcsm") -> str:
+    """schema 默认模板 / index 标题行用的课程标签：global 模式统一显示「全局知识库」。"""
+    return "全局知识库" if _is_wiki_global() else course
+
+
 def _wiki_paths(course: str = "kcsm"):
-    """按课程解析 Wiki 目录（默认课程 kcsm/default 复用根目录，兼容已有词条）。"""
+    """按课程解析 Wiki 目录（默认课程 kcsm/default 复用根目录，兼容已有词条）。
+
+    全局共享模式忽略 course 一律指向根库，所有 wiki 端点经此漏斗自动全局化；
+    `get_wiki_store` 本身保留课程隔离能力，开关可随时切回。
+    """
+    if _is_wiki_global():
+        return get_wiki_store(_store_base(), "kcsm")
     return get_wiki_store(_store_base(), course)
 
 
@@ -783,7 +811,10 @@ def bg_ingest_doc(
         def _should_continue() -> bool:
             return job_id is None or job_id not in _cancelled_wiki_jobs
 
-        schema_text = load_schema(store, course)
+        # 来源页打课程归属标签（两种模式都打），供摄入台账与关联看板按课程过滤
+        course_tag = f"course:{(course or 'kcsm').strip() or 'kcsm'}"
+        source_tags = tuple(t for t in source_tags if not str(t).startswith("course:")) + (course_tag,)
+        schema_text = load_schema(store, _course_label(course))
         # 视频笔记没有对应的 raw 文件，来源页的「原始文件」不应指向不存在的路径；
         # 只有真正上传的课件才回填 `raw/<文件名>`。
         raw_rel_path = f"raw/{filename}" if "courseware" in source_tags else ""
@@ -807,7 +838,7 @@ def bg_ingest_doc(
         with course_lock:
             wiki_ingest.finalize_ingest(
                 store,
-                course,
+                _course_label(course),
                 op=f"INGEST:{filename}",
                 title=filename,
                 result=result,
@@ -926,6 +957,37 @@ class WikiIngestStagedReq(BaseModel):
     force: bool = False
 
 
+def _save_raw_file(raw_dir: Path, name: str, fileobj, course: str) -> str:
+    """保存上传课件到 raw/，返回实际落盘文件名。
+
+    全局共享模式下同名文件先比内容 sha256：相同幂等跳过（返回已有文件名）；
+    不同则改名为 `{stem}__{课程slug}{suffix}` 避免跨课程覆盖。
+    课程模式保持原有同名覆盖语义。
+    """
+    dest = (raw_dir / name).resolve()
+    if dest.parent != raw_dir.resolve():
+        raise HTTPException(400, f"非法文件名: {name}")
+    if _is_wiki_global() and dest.exists():
+        data = fileobj.read()
+        new_hash = hashlib.sha256(data).hexdigest()
+        if hashlib.sha256(dest.read_bytes()).hexdigest() == new_hash:
+            return name
+        stem, suffix = Path(name).stem, Path(name).suffix
+        course_slug = safe_slug(course or "kcsm")
+        dest = (raw_dir / f"{stem}__{course_slug}{suffix}").resolve()
+        seq = 2
+        while dest.exists():
+            if hashlib.sha256(dest.read_bytes()).hexdigest() == new_hash:
+                return dest.name
+            dest = (raw_dir / f"{stem}__{course_slug}_{seq}{suffix}").resolve()
+            seq += 1
+        dest.write_bytes(data)
+        return dest.name
+    with open(dest, "wb") as out:
+        shutil.copyfileobj(fileobj, out, length=1024 * 1024)
+    return name
+
+
 @router.post("/wiki/upload-raw")
 def upload_raw_courseware(
     files: list[UploadFile] = File(...),
@@ -939,12 +1001,7 @@ def upload_raw_courseware(
         name = Path(f.filename or "").name
         if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
-        dest = (paths.raw_dir / name).resolve()
-        if dest.parent != paths.raw_dir.resolve():
-            raise HTTPException(400, f"非法文件名: {name}")
-        with open(dest, "wb") as out:
-            shutil.copyfileobj(f.file, out, length=1024 * 1024)
-        uploaded.append(name)
+        uploaded.append(_save_raw_file(paths.raw_dir, name, f.file, course))
     return {"uploaded": uploaded, "course": course}
 
 
@@ -1030,16 +1087,14 @@ def upload_courseware(
         name = Path(f.filename or "").name
         if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
             raise HTTPException(400, f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
-        dest = (paths.raw_dir / name).resolve()
-        if dest.parent != paths.raw_dir.resolve():
-            raise HTTPException(400, f"非法文件名: {name}")
-        job_id = _create_job(course, name)
-        _update_job(job_id, stage="queued", progress=10, message=f"已保存课件《{name}》，等待后台解析与摄入...")
-        with open(dest, "wb") as out:
-            shutil.copyfileobj(f.file, out, length=1024 * 1024)
+        # 全局模式下同名异内容会改名落盘，job/队列一律使用实际保存名
+        saved = _save_raw_file(paths.raw_dir, name, f.file, course)
+        dest = (paths.raw_dir / saved).resolve()
+        job_id = _create_job(course, saved)
+        _update_job(job_id, stage="queued", progress=10, message=f"已保存课件《{saved}》，等待后台解析与摄入...")
         _persist_wiki_queue_item({
             "id": job_id,
-            "filename": name,
+            "filename": saved,
             "text": "",
             "provider_id": provider_id,
             "model_name": model_name,
@@ -1052,7 +1107,7 @@ def upload_courseware(
         })
         batch_tasks.append((
             (
-                name,
+                saved,
                 "",
                 provider_id,
                 model_name,
@@ -1062,7 +1117,7 @@ def upload_courseware(
             ),
             {"raw_path": dest},
         ))
-        names.append(name)
+        names.append(saved)
         job_ids.append(job_id)
     if batch_tasks:
         bg.add_task(_dispatch_wiki_ingest_batch, batch_tasks)
@@ -1113,9 +1168,12 @@ def ingest_current_note(
 
 @router.get("/wiki/jobs")
 def list_ingest_jobs(course: str = Query(default="kcsm")):
-    """获取当前课程的课件自动摄入进度任务列表"""
+    """获取当前课程的课件自动摄入进度任务列表（全局共享模式返回全部课程）"""
     with _jobs_lock:
-        items = [dict(j) for j in _ingest_jobs if j["course"].lower() == (course or "kcsm").lower()]
+        if _is_wiki_global():
+            items = [dict(j) for j in _ingest_jobs]
+        else:
+            items = [dict(j) for j in _ingest_jobs if j["course"].lower() == (course or "kcsm").lower()]
     return {"jobs": items[:10]}
 
 
@@ -1231,27 +1289,56 @@ def retry_ingest_job(job_id: str, _admin: dict = Depends(require_admin_dep)):
     return {"job_id": job_id, "stage": "queued"}
 
 
+def _raw_file_references(store: Path, filename: str) -> list[dict]:
+    """删课件前的全局引用检查：来源页 source_file + 视频任务 pdf_filename 绑定。"""
+    refs: list[dict] = []
+    raw_rel = f"raw/{filename}"
+    for rec in list_all_pages(store):
+        if rec.folder == "sources" and rec.source_file == raw_rel:
+            refs.append({"type": "source_page", "ref": rec.rel_path})
+    from app.db.video_task_dao import list_pdf_bindings
+    for task_id, pdf in list_pdf_bindings().items():
+        if pdf == filename:
+            refs.append({"type": "video_task", "ref": str(task_id)})
+    return refs
+
+
 @router.delete("/wiki/raw/{filename}")
 def delete_raw_file(
     filename: str,
     course: str = Query(default="kcsm"),
+    force: bool = Query(default=False),
     _admin: dict = Depends(require_admin_dep),
 ):
-    """删除 raw/ 中的原始课件并自动刷新总目录，方便重新上传触发重新摄入"""
+    """删除 raw/ 中的原始课件并自动刷新总目录，方便重新上传触发重新摄入。
+
+    全局共享模式下先检查跨课程引用（视频绑定/来源页），有引用返回 409 + 清单，
+    管理员确认后带 `force=true` 强制删除；课程模式行为不变。
+    """
     paths = _wiki_paths(course)
     safe_name = Path(filename).name
     p = (paths.raw_dir / safe_name).resolve()
     if not p.exists() or p.parent != paths.raw_dir.resolve():
         raise HTTPException(404, "原始课件不存在")
+    if _is_wiki_global() and not force:
+        refs = _raw_file_references(paths.store, safe_name)
+        if refs:
+            raise HTTPException(
+                409,
+                detail={
+                    "message": f"课件《{safe_name}》仍被 {len(refs)} 处引用，确认后带 force=true 强制删除",
+                    "references": refs,
+                },
+            )
     p.unlink()
     with _get_course_lock(course):
         wiki_store.append_log_entry(
             paths.store,
             op="DELETE-RAW",
             title=safe_name,
-            summary=f"删除原始课件《{safe_name}》",
+            summary=f"删除原始课件《{safe_name}》" + ("（强制，存在引用）" if force and _is_wiki_global() else ""),
         )
-        wiki_store.regenerate_index_file(paths.store, course)
+        wiki_store.regenerate_index_file(paths.store, _course_label(course))
     return {"deleted": safe_name}
 
 
@@ -1304,7 +1391,7 @@ def ingest_answer(
     """
     gateway, model = _gateway(req.provider_id, req.model_name, role="compile")
     paths = _wiki_paths(req.course)
-    schema_text = load_schema(paths.store, req.course)
+    schema_text = load_schema(paths.store, _course_label(req.course))
 
     label = (req.title or "").strip()
     if label:
@@ -1320,11 +1407,12 @@ def ingest_answer(
             req.answer,
             gateway,
             schema_text=schema_text,
+            course=req.course,
         )
         if not result.skipped:
             wiki_ingest.finalize_ingest(
                 paths.store,
-                req.course,
+                _course_label(req.course),
                 op="INGEST-ANSWER",
                 title=label,
                 result=result,
@@ -1341,6 +1429,22 @@ def ingest_answer(
         "source_page": result.source_page,
         "model": model,
     }
+
+
+@router.get("/wiki/scope")
+def get_wiki_scope():
+    """当前 Wiki 知识库范围（course=按课程隔离 / global=全局共享），供前端看板/标题适配。"""
+    return {"wiki_scope": _wiki_scope()}
+
+
+@router.get("/wiki/merge-rename-map")
+def get_merge_rename_map():
+    """迁移改名映射（旧 raw 文件名 → {new, course}），供前端本地 N:M 绑定水合重映射。"""
+    from app.services.wiki.migrate import MERGE_RENAME_MAP_FILE
+
+    path = _store_base() / MERGE_RENAME_MAP_FILE
+    data = read_json_safe(str(path)) if path.exists() else {}
+    return {"rename_map": data if isinstance(data, dict) else {}}
 
 
 @router.get("/wiki/overview")
@@ -1365,6 +1469,7 @@ def get_overview(course: str = Query(default="kcsm")):
     raws = sorted(p.name for p in paths.raw_dir.iterdir() if p.is_file())
     return {
         "course": course,
+        "wiki_scope": _wiki_scope(),
         "store_path": str(paths.store.resolve()),
         "index": paths.index_file.read_text(encoding="utf-8"),
         "log": paths.log_file.read_text(encoding="utf-8"),
@@ -1393,7 +1498,7 @@ def regenerate_index(
     """扫描全部词条与原始课件，重新生成结构化 index.md 总目录。"""
     with _get_course_lock(course):
         paths = _wiki_paths(course)
-        new_index, counts = wiki_store.regenerate_index_file(paths.store, course)
+        new_index, counts = wiki_store.regenerate_index_file(paths.store, _course_label(course))
         wiki_store.append_log_entry(
             paths.store,
             op="REGENERATE-INDEX",
@@ -1421,7 +1526,7 @@ def migrate_legacy_pages(
     补齐 frontmatter、改写 `[[pages/x]]` 双链，最后重建索引并写审计日志。
     """
     paths = _wiki_paths(req.course)
-    schema_text = load_schema(paths.store, req.course)
+    schema_text = load_schema(paths.store, _course_label(req.course))
 
     gateway = None
     model = ""
@@ -1455,7 +1560,7 @@ def migrate_legacy_pages(
 
     with _get_course_lock(req.course):
         result = wiki_migrate.apply_legacy_migration(
-            paths.store, plan, course=req.course
+            paths.store, plan, course=_course_label(req.course)
         )
 
     return {
@@ -1470,6 +1575,76 @@ def migrate_legacy_pages(
     }
 
 
+class WikiMergeCoursesReq(BaseModel):
+    # 只生成合并计划、不改动文件（用于先看一眼会怎么合）
+    dry_run: bool = False
+
+
+def _run_merge_courses_job(job_id: str, base: Path) -> None:
+    from app.services import task_center
+
+    def _progress(stage: str, pct: int, msg: str) -> None:
+        task_center.update_job(job_id, stage=stage, progress=pct, message=msg)
+
+    try:
+        # 实跑全程持全局单锁，与摄入/问答沉淀/删课件串行
+        with _get_course_lock("kcsm"):
+            report = wiki_migrate.merge_course_stores(base, dry_run=False, progress=_progress)
+        task_center.update_job(
+            job_id,
+            stage="done",
+            status="done",
+            progress=100,
+            message=(
+                f"合并完成：词条移动 {len(report['pages_moved'])}、改名 {len(report['pages_renamed'])}、"
+                f"跳过 {len(report['pages_skipped'])}；课件移动 {len(report['raw_moved'])}、"
+                f"改名 {len(report['raw_renamed'])}、跳过 {len(report['raw_skipped'])}"
+            ),
+            extra={"report": report},
+        )
+    except Exception as exc:
+        logger.error(f"课程库合并失败: {exc}", exc_info=True)
+        task_center.update_job(job_id, stage="failed", status="failed", progress=100, message=f"合并失败: {exc}")
+
+
+@router.post("/wiki/merge-courses")
+def merge_courses(
+    req: WikiMergeCoursesReq,
+    bg: BackgroundTasks,
+    _admin: dict = Depends(require_admin_dep),
+):
+    """把 courses/* 存量课程库合并进全局根库（管理员）。
+
+    移动单向门：只移动不删除，无自动逆迁移；幂等可重复执行。
+    dry_run 同步返回计划；实跑走后台线程上报任务中心，存在非终态摄入任务时拒绝。
+    """
+    from app.services import task_center
+
+    base = _store_base()
+    if req.dry_run:
+        return wiki_migrate.merge_course_stores(base, dry_run=True)
+    if not _is_wiki_global():
+        raise HTTPException(400, "请先在存储设置把 Wiki 知识库范围切为全局共享，再执行存量合并")
+    # 前置检查：队列 + 内存快照双重证据，存在非终态摄入任务时拒绝实跑
+    pending = [q for q in _load_wiki_queue() if q.get("stage") not in _TERMINAL_JOB_STAGES]
+    if not pending:
+        with _jobs_lock:
+            pending = [j for j in _ingest_jobs if j.get("stage") not in _TERMINAL_JOB_STAGES]
+    if pending:
+        raise HTTPException(400, "存在未完成的 Wiki 摄入任务，请先完成或取消后再执行合并")
+    job_id = task_center.create_job(
+        kind="kb",
+        title="合并存量课程库进全局知识库",
+        course="",
+        stage="queued",
+        status="running",
+        progress=0,
+        message="已提交课程库合并任务...",
+    )
+    bg.add_task(_run_merge_courses_job, job_id, base)
+    return {"job_id": job_id, "status": "running"}
+
+
 @router.get("/wiki/schema")
 def get_wiki_schema(course: str = Query(default="kcsm")):
     """
@@ -1479,7 +1654,7 @@ def get_wiki_schema(course: str = Query(default="kcsm")):
     管理员可据此定制本课程的实体概念分类策略。所有登录用户可读。
     """
     paths = _wiki_paths(course)
-    content = load_schema(paths.store, course)
+    content = load_schema(paths.store, _course_label(course))
     return {
         "path": "schema/config.md",
         "content": content,
@@ -1495,7 +1670,7 @@ def put_wiki_schema(
     """保存编排规范（管理员）。内容原样落盘，不做任何改写。"""
     paths = _wiki_paths(course=req.course)
     try:
-        wiki_store.save_schema(paths.store, req.content, req.course)
+        wiki_store.save_schema(paths.store, req.content, _course_label(req.course))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     wiki_store.append_log_entry(
@@ -1507,7 +1682,7 @@ def put_wiki_schema(
     return {
         "saved": True,
         "path": "schema/config.md",
-        "content": load_schema(paths.store, req.course),
+        "content": load_schema(paths.store, _course_label(req.course)),
     }
 
 
@@ -1518,8 +1693,8 @@ def reset_wiki_schema(
 ):
     """恢复内置默认编排规范（管理员）。"""
     paths = _wiki_paths(course)
-    wiki_store.reset_schema(paths.store, course)
-    content = load_schema(paths.store, course)
+    wiki_store.reset_schema(paths.store, _course_label(course))
+    content = load_schema(paths.store, _course_label(course))
     wiki_store.append_log_entry(
         paths.store,
         op="SCHEMA",
@@ -1538,7 +1713,7 @@ def export_wiki_zip(
     """一键打包当前课程的 Obsidian 知识包（wiki/ 全量目录 + 可选 raw/）"""
     paths = _wiki_paths(course)
     buf = io.BytesIO()
-    folder = safe_slug(course or "KCSM")
+    folder = safe_slug("全局知识库") if _is_wiki_global() else safe_slug(course or "KCSM")
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name in ("index.md", "log.md", "lint-report.md"):
             path = paths.wiki_dir / name
@@ -1575,6 +1750,7 @@ def ingest_ledger(course: str = Query(default="kcsm")):
         course,
         _load_wiki_queue(),
         list_all_ingest_jobs(),
+        all_courses=_is_wiki_global(),
     )
 
 
@@ -1794,7 +1970,7 @@ def lint_wiki(
     course = req.course if req else "kcsm"
     gateway, _model = _gateway(pid, mname, role="compile")
     paths = _wiki_paths(course)
-    schema_text = load_schema(paths.store, course)
+    schema_text = load_schema(paths.store, _course_label(course))
 
     with _get_course_lock(course):
         report = wiki_lint.run_lint(paths.store, gateway, schema_text=schema_text)
@@ -1802,7 +1978,7 @@ def lint_wiki(
             paths.store, report, gateway, schema_text=schema_text
         )
         if updated:
-            wiki_store.regenerate_index_file(paths.store, course)
+            wiki_store.regenerate_index_file(paths.store, _course_label(course))
         wiki_lint.write_lint_report(paths.store, report)
         wiki_store.append_log_entry(
             paths.store,

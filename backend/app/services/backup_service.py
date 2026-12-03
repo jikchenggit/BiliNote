@@ -50,6 +50,12 @@ def _storage_dirs() -> dict[str, Path]:
     }
 
 
+def _wiki_scope() -> str:
+    """Wiki 知识库范围（与 wiki_ext._wiki_scope 同口径）：course | global。"""
+    scope = StorageConfigManager().get_raw_config().get("wiki_scope", "course")
+    return scope if scope in ("course", "global") else "course"
+
+
 def _db_path() -> Path:
     db_url = os.getenv("DATABASE_URL", "sqlite:///bili_note.db")
     raw = db_url.replace("sqlite:///", "")
@@ -176,6 +182,8 @@ def run_wiki_clear(
                     if sub.is_dir():
                         targets.append((sub.name, sub))
         else:
+            if _wiki_scope() == "global":
+                raise ValueError("全局共享模式不支持按课程清空，请使用全量清理")
             target_course = (course or "kcsm").strip() or "kcsm"
             paths = get_wiki_store(wiki_base, target_course)
             targets = [(target_course, paths.store)]
@@ -280,7 +288,9 @@ def run_kb_export(job_id: str, course: Optional[str] = None) -> None:
             zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
             if course:
-                paths = get_wiki_store(dirs["wiki_store_dir"], course)
+                # 全局共享模式下课程参数指向根库（与 _wiki_paths 同口径）
+                eff_course = "kcsm" if _wiki_scope() == "global" else course
+                paths = get_wiki_store(dirs["wiki_store_dir"], eff_course)
                 task_center.update_job(job_id, stage="packing", progress=40, message=f"正在打包课程「{course}」Wiki 与课件...")
                 file_count += _add_dir_to_zip(zf, paths.wiki_dir, "wiki")
                 file_count += _add_dir_to_zip(zf, paths.raw_dir, "raw")
@@ -323,7 +333,11 @@ def run_kb_import(job_id: str, zip_path: Path, course: Optional[str] = None) -> 
             members = [m for m in zf.infolist() if not m.is_dir()]
             total = max(1, len(members))
 
-            target_course_paths = get_wiki_store(dirs["wiki_store_dir"], course) if course else None
+            target_course_paths = (
+                get_wiki_store(dirs["wiki_store_dir"], "kcsm" if _wiki_scope() == "global" else course)
+                if course
+                else None
+            )
 
             for idx, info in enumerate(members, 1):
                 norm_name = info.filename.replace("\\", "/").lstrip("/")
@@ -354,7 +368,12 @@ def run_kb_import(job_id: str, zip_path: Path, course: Optional[str] = None) -> 
                     parts = norm_name.split("/")
                     if len(parts) >= 3 and parts[1] in ("wiki", "raw"):
                         sub_rel = "/".join(parts[1:])
-                        dest_store = target_course_paths.store if target_course_paths else get_wiki_store(dirs["wiki_store_dir"], parts[0]).store
+                        if target_course_paths:
+                            dest_store = target_course_paths.store
+                        elif _wiki_scope() == "global":
+                            dest_store = get_wiki_store(dirs["wiki_store_dir"], "kcsm").store
+                        else:
+                            dest_store = get_wiki_store(dirs["wiki_store_dir"], parts[0]).store
                         _safe_extract_member(zf, info, dest_store / sub_rel, dest_store)
                         extracted += 1
 

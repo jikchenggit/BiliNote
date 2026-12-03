@@ -17,19 +17,27 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from .frontmatter import parse_frontmatter_with_passthrough, today_str
 from .llm import LlmGateway
 from .prompts import build_system_prompt
 from .store import (
     CATEGORY_TO_FOLDER,
+    DEDUP_INDEX_FILE,
     WikiPageRecord,
     append_log_entry,
     list_all_pages,
+    load_dedup_index,
+    load_page_record,
     regenerate_index_file,
+    safe_slug,
     write_page_file,
 )
 
@@ -293,3 +301,254 @@ def apply_legacy_migration(
         ),
     )
     return result
+
+
+# ── 全局共享库：courses/* 存量课程库合并 ─────────────────────────────────────
+
+MERGE_RENAME_MAP_FILE = "_merge_rename_map.json"
+_MERGE_FOLDERS = ("entities", "concepts", "sources", "contradictions", "pages")
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _merge_unique_stem(target_dir: Path, stem: str) -> str:
+    candidate = stem
+    seq = 2
+    while (target_dir / f"{candidate}.md").exists():
+        candidate = f"{stem}_{seq}"
+        seq += 1
+    return candidate
+
+
+def _rewrite_wiki_links(text: str, mapping: dict[str, str]) -> str:
+    """改写 `[[folder/slug]]` / `[[folder/slug|显示名]]` 双链（含 frontmatter 引号列表项）。"""
+    for old_rel, new_rel in mapping.items():
+        pattern = re.compile(r"\[\[" + re.escape(old_rel) + r"(\|[^\]]*)?\]\]")
+        text = pattern.sub(lambda m, _n=new_rel: f"[[{_n}{m.group(1) or ''}]]", text)
+    return text
+
+
+def _write_json_atomic(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def merge_course_stores(
+    base_dir: Path,
+    *,
+    dry_run: bool = False,
+    progress: Optional[Callable[[str, int, str], None]] = None,
+) -> dict:
+    """把 courses/* 存量课程库合并进根库（全局共享模式的移动单向门）。
+
+    严格只移动不删除，幂等可重复执行：
+    - 词条：无冲突 move；同 content_hash 跳过（课程副本原地保留）；异内容改名
+      `{slug}__{课程slug}` 后 move，并在该课程被迁移页面内改写双链；
+    - raw：同名同内容跳过；同名异内容改名，改写迁移页 source_file 与 raw/ 引用，
+      改名映射持久化 `_merge_rename_map.json` 并同步改写 video_tasks.pdf_filename；
+    - 合并各课程重复摄入索引（键冲突保留根库值）；队列 raw_path 改写/失效丢弃；
+    - 收尾重建根 index 并写 MERGE-COURSES 审计账本；课程目录壳原地保留。
+
+    改名冲突页不自动 LLM 合并（避免一次性 token 峰值），收敛交给既有 lint 流程。
+    """
+    base_dir = Path(base_dir)
+    courses_dir = base_dir / "courses"
+    report: dict = {
+        "dry_run": dry_run,
+        "courses": [],
+        "pages_moved": [],
+        "pages_skipped": [],
+        "pages_renamed": [],
+        "raw_moved": [],
+        "raw_skipped": [],
+        "raw_renamed": [],
+        "queue_retargeted": [],
+        "queue_dropped": [],
+        "rename_map": {},
+    }
+
+    def _report(stage: str, pct: int, msg: str) -> None:
+        if progress:
+            progress(stage, pct, msg)
+
+    course_dirs = (
+        sorted(sub for sub in courses_dir.iterdir() if sub.is_dir())
+        if courses_dir.is_dir()
+        else []
+    )
+    report["courses"] = [sub.name for sub in course_dirs]
+    if not course_dirs:
+        return report
+
+    raw_rename_map: dict[str, dict] = {}
+    per_course_raw_renames: dict[str, dict[str, str]] = {}
+    total = len(course_dirs)
+    for idx, cdir in enumerate(course_dirs, 1):
+        cname = cdir.name
+        _report("merging", 10 + int((idx - 1) / total * 70), f"正在合并课程「{cname}」（{idx}/{total}）...")
+        link_mapping: dict[str, str] = {}
+        raw_renames: dict[str, str] = {}
+        migrated_files: list[Path] = []
+
+        # ── 词条：同 folder/slug 目标无冲突 move / 同哈希跳过 / 异内容改名 ──
+        for folder in _MERGE_FOLDERS:
+            src_dir = cdir / "wiki" / folder
+            if not src_dir.is_dir():
+                continue
+            dst_dir = base_dir / "wiki" / folder
+            for md in sorted(src_dir.glob("*.md")):
+                rel = f"{folder}/{md.stem}"
+                dst = dst_dir / md.name
+                if not dst.exists():
+                    report["pages_moved"].append(f"{cname}:{rel}")
+                    if not dry_run:
+                        dst_dir.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(md), str(dst))
+                        migrated_files.append(dst)
+                    continue
+                src_rec = load_page_record(md, folder)
+                dst_rec = load_page_record(dst, folder)
+                same_hash = bool(src_rec.content_hash) and src_rec.content_hash == dst_rec.content_hash
+                if same_hash or md.read_bytes() == dst.read_bytes():
+                    report["pages_skipped"].append(f"{cname}:{rel}")
+                    continue
+                new_stem = _merge_unique_stem(dst_dir, f"{md.stem}__{safe_slug(cname)}")
+                new_rel = f"{folder}/{new_stem}"
+                link_mapping[rel] = new_rel
+                report["pages_renamed"].append(f"{cname}:{rel} -> {new_rel}")
+                if not dry_run:
+                    dst_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(md), str(dst_dir / f"{new_stem}.md"))
+                    migrated_files.append(dst_dir / f"{new_stem}.md")
+
+        # ── raw 课件：同名同内容跳过 / 异内容改名 ──
+        src_raw = cdir / "raw"
+        if src_raw.is_dir():
+            dst_raw = base_dir / "raw"
+            for f in sorted(p for p in src_raw.iterdir() if p.is_file()):
+                dst = dst_raw / f.name
+                if not dst.exists():
+                    report["raw_moved"].append(f"{cname}:raw/{f.name}")
+                    if not dry_run:
+                        dst_raw.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(f), str(dst))
+                    continue
+                if _sha256_file(f) == _sha256_file(dst):
+                    report["raw_skipped"].append(f"{cname}:raw/{f.name}")
+                    continue
+                stem, suffix = f.stem, f.suffix
+                new_name = f"{stem}__{safe_slug(cname)}{suffix}"
+                seq = 2
+                while (dst_raw / new_name).exists() and _sha256_file(dst_raw / new_name) != _sha256_file(f):
+                    new_name = f"{stem}__{safe_slug(cname)}_{seq}{suffix}"
+                    seq += 1
+                raw_renames[f.name] = new_name
+                raw_rename_map[f.name] = {"new": new_name, "course": cname}
+                report["raw_renamed"].append(f"{cname}:raw/{f.name} -> raw/{new_name}")
+                if not dry_run and not (dst_raw / new_name).exists():
+                    shutil.move(str(f), str(dst_raw / new_name))
+        if raw_renames:
+            per_course_raw_renames[cname] = raw_renames
+
+        if dry_run:
+            continue
+
+        # ── 被迁移页面：双链改写 + sources 课程标签补打 + source_file/raw 引用改写 ──
+        for path in migrated_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            updated = _rewrite_wiki_links(text, link_mapping)
+            if path.parent.name == "sources":
+                meta, body, passthrough = parse_frontmatter_with_passthrough(updated)
+                tags = [str(t) for t in (meta.get("tags") or [])]
+                course_tag = f"course:{cname}"
+                changed = False
+                if course_tag not in tags:
+                    tags.append(course_tag)
+                    meta["tags"] = tags
+                    changed = True
+                sf = str(meta.get("source_file") or "")
+                if sf.startswith("raw/") and Path(sf).name in raw_renames:
+                    meta["source_file"] = f"raw/{raw_renames[Path(sf).name]}"
+                    changed = True
+                if changed:
+                    write_page_file(path, meta, body, passthrough_lines=passthrough or None)
+                    updated = path.read_text(encoding="utf-8", errors="replace")
+            for old_name, new_name in raw_renames.items():
+                # 只替换完整的 raw/<旧名> 引用，不误伤同名前缀的其它文件
+                pattern = re.compile(r"raw/" + re.escape(old_name) + r"(?=[\s)\]\"'|,;：:]|$)", re.M)
+                updated = pattern.sub(f"raw/{new_name}", updated)
+            if updated != text:
+                path.write_text(updated, encoding="utf-8")
+
+        # ── 重复摄入索引合并（键冲突保留根库值）──
+        c_dedup = load_dedup_index(cdir)
+        if c_dedup:
+            merged = dict(c_dedup)
+            merged.update(load_dedup_index(base_dir))
+            _write_json_atomic(base_dir / "wiki" / DEDUP_INDEX_FILE, merged)
+
+    report["rename_map"] = raw_rename_map
+    if dry_run:
+        return report
+
+    # ── 队列非终态条目：raw_path 指向已迁移文件的改写为新路径，失效条目丢弃 ──
+    queue_path = base_dir / "_ingest_queue.json"
+    try:
+        queue = json.loads(queue_path.read_text(encoding="utf-8")) if queue_path.exists() else []
+    except (OSError, ValueError):
+        queue = []
+    if isinstance(queue, list) and queue:
+        kept: list[dict] = []
+        for q in queue:
+            if not isinstance(q, dict):
+                continue
+            raw_path = str(q.get("raw_path") or "")
+            if raw_path:
+                rp = Path(raw_path)
+                if rp.is_relative_to(courses_dir) and len(rp.relative_to(courses_dir).parts) >= 3:
+                    cslug = rp.relative_to(courses_dir).parts[0]
+                    new_name = per_course_raw_renames.get(cslug, {}).get(rp.name, rp.name)
+                    q["raw_path"] = str(base_dir / "raw" / new_name)
+                    q["course"] = "kcsm"
+                    report["queue_retargeted"].append(str(q.get("id") or q.get("filename") or ""))
+                if not Path(str(q.get("raw_path") or "")).exists():
+                    report["queue_dropped"].append(str(q.get("id") or q.get("filename") or ""))
+                    continue
+            kept.append(q)
+        _write_json_atomic(queue_path, kept)
+
+    # ── 改名映射持久化 + 服务器主绑定（video_tasks.pdf_filename）同步改写 ──
+    if raw_rename_map:
+        map_path = base_dir / MERGE_RENAME_MAP_FILE
+        existing: dict = {}
+        if map_path.exists():
+            try:
+                loaded = json.loads(map_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                existing = {}
+        existing.update(raw_rename_map)
+        _write_json_atomic(map_path, existing)
+        from app.db.video_task_dao import remap_pdf_filenames
+        remap_pdf_filenames({old: rec["new"] for old, rec in raw_rename_map.items()})
+
+    # ── 收尾：重建根 index + 审计账本；课程目录壳（log/schema/空 index）原地保留 ──
+    _report("organizing", 90, "正在重建全局索引与审计账本...")
+    regenerate_index_file(base_dir, "全局知识库")
+    append_log_entry(
+        base_dir,
+        op="MERGE-COURSES",
+        title="存量课程库合并进全局根库",
+        summary=(
+            f"合并 {len(course_dirs)} 个课程：词条移动 {len(report['pages_moved'])}、"
+            f"改名 {len(report['pages_renamed'])}、跳过 {len(report['pages_skipped'])}；"
+            f"课件移动 {len(report['raw_moved'])}、改名 {len(report['raw_renamed'])}、"
+            f"跳过 {len(report['raw_skipped'])}"
+        ),
+    )
+    return report

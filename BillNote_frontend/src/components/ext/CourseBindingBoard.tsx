@@ -55,6 +55,8 @@ interface LedgerItem {
   error: string
   touched_pages: string[]
   updated: string
+  /** 课程归属（来源页 course:* 标签；无标签历史页为空串） */
+  course?: string
   skipped?: boolean
   skip_reason?: string
 }
@@ -98,6 +100,9 @@ const PDF_STATE_META: Record<PdfState, { label: string; fill: string; stroke: st
 
 const RUNNING_LEDGER_STAGES = new Set(['queued', 'parsing', 'compiling', 'analyzing', 'writing', 'organizing', 'paused'])
 
+/** 全局共享模式下的「全部课程」哨兵值（course 模式不会出现） */
+const ALL_COURSES = '__all__'
+
 const NODE_W = 250
 const NODE_H = 54
 const ROW_GAP = 70
@@ -134,6 +139,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   const tasks = useTaskStore(state => state.tasks)
 
   const [course, setCourse] = useState(courseName || courses[0]?.name || 'KCSM')
+  const [wikiScope, setWikiScope] = useState<'course' | 'global'>('course')
+  const scopeInitRef = useRef(false)
   const [ledger, setLedger] = useState<LedgerItem[]>([])
   const [centerTasks, setCenterTasks] = useState<CenterTask[]>([])
   const [loading, setLoading] = useState(false)
@@ -166,7 +173,22 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   const fetchAll = useCallback(
     async (showSpinner = false) => {
       if (showSpinner) setLoading(true)
-      const qs = `course=${encodeURIComponent(course)}`
+      // 先拉知识库范围：global 首次打开默认选中「全部课程」呈现绑定全貌
+      try {
+        const res = await fetch('/api/ext/wiki/scope')
+        if (res.ok) {
+          const d = await res.json()
+          const scope = d?.wiki_scope === 'global' ? 'global' : 'course'
+          setWikiScope(scope)
+          if (!scopeInitRef.current) {
+            scopeInitRef.current = true
+            if (scope === 'global') setCourse(ALL_COURSES)
+          }
+        }
+      } catch {
+        // 静默：范围拉取失败时保持 course 模式旧行为
+      }
+      const qs = `course=${encodeURIComponent(course === ALL_COURSES ? 'kcsm' : course)}`
       try {
         const res = await fetch(`/api/ext/wiki/ingest-ledger?${qs}`)
         if (res.ok) {
@@ -203,6 +225,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
   // ── 节点与连线派生（全部来自主数据源，不落本地状态）──
   const chapters = useMemo(() => {
+    if (course === ALL_COURSES) return tasks
     const defaultCourseId = courses[0]?.id || 'kcsm'
     return tasks.filter(t => {
       const cid = taskCourseMap[t.id]
@@ -276,14 +299,24 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     const videoNodes: BoardNode[] = []
     const edgeList: BoardEdge[] = []
     const pdfNames = new Set<string>()
+    const isGlobal = wikiScope === 'global'
+    const defaultCourseId = courses[0]?.id || 'kcsm'
 
     for (const t of chapters) {
       const title = extractChapterName(t) || t.id
       const matchKey = `视频笔记-${title}`
+      const cid = taskCourseMap[t.id]
+      const resolvedCid = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
+      const taskCourseName = courses.find(c => c.id === resolvedCid)?.name || ''
       const cv = centerTasks.find(c => c.kind === 'video' && c.id === t.id)
-      const noteItem = ledger.find(
+      const noteCandidates = ledger.filter(
         i => i.kind === 'video-note' && ((i.match_key || '').trim() === matchKey || i.name === title),
       )
+      // 跨课程同名章节 match_key 歧义：先按课程归属匹配，无 course 条目回退旧行为
+      const noteItem =
+        noteCandidates.find(i => i.course && i.course === taskCourseName) ||
+        noteCandidates.find(i => !i.course) ||
+        (isGlobal ? undefined : noteCandidates[0])
       const noteGenerated = t.status === 'SUCCESS' || cv?.status === 'done'
 
       let state: VideoState = 'no_note'
@@ -326,7 +359,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
     // 课件全集 = 后端台账 raw/ 目录 ∪ 本地绑定引用（台账缺失时绑定仍可见）
     for (const i of ledger) {
-      if (i.kind === 'courseware') pdfNames.add(i.name)
+      if (i.kind !== 'courseware') continue
+      // global 单课程视图：只显示归属该课程 ∪ 已绑定到该课程视频的课件；无标签历史课件仅全貌视图
+      if (isGlobal && course !== ALL_COURSES && i.course !== course && !pdfNames.has(i.name)) continue
+      pdfNames.add(i.name)
     }
     const pdfNodes: BoardNode[] = []
     for (const fn of Array.from(pdfNames).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))) {
@@ -365,7 +401,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     const videoIds = new Set(videoNodes.map(n => n.id))
     const validEdges = edgeList.filter(e => videoIds.has(e.videoId) && pdfNames.has(e.pdfId))
     return { nodes: [...videoNodes, ...pdfNodes], edges: validEdges }
-  }, [chapters, ledger, centerTasks, pdfsOf])
+  }, [chapters, ledger, centerTasks, pdfsOf, wikiScope, course, courses, taskCourseMap])
 
   // ── 自动布局：双列 + barycenter 排序减少连线交叉 ──
   const layout = useMemo(() => {
@@ -490,6 +526,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-300"
             title="切换课程查看绑定全貌"
           >
+            {wikiScope === 'global' && <option value={ALL_COURSES}>全部课程</option>}
             {courses.map(c => (
               <option key={c.id} value={c.name}>
                 {c.name}

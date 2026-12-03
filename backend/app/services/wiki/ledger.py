@@ -33,6 +33,15 @@ def course_key(course: str) -> str:
     return safe_slug(norm)
 
 
+def _tag_course(rec: Any) -> str:
+    """来源页 frontmatter tags 中的 `course:*` 课程归属标签（无标签回退空串）。"""
+    for tag in rec.tags or []:
+        text = str(tag)
+        if text.startswith("course:"):
+            return text[len("course:"):].strip()
+    return ""
+
+
 def _note_slug_matches(slug: str, filename: str) -> bool:
     """视频笔记溯源页 slug 与摄入文件名是否同源。
 
@@ -66,8 +75,15 @@ def build_ingest_ledger(
     course: str,
     queue: list[dict],
     jobs: list[dict],
+    *,
+    all_courses: bool = False,
 ) -> dict:
-    """聚合当前课程的摄入台账，返回 {"course", "items"}。"""
+    """聚合当前课程的摄入台账，返回 {"course", "items"}。
+
+    `all_courses=True`（全局共享模式）时不按课程过滤队列/任务，每条 item
+    透出 `course` 归属（来源页 course:* 标签 → 队列/任务 course → 空串），
+    同名章节的 match_key 按课程消歧。
+    """
     records = list_all_pages(paths.store)
 
     source_by_file: dict[str, Any] = {}
@@ -81,8 +97,16 @@ def build_ingest_ledger(
             note_sources.append(rec)
 
     key = course_key(course)
-    course_queue = [q for q in queue if course_key(q.get("course", "")) == key]
-    course_jobs = {j["id"]: j for j in jobs if course_key(j.get("course", "")) == key}
+    if all_courses:
+        course_queue = list(queue)
+        course_jobs = {j["id"]: j for j in jobs}
+    else:
+        course_queue = [q for q in queue if course_key(q.get("course", "")) == key]
+        course_jobs = {j["id"]: j for j in jobs if course_key(j.get("course", "")) == key}
+
+    def _note_key(item_course: str, fn: str):
+        # 全局模式下跨课程同名章节的 match_key 歧义：按课程归一键消歧
+        return (course_key(item_course), fn) if all_courses else fn
 
     # 视频笔记摄入任务（含重启后自历史台账恢复的终态记录）：队列在终态即移除，
     # 只看队列会让失败/取消的入库在台账里彻底消失，必须同时看任务快照。
@@ -90,13 +114,15 @@ def build_ingest_ledger(
         j for j in course_jobs.values()
         if str(j.get("filename") or "").startswith("视频笔记-")
     ]
-    # 同文件名取最新一条（历史重试不重复成行，与任务中心聚合同口径）
-    latest_note_job: dict[str, dict] = {}
+    # 同文件名取最新一条（历史重试不重复成行，与任务中心聚合同口径；
+    # 全局模式下不同课程的同名章节各自成行）
+    latest_note_job: dict[Any, dict] = {}
     for j in note_jobs:
         fn = str(j.get("filename") or "")
-        prev = latest_note_job.get(fn)
+        nk = _note_key(str(j.get("course") or ""), fn)
+        prev = latest_note_job.get(nk)
         if prev is None or str(j.get("updated_at") or "") > str(prev.get("updated_at") or ""):
-            latest_note_job[fn] = j
+            latest_note_job[nk] = j
 
     items: list[dict] = []
     matched_queue: set[str] = set()
@@ -132,6 +158,7 @@ def build_ingest_ledger(
         items.append({
             "kind": "courseware",
             "name": name,
+            "course": _tag_course(rec) if rec else str((job or q or {}).get("course") or ""),
             "status": status,
             "source_page": rec.rel_path if rec else (dedup or {}).get("source_page", ""),
             "error": (job or {}).get("error", ""),
@@ -146,23 +173,43 @@ def build_ingest_ledger(
     # 供前端与本地章节任务精确对齐；name 仍是 LLM 拟定的展示标题。
     # 视频笔记无 raw 文件、source_file 按设计为空：按 slug 同源规则自摄入
     # 任务文件名回配，否则看板拿不到 match_key 会把已入库误报成「已生成未入库」。
-    emitted_note_keys: set[str] = set()
+    emitted_note_keys: set[Any] = set()
     for rec in note_sources:
+        tag_course = _tag_course(rec)
         match_key = rec.source_file or ""
         if match_key.startswith("raw/"):
             match_key = Path(match_key).name
         if not match_key:
+            candidates = [
+                j for j in note_jobs
+                if _note_slug_matches(rec.slug, str(j.get("filename") or ""))
+            ]
+            # 全局模式下同名章节优先回配到课程归属一致的任务
             job = next(
-                (j for j in note_jobs if _note_slug_matches(rec.slug, str(j.get("filename") or ""))),
-                None,
+                (
+                    j for j in candidates
+                    if tag_course and course_key(str(j.get("course") or "")) == course_key(tag_course)
+                ),
+                candidates[0] if candidates else None,
             )
             if job:
                 match_key = str(job.get("filename") or "")
+        item_course = tag_course
         status = "done"
         error = ""
         touched: list = []
         updated = rec.updated
-        job = latest_note_job.get(match_key) if match_key else None
+        job = None
+        if match_key:
+            job = latest_note_job.get(_note_key(item_course, match_key))
+            if job is None and all_courses and not tag_course:
+                # 无课程标签的历史溯源页回退旧行为：按文件名回配
+                job = next(
+                    (j for j in latest_note_job.values() if str(j.get("filename") or "") == match_key),
+                    None,
+                )
+            if not item_course:
+                item_course = str((job or {}).get("course") or "")
         # 有任务记录时以最新任务状态为准：溯源页存在只证明「曾经成功」，
         # 其后的失败重试 / 重新入库不能被历史成功掩盖（与任务中心同口径）。
         if job and str(job.get("updated_at") or "") >= str(rec.updated or ""):
@@ -173,11 +220,12 @@ def build_ingest_ledger(
                 touched = job.get("touched_pages", [])
                 updated = job.get("updated_at", "") or updated
         if match_key:
-            emitted_note_keys.add(match_key)
+            emitted_note_keys.add(_note_key(item_course, match_key))
         items.append({
             "kind": "video-note",
             "name": rec.title or rec.slug,
             "match_key": match_key,
+            "course": item_course,
             "status": status,
             "source_page": rec.rel_path,
             "error": error,
@@ -194,11 +242,13 @@ def build_ingest_ledger(
             continue
         job = course_jobs.get(qid)
         stage = (job or {}).get("stage") or q.get("stage") or "queued"
-        emitted_note_keys.add(q.get("filename", ""))
+        q_course = str(q.get("course") or (job or {}).get("course") or "")
+        emitted_note_keys.add(_note_key(q_course, q.get("filename", "")))
         items.append({
             "kind": "video-note",
             "name": q.get("filename", ""),
             "match_key": q.get("filename", ""),
+            "course": q_course,
             "status": stage,
             "source_page": "",
             "error": (job or {}).get("error", ""),
@@ -211,13 +261,15 @@ def build_ingest_ledger(
     # ── 视频笔记：不在队列里的摄入任务（终态失败/取消/完成的历史记录）──
     # 队列只保留非终态，失败入库若只查队列会在看板彻底消失（误报「已生成
     # 未入库」且无从重试）。这里按任务快照补齐，失败态带后端持久化真因。
-    for fn, j in latest_note_job.items():
-        if fn in emitted_note_keys:
+    for nk, j in latest_note_job.items():
+        if nk in emitted_note_keys:
             continue
+        fn = str(j.get("filename") or "")
         items.append({
             "kind": "video-note",
             "name": fn,
             "match_key": fn,
+            "course": str(j.get("course") or ""),
             "status": j.get("stage") or "queued",
             "source_page": "",
             "error": j.get("error", ""),

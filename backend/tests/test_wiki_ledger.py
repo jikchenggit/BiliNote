@@ -45,6 +45,7 @@ def test_courseware_without_evidence_is_not_ingested(paths):
         {
             "kind": "courseware",
             "name": "a.pdf",
+            "course": "",
             "status": "not_ingested",
             "source_page": "",
             "error": "",

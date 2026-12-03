@@ -171,6 +171,8 @@ interface CourseState {
   getChapterPdfs: (taskId: string) => string[]
   /** 用后端返回的绑定表水合本地状态（兼容单文件与多文件） */
   hydrateChapterPdfMap: (map: Record<string, string | string[]>) => void
+  /** 迁移改名映射：把本地绑定中的旧 raw 文件名重映射为新名（幂等，无命中不改状态） */
+  remapChapterPdfFilenames: (mapping: Record<string, string>) => void
 
   addStagedVideo: (courseId: string, video: StagedVideoItem) => void
   removeStagedVideo: (courseId: string, indexOrUrl: number | string) => void
@@ -338,6 +340,36 @@ export const useCourseStore = create<CourseState>()(
           return {
             chapterPdfsMap: nextPdfsMap,
             chapterPdfMap: buildLegacyPdfMap(nextPdfsMap),
+          }
+        })
+      },
+
+      remapChapterPdfFilenames: (mapping: Record<string, string>) => {
+        if (!mapping || Object.keys(mapping).length === 0) return
+        set(state => {
+          let changed = false
+          const nextPdfsMap: Record<string, string[]> = {}
+          for (const [tid, list] of Object.entries(state.chapterPdfsMap)) {
+            const prev = Array.isArray(list) ? list : []
+            const remapped = Array.from(new Set(prev.map(f => mapping[f] || f)))
+            if (remapped.length !== prev.length || remapped.some((f, i) => f !== prev[i])) {
+              changed = true
+            }
+            nextPdfsMap[tid] = remapped
+          }
+          // 兼容旧版单文件 map：legacy 值可能存在于 chapterPdfMap 而不在 N:M map 里
+          const nextLegacy = { ...state.chapterPdfMap }
+          for (const [tid, fn] of Object.entries(state.chapterPdfMap)) {
+            const nn = fn ? mapping[fn] : undefined
+            if (nn && nn !== fn) {
+              changed = true
+              nextLegacy[tid] = nn
+            }
+          }
+          if (!changed) return state
+          return {
+            chapterPdfsMap: nextPdfsMap,
+            chapterPdfMap: { ...nextLegacy, ...buildLegacyPdfMap(nextPdfsMap) },
           }
         })
       },

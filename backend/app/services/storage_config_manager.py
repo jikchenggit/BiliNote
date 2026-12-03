@@ -5,6 +5,9 @@ from typing import Dict, Any
 
 CONFIG_FILE = Path("config/storage.json")
 
+# Wiki 知识库范围：course = 按课程隔离（默认），global = 所有课程共享根库
+WIKI_SCOPES = ("course", "global")
+
 
 def _dir_stats(path: Path) -> Dict[str, Any]:
     resolved = path.resolve()
@@ -43,6 +46,7 @@ class StorageConfigManager:
             "note_output_dir": os.getenv("NOTE_OUTPUT_DIR", "note_results"),
             "wiki_store_dir": os.getenv("WIKI_STORE_DIR", "./data/wiki_store"),
             "screenshots_dir": os.getenv("OUT_DIR", "./static/screenshots"),
+            "wiki_scope": "course",
         }
 
     def get_raw_config(self) -> Dict[str, str]:
@@ -56,6 +60,8 @@ class StorageConfigManager:
                         cfg[key] = val.strip()
             except Exception:
                 pass
+        if cfg.get("wiki_scope") not in WIKI_SCOPES:
+            cfg["wiki_scope"] = "course"
         return cfg
 
     def get_status(self) -> Dict[str, Any]:
@@ -70,6 +76,7 @@ class StorageConfigManager:
             "screenshots_dir": _dir_stats(Path(cfg["screenshots_dir"])),
             "database_path": str(db_resolved),
             "working_dir": str(Path.cwd().resolve()),
+            "wiki_scope": cfg["wiki_scope"],
         }
 
     def update_config(self, updates: Dict[str, str]) -> Dict[str, Any]:
@@ -79,6 +86,12 @@ class StorageConfigManager:
                 target = Path(updates[key].strip())
                 target.mkdir(parents=True, exist_ok=True)
                 cfg[key] = updates[key].strip()
+
+        if "wiki_scope" in updates:
+            scope = updates["wiki_scope"]
+            if not isinstance(scope, str) or scope.strip() not in WIKI_SCOPES:
+                raise ValueError(f"wiki_scope 仅支持 {'/'.join(WIKI_SCOPES)}")
+            cfg["wiki_scope"] = scope.strip()
 
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(

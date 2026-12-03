@@ -47,6 +47,7 @@ interface DirStat {
 }
 
 interface StorageStatus {
+  wiki_scope?: string
   uploads_dir: DirStat
   note_output_dir: DirStat
   wiki_store_dir: DirStat
@@ -260,6 +261,7 @@ export default function StorageSettings() {
     uploads_dir: '',
     note_output_dir: '',
     screenshots_dir: '',
+    wiki_scope: 'course' as 'course' | 'global',
   })
   const [roles, setRoles] = useState<AIRolesState>({
     vlm: { provider_id: '', model_name: '' },
@@ -290,6 +292,7 @@ export default function StorageSettings() {
   const [clearAllKbInput, setClearAllKbInput] = useState('')
   const [clearingAllKb, setClearingAllKb] = useState(false)
   const [kbJob, setKbJob] = useState<TrackedJobState | null>(null)
+  const [mergingCourses, setMergingCourses] = useState(false)
   const kbImportInputRef = useRef<HTMLInputElement | null>(null)
 
   // ---- 备份 / 还原 / 初始化状态 ----
@@ -364,6 +367,7 @@ export default function StorageSettings() {
           uploads_dir: storageRes.uploads_dir?.configured || '',
           note_output_dir: storageRes.note_output_dir?.configured || '',
           screenshots_dir: storageRes.screenshots_dir?.configured || '',
+          wiki_scope: storageRes.wiki_scope === 'global' ? 'global' : 'course',
         })
       }
       if (rolesRes) {
@@ -491,6 +495,7 @@ export default function StorageSettings() {
 
   const handleSave = async () => {
     setSaving(true)
+    const switchingToGlobal = form.wiki_scope === 'global' && status?.wiki_scope !== 'global'
     try {
       const storagePromise = request.post('/storage_paths', form) as Promise<any>
       const rolesPromise = request.post('/ai_roles', roles) as Promise<any>
@@ -499,6 +504,9 @@ export default function StorageSettings() {
       const failed = [storageRes, rolesRes].filter(r => r.status === 'rejected').length
       if (failed === 0) {
         toast.success('存储路径与模型角色分工已保存')
+        if (switchingToGlobal) {
+          toast('已切为全局共享：新课件与问答立即共享根库，存量课程库需执行合并')
+        }
       } else {
         toast.error(`${failed} 项保存失败，请查看上方具体提示`)
       }
@@ -578,6 +586,33 @@ export default function StorageSettings() {
   }
 
   /* ==================== 知识库管理操作 ==================== */
+
+  /** 合并存量课程库进全局根库：先 dry_run 预览计划，确认后实跑并轮询任务中心 */
+  const handleMergeCourses = async () => {
+    setMergingCourses(true)
+    try {
+      const plan: any = await request.post('/ext/wiki/merge-courses', { dry_run: true })
+      const summary =
+        `待合并课程：${(plan?.courses || []).join('、') || '无'}\n` +
+        `词条：移动 ${plan?.pages_moved?.length || 0}、改名 ${plan?.pages_renamed?.length || 0}、跳过 ${plan?.pages_skipped?.length || 0}\n` +
+        `课件：移动 ${plan?.raw_moved?.length || 0}、改名 ${plan?.raw_renamed?.length || 0}、跳过 ${plan?.raw_skipped?.length || 0}`
+      const ok = window.confirm(
+        `合并计划预览：\n${summary}\n\n注意：合并为「移动」单向门（非复制），迁移后切回按课程模式时非默认课程为空壳，无自动逆迁移。确认执行？`,
+      )
+      if (!ok) return
+      const res: any = await request.post('/ext/wiki/merge-courses', { dry_run: false })
+      if (res?.job_id) {
+        await pollCenterJob(res.job_id, '合并存量课程库', setKbJob, () => {
+          toast.success('存量课程库已合并进全局知识库')
+          fetchAll()
+        })
+      }
+    } catch {
+      /* 拦截器已 toast */
+    } finally {
+      setMergingCourses(false)
+    }
+  }
 
   const handleClearCourseWiki = async () => {
     if (!targetCourseName) return
@@ -1168,6 +1203,47 @@ export default function StorageSettings() {
               )
             })}
           </div>
+
+          {/* Wiki 知识库范围（按课程隔离 / 全局共享） */}
+          <div className="rounded-lg border border-border bg-muted/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">Wiki 知识库范围</p>
+                <p className="text-xs text-muted-foreground">
+                  按课程隔离：每课程独立知识库；全局共享：所有课程共用根库，新课件与问答立即生效，存量课程库需执行合并。
+                </p>
+              </div>
+              <select
+                value={form.wiki_scope}
+                onChange={e => setForm(prev => ({ ...prev, wiki_scope: e.target.value as 'course' | 'global' }))}
+                className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+              >
+                <option value="course">按课程隔离</option>
+                <option value="global">全局共享</option>
+              </select>
+            </div>
+            {isAdmin && status?.wiki_scope === 'global' && (
+              <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border/60 pt-3">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleMergeCourses}
+                  disabled={mergingCourses || kbJob?.status === 'running'}
+                  title="把 courses/* 存量课程库移动进全局根库（只移动不删除，冲突改名并改写双链）"
+                >
+                  {mergingCourses ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  合并存量课程库
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  移动单向门：迁移后切回按课程模式时非默认课程为空壳，无自动逆迁移；可幂等重跑。
+                </span>
+              </div>
+            )}
+          </div>
         </section>
 
         {status && (
@@ -1258,9 +1334,13 @@ export default function StorageSettings() {
                   variant="outline"
                   size="sm"
                   onClick={handleClearCourseWiki}
-                  disabled={kbJob?.status === 'running'}
+                  disabled={kbJob?.status === 'running' || status?.wiki_scope === 'global'}
                   className="border-amber-300 text-amber-700 hover:bg-amber-50"
-                  title="删除所选课程的词条、索引与日志；勾选后连原始课件一并清理，不可撤销"
+                  title={
+                    status?.wiki_scope === 'global'
+                      ? '全局共享模式不支持按课程清空，请使用全量清理'
+                      : '删除所选课程的词条、索引与日志；勾选后连原始课件一并清理，不可撤销'
+                  }
                 >
                   <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                   清空课程 Wiki

@@ -72,6 +72,8 @@ def clear_wiki(
     _admin: dict = Depends(require_admin_dep),
 ):
     """清理指定课程或全部课程的 Wiki 词条（可选同时清理 raw/ 原始课件）。"""
+    if not req.clear_all_courses and backup_service._wiki_scope() == "global":
+        raise HTTPException(status_code=400, detail="全局共享模式不支持按课程清空，请使用全量清理")
     label = "全部课程 Wiki" if req.clear_all_courses else f"课程「{req.course or 'kcsm'}」Wiki"
     job_id = task_center.create_job(
         kind="kb",

@@ -19,6 +19,22 @@ export function chaptersOfCourse(courseId: string) {
 export async function refreshChapterBindings() {
   try {
     const data: any = await getChapterBindings()
+    // 迁移改名映射：服务器主绑定已在合并时改写，本地 N:M 额外项由此对齐（幂等）
+    try {
+      const res = await fetch('/api/ext/wiki/merge-rename-map')
+      if (res.ok) {
+        const d = await res.json()
+        const raw: Record<string, any> = d?.rename_map || {}
+        const mapping: Record<string, string> = {}
+        for (const [oldName, v] of Object.entries(raw)) {
+          const newName = typeof v === 'string' ? v : v?.new
+          if (newName && newName !== oldName) mapping[oldName] = newName
+        }
+        useCourseStore.getState().remapChapterPdfFilenames(mapping)
+      }
+    } catch {
+      // 静默：映射拉取失败不阻塞水合
+    }
     if (data?.bindings) {
       useCourseStore.getState().hydrateChapterPdfMap(data.bindings)
     }

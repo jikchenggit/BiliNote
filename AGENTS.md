@@ -25,6 +25,11 @@
 - **问答只读、不自动回写**：`/wiki/query` 与 `/vlm/ask-frame` 都不再后台写入 Wiki；需要沉淀时由前端每条回答下方的「存入知识库」显式调用 `POST /api/ext/wiki/ingest-answer`（管理员），同一问答按来源页 `content_hash` 幂等去重。Wiki 页只做知识库浏览，不再保留提问入口。
 - **Lint 因果序**：补别名 → 合并重复 → 修死链 → 连孤儿 → 补空页 → 重打标签（顺序不可调换）。
 - **鉴权**：写入类接口（ingest / ingest-note / 任务暂停恢复取消重试 / 重建索引 / lint / 删除课件）通过 `require_admin_dep` 强制管理员；前端调用需带 `Authorization: Bearer <token>`。
+- **全局共享开关 `wiki_scope`**：存储配置（`storage_config_manager`，枚举 `course`|`global`，默认 `course`）控制 Wiki 知识库范围。`global` 时 `wiki_ext.py::_wiki_paths` 忽略 course 参数统一指向根库（`get_wiki_store(base, "kcsm")`），所有 wiki 端点（含 ask-frame/台账/导出）经此漏斗自然全局化；`_get_course_lock` 统一返回 `__global__` 单锁串行化跨课程写入；`get_wiki_store` 本身不改，开关可逆。`GET /api/ext/wiki/scope` 供前端适配（看板「全部课程」选项/Wiki 全局徽章）。
+- **global 模式 raw 同名冲突**：`upload-raw`/`ingest` 目标已存在同名文件时先比 sha256——相同幂等跳过，不同落盘为 `{stem}__{课程slug}{suffix}`（再冲突追加序号），`uploaded` 返回实际保存名；course 模式保持同名覆盖。**删课件跨课程保护**：global 模式 `DELETE /wiki/raw/{filename}` 先查全局引用（来源页 `source_file` + `video_tasks.pdf_filename`），有引用返回 409 + 引用清单，`force=true` 允许管理员确认后强删。
+- **存量课程库合并 `POST /api/ext/wiki/merge-courses`**（管理员）：`services/wiki/migrate.py::merge_course_stores` 把 `courses/*/wiki|raw` 合并进根库，**只移动不删除（单向门，无自动逆迁移）**：同内容哈希跳过（课程副本原地保留）；异内容确定性改名 `{slug}__{课程slug}` 并改写被迁移页双链（含 frontmatter 引号双链）与 `source_file`/正文 raw 引用（映射 per-course，避免跨课程同名误改写）；raw 改名映射落盘根库 `_merge_rename_map.json`（`GET /wiki/merge-rename-map` 只读透出，前端水合时重映射本地 N:M 绑定）并同步改写 `video_tasks.pdf_filename`；队列 `raw_path` 改写/失效丢弃；收尾重建 index + 写 `MERGE-COURSES` 账本。dry_run 同步返回计划；实跑需 global 模式且无在途摄入任务（否则 400），走任务中心 job，幂等可重跑；冲突页不自动 LLM 合并，交给 lint「合并重复」收敛。
+- **课程归属标签与看板**：摄入/问答沉淀的来源页 frontmatter `tags` 追加 `course:{课程名}`（两种模式都打）；`build_ingest_ledger` 条目透出 `course` 字段（无标签回退空串），global 模式 `all_courses=True` 时视频笔记按课程+文件名消歧；jobs 历史种子按 `content_hash` 去重。关联看板 global 模式增「全部课程」默认全貌视图；选具体课程时课件列 = 归属该课程 ∪ 已绑定该课程视频的课件，无标签历史课件只在全貌视图出现。
+- **global 模式清理/备份边界**：`run_wiki_clear` 单课程清空被拒绝（路由 400 / service ValueError，提示改用全量清理），`clear_all_courses` 不变；知识库导出/还原的 course 分支在 global 模式统一指向根库。
 
 ## AI 对话（右侧面板）
 - **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 3`，支持会话 `pinned` 置顶与时间分组）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 → v3 均使用纯函数迁移）。

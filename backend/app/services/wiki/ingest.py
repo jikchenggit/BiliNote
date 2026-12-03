@@ -964,6 +964,7 @@ def ingest_conversation(
     *,
     schema_text: str = "",
     progress: ProgressFn | None = None,
+    course: str = "",
 ) -> IngestResult:
     """
     问答沉淀：把高价值追问反哺成 Wiki 词条（对应插件 conversation-ingest.ts）。
@@ -1029,6 +1030,10 @@ def ingest_conversation(
             if _merge_page(store, existing, item, source_rel, gateway, system_prompt):
                 updated.append(existing.rel_path)
 
+    source_tags: tuple[str, ...] = ("qa-synthesis",)
+    if course.strip():
+        # 来源页课程归属标签，供全局共享库的台账与看板按课程过滤
+        source_tags += (f"course:{course.strip()}",)
     source_file = _create_source_page(
         store,
         source_slug,
@@ -1041,7 +1046,7 @@ def ingest_conversation(
         system_prompt,
         source_label,
         compute_content_hash(text),
-        ("qa-synthesis",),
+        source_tags,
     )
     if source_file is not None:
         result.source_page = source_rel

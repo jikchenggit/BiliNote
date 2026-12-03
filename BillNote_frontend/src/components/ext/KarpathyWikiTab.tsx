@@ -115,6 +115,7 @@ interface WikiOverview {
   raw_files: string[]
   page_refs?: WikiPageRef[]
   counts?: Record<string, number>
+  wiki_scope?: string
 }
 
 interface IngestJob {
@@ -362,6 +363,9 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [loadingPage, setLoadingPage] = useState(false)
 
   const pageRefs = useMemo<WikiPageRef[]>(() => overview.page_refs || [], [overview.page_refs])
+
+  /** 全局共享模式：标题/导出名显示「全局知识库」（courseQs 照传，服务端忽略） */
+  const isGlobalWiki = overview.wiki_scope === 'global'
 
   /** log.md 可能有 512KB，解析一次缓存住，避免每次渲染重复三次 */
   const logEntries = useMemo(() => parseAuditLog(overview.log), [overview.log])
@@ -714,7 +718,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       const mUtf8 = disp.match(/filename\*=UTF-8''([^;]+)/i)
       const filename = mUtf8
         ? decodeURIComponent(mUtf8[1])
-        : `${courseName}-Obsidian-Wiki.zip`
+        : `${isGlobalWiki ? '全局知识库' : courseName}-Obsidian-Wiki.zip`
       const blob = await res.blob()
       const objUrl = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -1245,6 +1249,11 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 text-xs">
+            {isGlobalWiki && (
+              <div className="mb-2 rounded-md bg-violet-50 px-2 py-1 text-[10px] font-medium text-violet-700">
+                全局知识库 · 全课程共享
+              </div>
+            )}
             <div className="mb-3 space-y-0.5">
               <button
                 type="button"

@@ -583,6 +583,8 @@ class StoragePathsRequest(BaseModel):
     note_output_dir: Optional[str] = None
     wiki_store_dir: Optional[str] = None
     screenshots_dir: Optional[str] = None
+    # Wiki 知识库范围：course = 按课程隔离（默认），global = 所有课程共享根库
+    wiki_scope: Optional[str] = None
 
 
 @router.get("/storage_paths")
