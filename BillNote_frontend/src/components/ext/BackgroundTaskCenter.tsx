@@ -92,15 +92,16 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
     },
   }
 
-// 状态组排序权重：正在执行/待执行/需处理的排前面，终态沉底，
+// 状态组排序权重：活跃组（进行中/排队/已暂停）同权置顶——暂停↔继续只在组内
+// 切换状态，不触发跨组移动，操作时目标行位置不变；失败次之，终态沉底，
 // 避免已完成任务占满首屏导致找不到正在执行的任务。
 const STATUS_RANK: Record<CenterTaskStatus, number> = {
   running: 0,
-  queued: 1,
-  paused: 2,
-  failed: 3,
-  done: 4,
-  cancelled: 5,
+  queued: 0,
+  paused: 0,
+  failed: 1,
+  done: 2,
+  cancelled: 3,
 }
 
 // 按对象聚合的流水线行纯逻辑已抽到 utils/taskPipeline（无 React 依赖，可离线自测）：
@@ -245,7 +246,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   )
 
   // 展示层聚合：行在首个成员位置输出；再按状态组稳定排序（组内保持锁定顺序，
-  // 进度刷新不跳动；状态变迁时行随组移动，完成的任务自动沉底）。
+  // 进度刷新与暂停/继续都不跳动；自然完成/失败时行随组移动沉底）。
   // 后端任务本身不删不改，批量操作/轮询/通知仍基于原始任务列表。
   const pipelineRows = useMemo(() => {
     const rows = buildPipelineRows(filteredTasks, chapterTitleById, courseNameOf)
