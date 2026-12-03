@@ -64,10 +64,10 @@ def test_config_manager_roundtrip_and_validation(tmp_path: Path):
 
 # ── 假 HTTP ─────────────────────────────────────────────────────────────────
 
-def _zip_with_md(md: str) -> bytes:
+def _zip_with_md(md: str, name: str = "full.md") -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("full.md", md)
+        zf.writestr(name, md)
         zf.writestr("images/fig1.jpg", b"fake-image")
     return buf.getvalue()
 
@@ -308,6 +308,9 @@ class _FakeLocalRequests:
 
     def post(self, url, headers=None, json=None, timeout=None):
         self.calls.append(("POST", url))
+        if url.endswith("/v1/tasks"):
+            # 旧版服务无 task-first 端点 → 客户端应回退 uploads 流
+            return _Resp(status_code=404, body={"error": {"message": "Not Found"}})
         if url.endswith("/v1/uploads"):
             if self.create_status != 200:
                 return _Resp(status_code=self.create_status,
@@ -461,3 +464,138 @@ def test_local_test_connection_and_is_enabled(monkeypatch):
     # online 模式无 token 不启用（旧行为不回归）
     _enable(monkeypatch, cfg={**CFG, "api_token": ""})
     assert mineru.is_enabled() is False
+
+
+# ── 本地自建 MinerU 4.3+（task-first 协议）───────────────────────────────
+
+class _FakeTasksRequests:
+    """4.3+ 假 HTTP：POST /v1/tasks → PUT 上传链接 → 轮询 task → result_url 下载。"""
+
+    def __init__(self, *, job_states=None, result_bytes=None, fail_error="引擎崩溃", create_status=202):
+        self.calls: list[tuple[str, str]] = []
+        self.job_states = list(job_states or ["completed"])
+        self.result_bytes = result_bytes if result_bytes is not None else _zip_with_md("# 本地 MD", "markdown.md")
+        self.fail_error = fail_error
+        self.create_status = create_status
+        self.put_headers = None
+        self.task_payload = None
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.calls.append(("POST", url))
+        if url.endswith("/v1/tasks"):
+            self.task_payload = json
+            if self.create_status != 202:
+                return _Resp(status_code=self.create_status, body={"error": {"message": "服务不可用"}})
+            return _Resp(status_code=202, body={
+                "task_id": "task-1", "status": "waiting-file",
+                "files": [{"file_id": "file-1", "file_name": "x.pdf", "status": "waiting-file",
+                           "upload": {"url": "http://127.0.0.1:8080/v1/tasks/task-1/uploads/file-1",
+                                      "headers": {"Content-Type": "application/octet-stream"},
+                                      "expires_at": 9999999999}}],
+            })
+        raise AssertionError(f"意外 POST: {url}")
+
+    def put(self, url, data=None, headers=None, timeout=None):
+        self.calls.append(("PUT", url))
+        self.put_headers = headers
+        return _Resp(status_code=200)
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append(("GET", url))
+        if "/v1/tasks/" in url:
+            st = self.job_states.pop(0) if self.job_states else "completed"
+            if st == "completed":
+                return _Resp(body={"status": "completed", "files": [
+                    {"status": "completed",
+                     "result_url": "http://127.0.0.1:8080/v1/files/file-1/content"}]})
+            if st in ("failed", "partial", "canceled"):
+                return _Resp(body={"status": st, "files": [
+                    {"status": "failed", "error": {"message": self.fail_error}}]})
+            return _Resp(body={"status": st, "files": [{"status": st}]})
+        if "/v1/files/" in url:
+            return _Resp(content=self.result_bytes)
+        raise AssertionError(f"意外 GET: {url}")
+
+
+def test_tasks_protocol_happy_path_and_cache(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeTasksRequests(job_states=["waiting-file", "pending", "running", "completed"],
+                              result_bytes=_zip_with_md("# 4.3 转换\n\n正文", "markdown.md"))
+    monkeypatch.setattr(mineru, "requests", fake)
+    messages: list[str] = []
+    md = mineru.pdf_to_markdown(pdf_file, progress=lambda s, p, m: messages.append(m))
+    assert md.startswith("# 4.3 转换")
+    # 上传头原样使用服务端 TaskUploadLink.headers；任务提交带档位与 default 输出
+    assert fake.put_headers == {"Content-Type": "application/octet-stream"}
+    assert fake.task_payload["tier"] == "standard"
+    assert fake.task_payload["output_formats"] == ["default"]
+    assert fake.task_payload["files"][0]["file_name"] == pdf_file.name
+    assert len(list((pdf_file.parent.parent / "pdf_cache").glob("*.md"))) == 1
+    before = len(fake.calls)
+    assert mineru.pdf_to_markdown(pdf_file) == md
+    assert len(fake.calls) == before
+
+
+def test_tasks_protocol_failed_raises(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeTasksRequests(job_states=["failed"]))
+    with pytest.raises(mineru.MineruError, match="引擎崩溃"):
+        mineru.pdf_to_markdown(pdf_file)
+
+
+def test_tasks_protocol_http_error_raises(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeTasksRequests(create_status=500))
+    with pytest.raises(mineru.MineruError, match="HTTP 500") as exc:
+        mineru.pdf_to_markdown(pdf_file)
+    assert "服务不可用" in str(exc.value)
+
+
+def test_tasks_protocol_timeout_message_actionable(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "POLL_TIMEOUT", 0)
+    monkeypatch.setattr(mineru, "requests", _FakeTasksRequests(job_states=["pending"]))
+    with pytest.raises(mineru.MineruError, match="task=task-1") as exc:
+        mineru.pdf_to_markdown(pdf_file)
+    assert "本地服务负载" in str(exc.value)
+
+
+def test_tasks_protocol_plain_markdown_result(pdf_file: Path, monkeypatch):
+    """兼容非 zip 直发 markdown 文本的结果。"""
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeTasksRequests(result_bytes="# 纯文本 MD".encode("utf-8")))
+    assert mineru.pdf_to_markdown(pdf_file) == "# 纯文本 MD"
+
+
+def test_tasks_protocol_empty_markdown_not_timeout(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeTasksRequests(result_bytes=_zip_with_md("", "markdown.md")))
+    assert mineru.pdf_to_markdown(pdf_file) == ""
+
+
+def test_tasks_protocol_on_poll_pause_extends_deadline(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "POLL_INTERVAL", 3)
+    monkeypatch.setattr(mineru, "POLL_TIMEOUT", 10)
+    fake_time = _FakeTime()
+    monkeypatch.setattr(mineru, "time", fake_time)
+    monkeypatch.setattr(mineru, "requests", _FakeTasksRequests(job_states=["pending", "completed"]))
+
+    def hook() -> float:
+        fake_time.now += 20
+        return 20.0
+
+    assert mineru.pdf_to_markdown(pdf_file, on_poll=hook) == "# 本地 MD"
+
+
+def test_tasks_protocol_on_poll_exception_aborts(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeTasksRequests(job_states=["pending", "completed"])
+    monkeypatch.setattr(mineru, "requests", fake)
+
+    def hook() -> float:
+        raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        mineru.pdf_to_markdown(pdf_file, on_poll=hook)
+    assert not any("/v1/tasks/" in u and m == "GET" for m, u in fake.calls)
