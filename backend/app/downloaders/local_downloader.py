@@ -131,7 +131,11 @@ class LocalDownloader(Downloader, ABC):
             platform="local",
             video_id=title,
             raw_info={
-                'path':  file_path
+                'path':  file_path,
+                # 记录原始上传视频文件名与路径：path 是抽取后的 .mp3，
+                # 重复生成判定（note_dedup）需要原始文件名复核同 stem 异扩展名
+                'file_name': file_name,
+                'video_path': video_url,
             },
             video_path=None
         )

@@ -1,6 +1,7 @@
 """视频笔记重复生成判定（note_dedup service）单元测试。
 
-覆盖：本地同名命中跳过、同 stem 异扩展名不误跳、非 SUCCESS 不复用、
+覆盖：本地同名命中跳过（真实 raw_info 结构：path 为 .mp3 抽取产物）、
+同 stem 异扩展名不误跳、旧结果 stem 退化兼容、非 SUCCESS 不复用、
 B 站分 P 不一致不误跳、b23 短链不参与去重、youtube ID 命中。
 """
 from __future__ import annotations
@@ -37,7 +38,16 @@ def _stub_lookup(monkeypatch, mapping: dict) -> None:
 
 
 def test_local_same_filename_reused(out_dir, monkeypatch):
-    _write_task(out_dir, "t1", {"title": "第一课", "raw_info": {"path": "/data/uploads/lesson1.mp4"}})
+    # 真实结构：local_downloader 的 raw_info.path 是抽取后的 .mp3，
+    # 原始上传文件名在 file_name / video_path
+    _write_task(out_dir, "t1", {
+        "title": "第一课",
+        "raw_info": {
+            "path": "/data/uploads/lesson1.mp3",
+            "file_name": "lesson1.mp4",
+            "video_path": "/data/uploads/lesson1.mp4",
+        },
+    })
     _stub_lookup(monkeypatch, {("lesson1", "local"): "t1"})
     reuse = note_dedup.find_reusable_note("/uploads/lesson1.mp4", "local")
     assert reuse is not None
@@ -46,7 +56,28 @@ def test_local_same_filename_reused(out_dir, monkeypatch):
 
 
 def test_local_same_stem_different_ext_not_reused(out_dir, monkeypatch):
-    _write_task(out_dir, "t1", {"title": "第一课", "raw_info": {"path": "/data/uploads/lesson1.mov"}})
+    _write_task(out_dir, "t1", {
+        "title": "第一课",
+        "raw_info": {
+            "path": "/data/uploads/lesson1.mp3",
+            "file_name": "lesson1.mov",
+            "video_path": "/data/uploads/lesson1.mov",
+        },
+    })
+    _stub_lookup(monkeypatch, {("lesson1", "local"): "t1"})
+    assert note_dedup.find_reusable_note("/uploads/lesson1.mp4", "local") is None
+
+
+def test_local_legacy_result_stem_fallback_reused(out_dir, monkeypatch):
+    # 旧结果只有抽取音频 path（.mp3），无原始文件名 → 退化为 stem 比较仍命中
+    _write_task(out_dir, "t1", {"title": "第一课", "raw_info": {"path": "/data/uploads/lesson1.mp3"}})
+    _stub_lookup(monkeypatch, {("lesson1", "local"): "t1"})
+    reuse = note_dedup.find_reusable_note("/uploads/lesson1.mp4", "local")
+    assert reuse is not None and reuse["task_id"] == "t1"
+
+
+def test_local_legacy_result_stem_mismatch_not_reused(out_dir, monkeypatch):
+    _write_task(out_dir, "t1", {"title": "第一课", "raw_info": {"path": "/data/uploads/other.mp3"}})
     _stub_lookup(monkeypatch, {("lesson1", "local"): "t1"})
     assert note_dedup.find_reusable_note("/uploads/lesson1.mp4", "local") is None
 
@@ -55,7 +86,7 @@ def test_non_success_status_not_reused(out_dir, monkeypatch):
     _write_task(
         out_dir,
         "t1",
-        {"title": "第一课", "raw_info": {"path": "/data/uploads/lesson1.mp4"}},
+        {"title": "第一课", "raw_info": {"path": "/data/uploads/lesson1.mp3", "file_name": "lesson1.mp4"}},
         status="FAILED",
     )
     _stub_lookup(monkeypatch, {("lesson1", "local"): "t1"})

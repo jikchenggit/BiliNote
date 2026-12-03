@@ -5,7 +5,9 @@
 - 本地视频（platform=local 或 /uploads/ 路径）：以上传文件名为准。
   `/api/upload` 同名覆盖写盘，文件名即内容槽位；DB 的 video_id 存的是去扩展名
   的 stem（local_downloader），故先按 stem 查候选，再用成功结果里
-  `audio_meta.raw_info.path` 的文件名复核，避免 a.mp4 / a.mov 同 stem 误跳过。
+  `audio_meta.raw_info.file_name / video_path`（原始上传文件名）复核，
+  避免 a.mp4 / a.mov 同 stem 误跳过。注意 `raw_info.path` 是抽取后的 .mp3，
+  不能直接拿来比对；旧结果未记录原始文件名时退化为 stem 比较（与 DB 同口径）。
 - 哔哩哔哩：BV 号（正则提取，b23.tv 短链需网络解析，直接不参与去重）；
   分 P 以 URL 的 p 参数与结果 raw_info 的 page_num / id 尾缀 _pN 复核，
   p 不一致视为不同视频，不跳过。
@@ -103,9 +105,20 @@ def find_reusable_note(video_url: str, platform: str) -> Optional[dict]:
     meta = result.get("audio_meta") or {}
 
     if plat == "local":
-        raw_path = str((meta.get("raw_info") or {}).get("path") or "")
-        if not raw_path or Path(raw_path).name != Path(video_url).name:
-            return None
+        raw = meta.get("raw_info") or {}
+        original = str(raw.get("file_name") or "")
+        if not original:
+            video_path = str(raw.get("video_path") or "")
+            original = Path(video_path).name if video_path else ""
+        if original:
+            if original != Path(video_url).name:
+                return None
+        else:
+            # 旧结果未记录原始文件名：raw_info.path 是抽取音频（.mp3），
+            # 只能退化为 stem 比较（与 DB video_id 同口径），无法区分扩展名差异
+            raw_path = str(raw.get("path") or "")
+            if not raw_path or Path(raw_path).stem != Path(video_url).stem:
+                return None
     elif plat == "bilibili":
         want = _submitted_p(video_url, plat)
         got = _candidate_p(meta)
