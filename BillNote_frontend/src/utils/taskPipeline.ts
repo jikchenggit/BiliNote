@@ -24,7 +24,7 @@ export interface CenterTaskItem {
 // 视频笔记的 Wiki 摄入任务（文件名以「视频笔记-」开头）归入视频选项卡：
 // 与视频生成同属一条流水线，报错/重试集中在一处查看；课件Wiki 页签只留 PDF 课件。
 export const isVideoNoteWikiTask = (t: CenterTaskItem) =>
-  t.kind === 'wiki' && (t.title || '').startsWith('视频笔记-')
+  t.kind === 'wiki' && (t.title || '').trim().startsWith('视频笔记-')
 
 export interface PipelineRow {
   key: string
@@ -161,7 +161,7 @@ export function buildPipelineRows(
       // 未匹配到视频任务的入库记录（视频卡片已被清理等）仍单独成行
       consumed.add(t.id)
       rows.push(
-        buildPipelineRow(t.id, [t], t.title.replace(/^视频笔记-/, ''), t.course || ''),
+        buildPipelineRow(t.id, [t], t.title.trim().replace(/^视频笔记-/, ''), t.course || ''),
       )
     } else if (t.kind === 'wiki') {
       const k = `${t.course || ''}||${labelKey(t.title)}`
