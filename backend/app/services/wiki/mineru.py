@@ -80,8 +80,13 @@ def pdf_to_markdown(
     path: Path,
     *,
     progress: Optional[Callable[[str, int, str], None]] = None,
+    on_poll: Optional[Callable[[], float]] = None,
 ) -> str:
-    """把 PDF 通过 MinerU 在线 API 转成 Markdown；失败抛 MineruError。"""
+    """把 PDF 通过 MinerU 在线 API 转成 Markdown；失败抛 MineruError。
+
+    `on_poll` 每轮轮询前调用（摄入侧注入暂停/取消检查）：返回的挂起秒数
+    会顺延超时窗口，暂停期间不吃解析等待额度；抛异常则中断转换。
+    """
     cfg = _cfg()
     if not (cfg["enabled"] and cfg["api_token"]):
         raise MineruError("MinerU 未启用或未配置 API Token")
@@ -128,7 +133,12 @@ def pdf_to_markdown(
     zip_url = ""
     last_state = ""
     slow_warned = False
+    paused_total = 0.0
     while time.monotonic() < deadline:
+        if on_poll is not None:
+            paused = on_poll()
+            deadline += paused
+            paused_total += paused
         time.sleep(POLL_INTERVAL)
         result = _json_ok(
             requests.get(f"{api_base}/extract-results/batch/{batch_id}", headers=_headers(cfg), timeout=30),
@@ -148,7 +158,7 @@ def pdf_to_markdown(
             break
         if state == "failed":
             raise MineruError(f"MinerU 解析失败: {rec.get('err_msg') or '未知错误'}")
-        waited = int(time.monotonic() - started)
+        waited = int(time.monotonic() - started - paused_total)
         if state == "pending" and waited >= 300 and not slow_warned:
             slow_warned = True
             logger.warning(

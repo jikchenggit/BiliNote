@@ -185,6 +185,51 @@ def test_pdf_to_markdown_pending_message_shows_elapsed(pdf_file: Path, monkeypat
     assert all("pending" not in m for m in pending_msgs)
 
 
+class _FakeTime:
+    """可控时钟：sleep 推进时钟，monotonic 读时钟，用于确定性验证暂停顺延。"""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_on_poll_pause_extends_deadline(pdf_file: Path, monkeypatch):
+    """暂停挂起耗时顺延超时窗口：不延顺则第二轮即超时，延顺后能等到 done。"""
+    _enable(monkeypatch)
+    monkeypatch.setattr(mineru, "POLL_INTERVAL", 3)
+    monkeypatch.setattr(mineru, "POLL_TIMEOUT", 10)
+    fake_time = _FakeTime()
+    monkeypatch.setattr(mineru, "time", fake_time)
+    fake = _FakeRequests(states=["pending", "done"], zip_bytes=_zip_with_md("# MD"))
+    monkeypatch.setattr(mineru, "requests", fake)
+
+    def hook() -> float:
+        fake_time.now += 20  # 模拟暂停挂起 20s
+        return 20.0
+
+    md = mineru.pdf_to_markdown(pdf_file, on_poll=hook)
+    assert md == "# MD"
+
+
+def test_on_poll_exception_aborts_conversion(pdf_file: Path, monkeypatch):
+    """钩子抛异常（取消路径）立即中断转换，不再继续轮询。"""
+    _enable(monkeypatch)
+    fake = _FakeRequests(states=["pending", "done"])
+    monkeypatch.setattr(mineru, "requests", fake)
+
+    def hook() -> float:
+        raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        mineru.pdf_to_markdown(pdf_file, on_poll=hook)
+    assert not any("extract-results" in url for _, url in fake.calls)
+
+
 def test_test_connection(pdf_file: Path, monkeypatch):
     _enable(monkeypatch)
     fake = _FakeRequests()
@@ -203,7 +248,7 @@ def test_parse_courseware_routes_to_mineru(pdf_file: Path, monkeypatch):
     from app.routers import wiki_ext
 
     monkeypatch.setattr(wiki_ext.mineru, "is_enabled", lambda: True)
-    monkeypatch.setattr(wiki_ext.mineru, "pdf_to_markdown", lambda path, progress=None: "# MD")
+    monkeypatch.setattr(wiki_ext.mineru, "pdf_to_markdown", lambda path, progress=None, on_poll=None: "# MD")
     assert wiki_ext.parse_courseware(pdf_file) == "# MD"
 
 

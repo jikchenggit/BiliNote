@@ -673,12 +673,13 @@ def _gateway(provider_id: Optional[str], model_name: Optional[str], role: str) -
     return LlmGateway(client, model), model
 
 
-def parse_courseware(path: Path, progress=None) -> str:
+def parse_courseware(path: Path, progress=None, on_poll=None) -> str:
     """解析不可变原始课件 (.pptx / .pdf / .md / .txt) 纯文本。
 
     PDF 优先走 MinerU 在线 API 转 Markdown（对齐上游插件，扫描件/表格/公式更完整）；
     设置页未启用时回退 pypdf 本地文本提取；MinerU 转换失败显式抛错，
     让摄入任务可见失败、可重试，不静默降级。
+    `on_poll` 透传给 MinerU 轮询，供摄入侧在长解析期间响应暂停/取消。
     """
     ext = path.suffix.lower()
     if ext == ".pptx":
@@ -695,7 +696,7 @@ def parse_courseware(path: Path, progress=None) -> str:
         return "\n\n".join(out)
     if ext == ".pdf":
         if mineru.is_enabled():
-            return mineru.pdf_to_markdown(path, progress=progress)
+            return mineru.pdf_to_markdown(path, progress=progress, on_poll=on_poll)
         logger.warning("MinerU 未启用，PDF《%s》回退 pypdf 本地文本提取", path.name)
         return "\n\n".join(
             f"[Page {i + 1}]\n{p.extract_text() or ''}"
@@ -736,9 +737,22 @@ def bg_ingest_doc(
 
             def _parse_progress(stage: str, pct: int, msg: str) -> None:
                 if job_id:
+                    # 已暂停时不被轮询进度覆盖回 parsing（否则暂停瞬间被下一轮报告抢写）
+                    if job_id in _paused_wiki_jobs:
+                        return
                     _update_job(job_id, stage=stage, progress=pct, message=msg)
 
-            text = parse_courseware(raw_path, progress=_parse_progress)
+            def _parse_pause_hook() -> float:
+                # MinerU 轮询每轮调用：暂停时让出名额并挂起（不再被进度回调覆盖回 parsing），
+                # 返回挂起秒数顺延解析超时窗口；取消时抛 _WikiJobCancelled 中断转换。
+                t0 = time.monotonic()
+                _wait_if_wiki_paused(
+                    job_id, "parsing", 25,
+                    f"MinerU 解析《{filename}》已暂停，点击「继续」恢复", slot=slot,
+                )
+                return time.monotonic() - t0
+
+            text = parse_courseware(raw_path, progress=_parse_progress, on_poll=_parse_pause_hook)
 
         _wait_if_wiki_paused(job_id, "compiling", 40, f"已恢复，正在调用大模型编译《{filename}》...", slot=slot)
         if job_id:

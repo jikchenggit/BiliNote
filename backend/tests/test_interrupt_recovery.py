@@ -358,7 +358,7 @@ def test_wiki_worker_failure_keeps_queue_record(wiki_queue, tmp_path, monkeypatc
         },
     )
 
-    def boom(_path, progress=None):
+    def boom(_path, progress=None, on_poll=None):
         raise RuntimeError("parse boom")
 
     monkeypatch.setattr(wiki_ext, "parse_courseware", boom)
@@ -412,7 +412,7 @@ def test_wiki_pause_releases_concurrency_slot(wiki_queue, tmp_path, monkeypatch)
         "get_raw_config",
         lambda: {"wiki_store_dir": str(tmp_path / "ws")},
     )
-    monkeypatch.setattr(wiki_ext, "parse_courseware", lambda path, progress=None: "text")
+    monkeypatch.setattr(wiki_ext, "parse_courseware", lambda path, progress=None, on_poll=None: "text")
     monkeypatch.setattr(wiki_ext, "_gateway", lambda *a, **k: (None, "stub-model"))
     monkeypatch.setattr(wiki_ext, "load_schema", lambda store, course: "")
     stub_result = types.SimpleNamespace(created=[], updated=[], skipped=False, reason="")
