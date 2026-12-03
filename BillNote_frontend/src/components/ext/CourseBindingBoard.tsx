@@ -1003,7 +1003,25 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    window.dispatchEvent(new CustomEvent('bilinote-open-task-center'))
+                    // 携带定位信息：任务中心自动切页签、滚动到目标行并高亮；
+                    // 视频节点在入库相关状态（已入库/已生成未入库/入库失败）时
+                    // 指明入库段；视频任务被清理时用「视频笔记-{章节}」标题兜底。
+                    const detail =
+                      selected.side === 'video'
+                        ? {
+                            taskId: selected.id,
+                            taskTitle: `视频笔记-${selected.label}`,
+                            segKind:
+                              selected.state === 'note_ready' ||
+                              selected.state === 'ingest_failed' ||
+                              selected.state === 'ingested'
+                                ? ('wiki' as const)
+                                : ('video' as const),
+                          }
+                        : { taskTitle: selected.label }
+                    window.dispatchEvent(
+                      new CustomEvent('bilinote-open-task-center', { detail }),
+                    )
                     onClose()
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"

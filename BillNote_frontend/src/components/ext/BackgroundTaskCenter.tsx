@@ -39,6 +39,14 @@ export type { CenterTaskItem, CenterTaskKind, CenterTaskStatus }
 
 type FilterKey = 'all' | 'video' | 'wiki' | 'kb' | 'backup'
 
+// 「查看任务」精确跳转请求：入口事件携带 detail，打开后自动切页签、
+// 滚动定位目标行并短暂高亮；segKind 指明流水线中的目标段（如入库段）。
+interface TaskFocusRequest {
+  taskId?: string
+  taskTitle?: string
+  segKind?: 'video' | 'wiki'
+}
+
 const FILTER_TABS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'video', label: '视频' },
@@ -125,6 +133,14 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const courses = useCourseStore(state => state.courses)
   const prevTaskStatusRef = useRef<Map<string, CenterTaskStatus>>(new Map())
   const initializedRef = useRef(false)
+  // 精确定位状态：focusScrolledRef 保证只滚动一次，3 秒轮询重渲染不反复跳动；
+  // 高亮态（focusRowKey）存在时定位 effect 短路，不重置计时器。
+  const focusRequestRef = useRef<TaskFocusRequest | null>(null)
+  const focusScrolledRef = useRef(false)
+  const focusTimerRef = useRef<number | null>(null)
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const [focusRowKey, setFocusRowKey] = useState<string | null>(null)
+  const [focusSegId, setFocusSegId] = useState<string | null>(null)
 
   const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
@@ -197,7 +213,18 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   // 初始拉取 + 监听全局事件
   useEffect(() => {
     fetchCenterTasks()
-    const onOpen = () => {
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<TaskFocusRequest | undefined>).detail
+      if (detail && (detail.taskId || detail.taskTitle)) {
+        focusRequestRef.current = detail
+        focusScrolledRef.current = false
+        setFocusRowKey(null)
+        setFocusSegId(null)
+        if (focusTimerRef.current) {
+          window.clearTimeout(focusTimerRef.current)
+          focusTimerRef.current = null
+        }
+      }
       setOpen(true)
       fetchCenterTasks(true)
     }
@@ -252,6 +279,70 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     const rows = buildPipelineRows(filteredTasks, chapterTitleById, courseNameOf)
     return rows.sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status])
   }, [filteredTasks, chapterTitleById, courseNameOf])
+
+  // 精确跳转定位：等首轮拉取完成后解析目标 → 切到所属页签（「视频笔记-」
+  // 入库任务归视频页签，与 filteredTasks 既有约定一致）→ 滚动到行并高亮。
+  // 目标不在列表（被 dismiss / 已清理）时明确提示，不静默无反应。
+  useEffect(() => {
+    const req = focusRequestRef.current
+    if (!req || !open || loading || focusRowKey) return
+    const norm = (s: string) => (s || '').trim()
+    let target = req.taskId ? tasks.find(t => t.id === req.taskId) : undefined
+    if (!target && req.taskTitle) {
+      target = tasks.find(t => norm(t.title) === norm(req.taskTitle || ''))
+    }
+    if (!target) {
+      focusRequestRef.current = null
+      toast('未找到目标任务：可能已被忽略或清理，请在「全部」页签手动查找', { id: 'task-focus-missing' })
+      return
+    }
+    const found = target
+    const desired: FilterKey =
+      found.kind === 'video' || isVideoNoteWikiTask(found)
+        ? 'video'
+        : found.kind === 'wiki'
+          ? 'wiki'
+          : found.kind === 'kb'
+            ? 'kb'
+            : 'backup'
+    if (filter !== desired) {
+      setFilter(desired)
+      return
+    }
+    const row = pipelineRows.find(r => r.segments.some(s => s.id === found.id))
+    if (!row) {
+      focusRequestRef.current = null
+      toast('目标任务未在当前列表展示，请切换「全部」页签查看', { id: 'task-focus-missing' })
+      return
+    }
+    const seg = req.segKind ? row.segments.find(s => s.kind === req.segKind) : undefined
+    if (req.segKind === 'wiki' && !seg) {
+      toast('该笔记暂无入库任务记录：可能尚未提交入库或记录已被清理', { id: 'task-focus-missing' })
+    }
+    setFocusRowKey(row.key)
+    setFocusSegId(seg?.id || null)
+    const el = rowRefs.current.get(row.key)
+    if (el && !focusScrolledRef.current) {
+      focusScrolledRef.current = true
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+    if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current)
+    focusTimerRef.current = window.setTimeout(() => {
+      setFocusRowKey(null)
+      setFocusSegId(null)
+      focusRequestRef.current = null
+      focusScrolledRef.current = false
+      focusTimerRef.current = null
+    }, 2600)
+  }, [open, loading, tasks, filter, pipelineRows, focusRowKey])
+
+  // 卸载时清理高亮计时器
+  useEffect(
+    () => () => {
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current)
+    },
+    [],
+  )
 
   // 可暂停/恢复的任务（管理员 + 视频/Wiki + 未终态），供多选与一键操作圈定范围
   const isPausable = useCallback(
@@ -769,11 +860,15 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     return (
                       <div
                         key={row.key}
+                        ref={el => {
+                          if (el) rowRefs.current.set(row.key, el)
+                          else rowRefs.current.delete(row.key)
+                        }}
                         className={`rounded-xl border p-3 shadow-xs transition-colors ${
                           row.status === 'failed'
                             ? 'border-red-300 bg-red-50/40'
                             : 'border-slate-200 bg-white hover:border-slate-300'
-                        }`}
+                        }${focusRowKey === row.key ? ' ring-2 ring-primary/60' : ''}`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           {pausableSegs.length > 0 && (
@@ -869,7 +964,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                           : s.status === 'paused'
                                             ? 'bg-amber-50 text-amber-700'
                                             : 'bg-slate-100 text-slate-500'
-                                }`}
+                                }${focusSegId === s.id ? ' ring-2 ring-primary/70' : ''}`}
                               >
                                 {i === 0 ? '笔记生成' : '笔记入库'} ·{' '}
                                 {s.extra?.skipped ? '已跳过' : segStageLabel(s)}{' '}
