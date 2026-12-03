@@ -142,8 +142,19 @@ export function buildPipelineRows(
       const segs = note ? [t, note] : [t]
       rows.push(buildPipelineRow(t.id, segs, chapter || t.title, courseNameOf(t.id)))
     } else if (isVideoNoteWikiTask(t)) {
-      // 已与视频任务配对的入库记录由视频分支合并输出，这里跳过避免重复成行
-      if (noteIdToVideoId.has(t.id)) {
+      // 已与视频任务配对的入库记录由视频分支合并输出，这里跳过避免重复成行；
+      // 同标签的旧重试记录也一样跳过（视频分支会消费全组并取最新段），
+      // 否则旧记录排在视频前时仍会独立成行。
+      const latestOfLabel = noteWikiByLabel.get(labelKey(t.title))
+      if (
+        noteIdToVideoId.has(t.id) ||
+        (latestOfLabel && noteIdToVideoId.has(latestOfLabel.id))
+      ) {
+        consumed.add(t.id)
+        continue
+      }
+      // 无视频可配对时同标签也只留最新一条独立行（历史重试不重复展示）
+      if (latestOfLabel && latestOfLabel.id !== t.id) {
         consumed.add(t.id)
         continue
       }
