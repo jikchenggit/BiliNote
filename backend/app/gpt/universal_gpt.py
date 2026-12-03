@@ -13,6 +13,7 @@ from app.gpt.utils import fix_markdown
 from app.gpt.request_chunker import RequestChunker
 from app.models.transcriber_model import TranscriptSegment
 from app.utils.logger import get_logger
+from app.utils.thinking import strip_thinking
 from datetime import timedelta
 from typing import List
 
@@ -235,13 +236,14 @@ class UniversalGPT(GPT):
 
     @staticmethod
     def _content_of(response) -> str:
-        """取响应正文；空正文显式报错，不让空串流进笔记变成「未生成有效笔记内容」。"""
-        content = response.choices[0].message.content
-        if not content or not content.strip():
+        """取响应正文；先剥离思考块再校验空正文，
+        不让 think 内容流进断点/笔记入库，也不让空串变成「未生成有效笔记内容」。"""
+        content = strip_thinking(response.choices[0].message.content or "")
+        if not content:
             raise RuntimeError(
                 "大模型返回空正文（推理模型可能思考耗尽输出预算），请重试或换用非推理模型"
             )
-        return content.strip()
+        return content
 
     def _merge_partials(self, partials: list, checkpoint_key: str | None, source_signature: str | None) -> str:
         def build_messages(texts, *_args, **_kwargs):
@@ -318,7 +320,12 @@ class UniversalGPT(GPT):
         if checkpoint_key and source_signature:
             checkpoint = self._load_checkpoint(checkpoint_key, source_signature)
             if checkpoint and isinstance(checkpoint.get("partials"), list):
-                partials = checkpoint["partials"]
+                # 旧断点可能存了带思考块的分段，续跑前统一剥离
+                partials = [
+                    strip_thinking(p)
+                    for p in checkpoint["partials"]
+                    if isinstance(p, str)
+                ]
 
         if not chunks and not partials:
             # 空转写（静音/损坏音频、字幕为空）旧版会走到 _merge_partials 的
