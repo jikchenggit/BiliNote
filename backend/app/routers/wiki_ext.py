@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import zipfile
+import hashlib
 import mimetypes
 import threading
 import time
@@ -143,6 +144,106 @@ def _remove_wiki_queue_item(job_id: Optional[str]) -> None:
         filtered = [x for x in items if x.get("id") != job_id]
         if len(filtered) != len(items):
             _save_wiki_queue(filtered)
+
+
+# 终态任务历史台账：队列 _ingest_queue.json 只保留非终态（成功/失败/取消即移除），
+# 内存 _ingest_jobs 重启即空；终态不落盘会导致任务中心「课件 Wiki」成功列表重启后消失。
+_TERMINAL_JOB_STAGES = {"done", "failed", "cancelled"}
+
+
+def _jobs_history_path() -> Path:
+    return _store_base() / "_ingest_jobs_history.json"
+
+
+def _load_jobs_history() -> list[dict]:
+    data = read_json_safe(str(_jobs_history_path()))
+    return data if isinstance(data, list) else []
+
+
+def _save_jobs_history(items: list[dict]) -> None:
+    p = _jobs_history_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(str(p), items[:200])
+
+
+def _persist_terminal_job(job: dict) -> None:
+    """终态任务落盘（同 id upsert 置顶），供重启后恢复成功/失败/取消列表。"""
+    items = [x for x in _load_jobs_history() if x.get("id") != job.get("id")]
+    items.insert(0, dict(job))
+    _save_jobs_history(items)
+
+
+def _seed_jobs_history_from_sources() -> list[dict]:
+    """首次启用（无历史台账）时从各课程 wiki/sources/ 溯源页反推历史成功摄入任务。
+
+    溯源页是摄入成功的最终证据（与摄入台账同口径），据此补齐重启前丢失的成功列表。
+    """
+    base = _store_base()
+    stores: list[tuple[str, Path]] = [("kcsm", base)]
+    courses_dir = base / "courses"
+    if courses_dir.is_dir():
+        for sub in sorted(courses_dir.iterdir()):
+            if sub.is_dir() and (sub / "wiki").is_dir():
+                stores.append((sub.name, sub))
+    seeded: list[dict] = []
+    for course, store in stores:
+        for rec in list_all_pages(store):
+            if rec.folder != "sources" or not rec.source_file:
+                continue
+            src = rec.source_file
+            filename = Path(src).name if src.startswith("raw/") else src
+            digest = hashlib.md5(f"{course}:{src}".encode("utf-8")).hexdigest()[:10]
+            seeded.append(
+                {
+                    "id": f"hist_{digest}",
+                    "course": course,
+                    "filename": filename,
+                    "stage": "done",
+                    "progress": 100,
+                    "message": "摄入完成（历史记录，重启后自溯源页恢复）",
+                    "touched_pages": [],
+                    "error": "",
+                    "created_at": rec.updated or "",
+                    "updated_at": rec.updated or "",
+                    "extra": {"restored_from": "sources"},
+                }
+            )
+    seeded.sort(key=lambda j: j.get("updated_at") or "", reverse=True)
+    return seeded[:200]
+
+
+def restore_terminal_wiki_jobs() -> int:
+    """启动时把终态摄入任务恢复进内存快照（进行中任务仍走队列恢复，互不重叠）。"""
+    history = _load_jobs_history()
+    if not history and not _jobs_history_path().exists():
+        history = _seed_jobs_history_from_sources()
+        if history:
+            _save_jobs_history(history)
+    if not history:
+        return 0
+    restored = 0
+    with _jobs_lock:
+        exists = {j["id"] for j in _ingest_jobs}
+        for rec in history:
+            rid = rec.get("id")
+            if not rid or rid in exists:
+                continue
+            _ingest_jobs.append(dict(rec))
+            exists.add(rid)
+            restored += 1
+        if len(_ingest_jobs) > 200:
+            # 与新建任务同口径：优先淘汰最旧的终态任务
+            kept: list[dict] = []
+            excess = len(_ingest_jobs) - 200
+            for idx in range(len(_ingest_jobs) - 1, -1, -1):
+                item = _ingest_jobs[idx]
+                if excess > 0 and item.get("stage") in _TERMINAL_JOB_STAGES:
+                    excess -= 1
+                    continue
+                kept.append(item)
+            kept.reverse()
+            _ingest_jobs[:] = kept[:200]
+    return restored
 
 
 def _dispatch_wiki_ingest_batch(tasks: list[tuple[tuple, dict]]) -> None:
@@ -457,6 +558,8 @@ def _update_job(job_id: str, **kwargs) -> None:
             if j["id"] == job_id:
                 j.update(kwargs)
                 j["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                if kwargs.get("stage") in _TERMINAL_JOB_STAGES:
+                    _persist_terminal_job(j)
                 break
 
 

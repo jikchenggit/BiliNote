@@ -130,6 +130,15 @@ async def lifespan(app: FastAPI):
             except Exception as rec_exc:
                 logger.warning(f"[startup] 自动恢复未完成任务时出现异常（已忽略）: {rec_exc}")
 
+        # 终态摄入任务历史恢复（成功/失败/取消列表重启不丢；首次自溯源页补齐）
+        try:
+            from app.routers.wiki_ext import restore_terminal_wiki_jobs
+            h_cnt = restore_terminal_wiki_jobs()
+            if h_cnt:
+                logger.info(f"[startup] 已恢复 Wiki 摄入历史终态任务: {h_cnt}")
+        except Exception as hist_exc:
+            logger.warning(f"[startup] 恢复 Wiki 摄入历史终态任务时出现异常（已忽略）: {hist_exc}")
+
         logger.info(f"[startup 5/5] 启动完成，等待请求 (boot_id={BOOT_ID})")
     except Exception:
         logger.exception("[startup FAILED] 后端启动期异常，详见堆栈；容器会退出并由 restart 策略决定是否重试")

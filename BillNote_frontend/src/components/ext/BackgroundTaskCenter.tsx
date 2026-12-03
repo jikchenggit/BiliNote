@@ -133,7 +133,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
           const notifyStore = useNotificationStore.getState()
           for (const t of list) {
             const prevStatus = prevMap.get(t.id)
-            if (t.kind === 'wiki' && t.status === 'done' && prevStatus !== 'done') {
+            if (
+              t.kind === 'wiki' &&
+              t.status === 'done' &&
+              prevMap.has(t.id) &&
+              prevStatus !== 'done'
+            ) {
               notifyStore.addNotification({
                 kind: 'wiki',
                 title: `课件摄入完成：${t.title}`,
