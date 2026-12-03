@@ -404,7 +404,16 @@ def _scan_frontend_dev_procs(frontend_dir: Path, proc_root: Path = Path("/proc")
                 exe = os.readlink(str(entry / "exe"))
             except OSError:
                 pass
-            procs.append({"pid": int(entry.name), "argv": argv, "exe": exe})
+            environ: dict[str, str] = {}
+            try:
+                for item in (entry / "environ").read_bytes().split(b"\0"):
+                    if not item:
+                        continue
+                    k, _, v = item.partition(b"=")
+                    environ[k.decode("utf-8", "replace")] = v.decode("utf-8", "replace")
+            except OSError:
+                pass
+            procs.append({"pid": int(entry.name), "argv": argv, "exe": exe, "environ": environ})
         except (OSError, ValueError):
             continue
     return procs
@@ -463,7 +472,11 @@ def _restart_frontend_dev() -> dict[str, Any]:
         log_dir = Path(os.getenv("BILINOTE_LOG_DIR", "logs"))
         log_dir.mkdir(parents=True, exist_ok=True)
         log_fh = open(log_dir / "frontend.out", "ab")
-        env = os.environ.copy()
+        # 回放原进程环境：后端 os.environ 被 dotenv 灌入了根 .env 的 VITE_*（如 127.0.0.1），
+        # 直接继承会把局域网访问的前端指向浏览器本机；拿不到原环境时退化为「剔除 VITE_*」。
+        env = dict(root.get("environ") or {}) or {
+            k: v for k, v in os.environ.items() if not k.startswith("VITE_")
+        }
         if exe_dir:
             # node 可能来自 nvm 等非默认 PATH，把原进程解释器目录补进子进程 PATH
             env["PATH"] = exe_dir + os.pathsep + env.get("PATH", "")

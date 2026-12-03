@@ -114,9 +114,15 @@ class TestScanFrontendDevProcs:
             monkeypatch,
             {"100": str(fe), "101": str(fe), "102": str(fe), "200": "/other/project", "300": str(fe)},
         )
+        (proc / "100" / "environ").write_bytes(
+            b"VITE_API_BASE_URL=http://192.168.10.166:8483\0PATH=/usr/bin\0"
+        )
         procs = backup_router._scan_frontend_dev_procs(fe, proc)
         assert sorted(p["pid"] for p in procs) == [100, 101, 102]
         assert all(p["exe"] == "/usr/bin/node" for p in procs)
+        root = next(p for p in procs if p["pid"] == 100)
+        assert root["environ"]["VITE_API_BASE_URL"] == "http://192.168.10.166:8483"
+        assert root["environ"]["PATH"] == "/usr/bin"
 
     def test_no_match_returns_empty(self, tmp_path, monkeypatch):
         fe = tmp_path / "BillNote_frontend"
