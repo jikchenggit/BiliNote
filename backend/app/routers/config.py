@@ -150,20 +150,24 @@ def update_proxy_config(data: ProxyConfigRequest, _user: dict = Depends(require_
     })
 
 
-# ---- MinerU 在线文档转换（PDF→Markdown，Wiki 摄入前置步骤）----
+# ---- MinerU 文档转换（PDF→Markdown，Wiki 摄入前置步骤）----
+# 双模式：online = mineru.net 在线 API；local = 局域网自建 MinerU 服务（v1 协议）。
 # token 存 config/mineru.json（已 gitignore），由设置页维护，不进代码/.env/提交历史。
 
 class MineruConfigRequest(BaseModel):
     enabled: bool
     api_token: Optional[str] = None
     model_version: Optional[str] = None
+    mode: Optional[str] = None
+    local_base_url: Optional[str] = None
+    local_tier: Optional[str] = None
 
 
 @router.get("/mineru_config")
 def get_mineru_config(_user: dict = Depends(require_admin_dep)):
-    from app.services.mineru_config_manager import MineruConfigManager, MODEL_VERSIONS
+    from app.services.mineru_config_manager import MineruConfigManager, MODEL_VERSIONS, LOCAL_TIERS
     cfg = MineruConfigManager().get_config()
-    return R.success(data={**cfg, "available_versions": list(MODEL_VERSIONS)})
+    return R.success(data={**cfg, "available_versions": list(MODEL_VERSIONS), "available_tiers": list(LOCAL_TIERS)})
 
 
 @router.post("/mineru_config")
@@ -174,6 +178,9 @@ def update_mineru_config(data: MineruConfigRequest, _user: dict = Depends(requir
             enabled=data.enabled,
             api_token=data.api_token,
             model_version=data.model_version,
+            mode=data.mode,
+            local_base_url=data.local_base_url,
+            local_tier=data.local_tier,
         )
     except ValueError as e:
         return R.error(msg=str(e))

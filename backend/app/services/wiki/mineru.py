@@ -1,10 +1,12 @@
 """
-MinerU 在线 PDF→Markdown 转换服务（对齐 GD4AI/obsidian-llm-wiki 的内置 MinerU 后端）。
+MinerU PDF→Markdown 转换服务（对齐 GD4AI/obsidian-llm-wiki 的内置 MinerU 后端），支持双模式：
 
-流程：申请签名上传地址 → PUT 原始文件 → 服务端自动提交解析任务 →
-轮询 batch 结果 → 下载 full_zip_url 并取出 full.md。
+- online：mineru.net 在线 API——申请签名上传地址 → PUT 原始文件 → 服务端自动提交解析 →
+  轮询 batch 结果 → 下载 full_zip_url 取出 full.md；
+- local：局域网自建 MinerU 服务（v1 协议，无配额/慢速队列）——POST /v1/uploads → PUT content →
+  POST complete 得 file_id → POST /v1/parse/jobs → 轮询 job → GET /v1/files/{id}/content 取 markdown。
 
-- 配置（启用开关 / token / 解析版本）由设置页维护，存 `config/mineru.json`（MineruConfigManager，已 gitignore），
+- 配置（启用开关 / 模式 / token / 本地地址与档位）由设置页维护，存 `config/mineru.json`（MineruConfigManager，已 gitignore），
   不写进代码或 .env；未启用时由调用方回退本地文本提取；
 - 转换失败一律抛 `MineruError`，让摄入任务显式失败、可重试，不静默降级成空文本；
 - 结果按内容哈希缓存到课程 store 的 `pdf_cache/`（与 raw/ 同级），同一课件重复摄入不再重复计费。
@@ -34,6 +36,7 @@ POLL_TIMEOUT = float(os.getenv("MINERU_POLL_TIMEOUT", "1800"))
 MAX_PDF_BYTES = 200 * 1024 * 1024  # MinerU 单文件上限 200MB
 
 _STATE_LABELS = {"pending": "排队中", "running": "解析中", "waiting-file": "等待上传"}
+_LOCAL_STATE_LABELS = {"queued": "排队中", "running": "解析中"}
 
 
 def _cfg() -> dict:
@@ -46,7 +49,11 @@ class MineruError(Exception):
 
 def is_enabled() -> bool:
     cfg = _cfg()
-    return bool(cfg["enabled"] and cfg["api_token"])
+    if not cfg["enabled"]:
+        return False
+    if cfg.get("mode", "online") == "local":
+        return bool(cfg.get("local_base_url"))
+    return bool(cfg["api_token"])
 
 
 def _headers(cfg: dict) -> dict:
@@ -76,21 +83,44 @@ def _extract_full_md(zip_bytes: bytes) -> str:
         return zf.read(names[0]).decode("utf-8", "replace")
 
 
+def _local_json(resp: requests.Response, what: str) -> dict:
+    """本地 v1 协议：2xx + JSON 对象；错误体为 {"error": {message}}，无在线版的 code/msg 包装。"""
+    if resp.status_code // 100 != 2:
+        detail = ""
+        try:
+            detail = (resp.json().get("error") or {}).get("message") or ""
+        except ValueError:
+            pass
+        msg = f"本地 MinerU {what}失败: HTTP {resp.status_code}"
+        if detail:
+            msg = f"{msg}（{detail}）"
+        raise MineruError(msg)
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise MineruError(f"本地 MinerU {what}返回非 JSON") from exc
+
+
 def pdf_to_markdown(
     path: Path,
     *,
     progress: Optional[Callable[[str, int, str], None]] = None,
     on_poll: Optional[Callable[[], float]] = None,
 ) -> str:
-    """把 PDF 通过 MinerU 在线 API 转成 Markdown；失败抛 MineruError。
+    """把 PDF 通过 MinerU（在线 API 或本地自建服务）转成 Markdown；失败抛 MineruError。
 
     `on_poll` 每轮轮询前调用（摄入侧注入暂停/取消检查）：返回的挂起秒数
     会顺延超时窗口，暂停期间不吃解析等待额度；抛异常则中断转换。
     """
     cfg = _cfg()
-    if not (cfg["enabled"] and cfg["api_token"]):
+    mode = cfg.get("mode", "online")
+    if not cfg["enabled"]:
+        raise MineruError("MinerU 未启用")
+    if mode == "local":
+        if not cfg.get("local_base_url"):
+            raise MineruError("本地 MinerU 服务地址未配置")
+    elif not cfg["api_token"]:
         raise MineruError("MinerU 未启用或未配置 API Token")
-    api_base = cfg["api_base"]
     data = path.read_bytes()
     if len(data) > MAX_PDF_BYTES:
         raise MineruError(f"PDF 超过 MinerU 200MB 上限: {len(data) / 1048576:.1f}MB")
@@ -106,6 +136,26 @@ def pdf_to_markdown(
         if progress:
             progress("parsing", pct, msg)
 
+    if mode == "local":
+        md = _local_convert(path, cfg, data, digest, report, on_poll)
+    else:
+        md = _online_convert(path, cfg, data, digest, report, on_poll)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(md, encoding="utf-8")
+    logger.info("MinerU 转换完成: %s → %d 字符（已缓存）", path.name, len(md))
+    return md
+
+
+def _online_convert(
+    path: Path,
+    cfg: dict,
+    data: bytes,
+    digest: str,
+    report: Callable[[int, str], None],
+    on_poll: Optional[Callable[[], float]],
+) -> str:
+    """mineru.net 在线 API：签名上传 → 服务端自动解析 → 轮询 batch → 下载 zip 取 full.md。"""
+    api_base = cfg["api_base"]
     report(21, f"正在上传《{path.name}》到 MinerU 转换...")
     payload = {
         "files": [{"name": path.name, "is_ocr": True, "data_id": digest[:16]}],
@@ -179,19 +229,125 @@ def pdf_to_markdown(
     zr = requests.get(zip_url, timeout=120)
     if zr.status_code != 200:
         raise MineruError(f"MinerU 结果下载失败: HTTP {zr.status_code}")
-    md = _extract_full_md(zr.content)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(md, encoding="utf-8")
-    logger.info("MinerU 转换完成: %s → %d 字符（已缓存）", path.name, len(md))
+    return _extract_full_md(zr.content)
+
+
+def _local_convert(
+    path: Path,
+    cfg: dict,
+    data: bytes,
+    digest: str,
+    report: Callable[[int, str], None],
+    on_poll: Optional[Callable[[], float]],
+) -> str:
+    """局域网自建 MinerU（v1 协议）：上传三步曲 → 提交 job → 轮询 → 取 markdown 内容。
+
+    服务端按 sha256 秒传去重：同内容已传过时 uploads 直接返回 completed，跳过 PUT/complete。
+    """
+    base = cfg["local_base_url"]
+    tier = cfg.get("local_tier") or "standard"
+    report(21, f"正在上传《{path.name}》到本地 MinerU...")
+    up = _local_json(
+        requests.post(f"{base}/v1/uploads", json={
+            "filename": path.name,
+            "bytes": len(data),
+            "mime_type": "application/pdf",
+            "purpose": "parse",
+            "sha256sum": digest,
+        }, timeout=30),
+        "创建上传",
+    )
+    upload_id = up["id"]
+    file_id = (up.get("file") or {}).get("id") or ""
+    if up.get("status") != "completed" or not file_id:
+        upload_url = up.get("upload_url") or f"{base}/v1/uploads/{upload_id}/content"
+        # 上传头以服务端返回的 upload_headers 为准（实测要求 application/pdf 而非 octet-stream）
+        headers = up.get("upload_headers") or {"Content-Type": "application/octet-stream"}
+        pr = requests.put(upload_url, data=data, headers=headers, timeout=300)
+        if pr.status_code not in (200, 201, 204):
+            raise MineruError(f"本地 MinerU 上传文件失败: HTTP {pr.status_code}")
+        comp = _local_json(
+            requests.post(f"{base}/v1/uploads/{upload_id}/complete", json={"sha256sum": digest}, timeout=30),
+            "确认上传",
+        )
+        file_id = (comp.get("file") or {}).get("id") or ""
+    if not file_id:
+        raise MineruError("本地 MinerU 上传完成后未返回 file_id")
+
+    job = _local_json(
+        requests.post(f"{base}/v1/parse/jobs", json={
+            "files": [{"source": {"type": "file_id", "file_id": file_id}}],
+            "tier": tier,
+            "output_formats": ["markdown"],
+        }, timeout=30),
+        "提交解析任务",
+    )
+    job_id = job["job_id"]
+    # job_id 落日志：本地服务卡住时凭它可直接查 MinerU 侧任务状态
+    logger.info("本地 MinerU 提交解析: 《%s》 job=%s tier=%s", path.name, job_id, tier)
+    report(24, f"本地 MinerU 正在解析《{path.name}》（排队中）...")
+    started = time.monotonic()
+    deadline = started + POLL_TIMEOUT
+    md: Optional[str] = None
+    last_state = ""
+    paused_total = 0.0
+    while time.monotonic() < deadline:
+        if on_poll is not None:
+            paused = on_poll()
+            deadline += paused
+            paused_total += paused
+        time.sleep(POLL_INTERVAL)
+        result = _local_json(
+            requests.get(f"{base}/v1/parse/jobs/{job_id}", timeout=30),
+            "查询解析结果",
+        )
+        state = result.get("status", "")
+        if state != last_state:
+            logger.info(
+                "本地 MinerU job=%s 《%s》状态: %s → %s",
+                job_id, path.name, last_state or "提交", state or "空",
+            )
+            last_state = state
+        files = result.get("files") or []
+        rec = files[0] if files else {}
+        if state in ("failed", "canceled", "partial") or rec.get("status") == "failed":
+            err = (rec.get("error") or {}).get("message") or state or "未知错误"
+            raise MineruError(f"本地 MinerU 解析失败: {err}")
+        if state == "completed":
+            md_ref = ((rec.get("output_files") or {}).get("markdown") or {}).get("file_id")
+            if not md_ref:
+                raise MineruError("本地 MinerU 解析完成但未返回 markdown 结果")
+            report(28, f"正在下载《{path.name}》的 MinerU 转换结果...")
+            cr = requests.get(f"{base}/v1/files/{md_ref}/content", timeout=120)
+            if cr.status_code != 200:
+                raise MineruError(f"本地 MinerU 结果下载失败: HTTP {cr.status_code}")
+            md = cr.content.decode("utf-8", "replace")
+            break
+        waited = int(time.monotonic() - started - paused_total)
+        label = _LOCAL_STATE_LABELS.get(state, state or "等待中")
+        # 消息带已等待秒数：排队期间进度文案持续变化，前端可见任务仍存活而非冻死
+        report(25, f"本地 MinerU 正在解析《{path.name}》（{label}，已等待 {waited}s）...")
+    if md is None:
+        raise MineruError(
+            f"本地 MinerU 解析超时（{int(POLL_TIMEOUT)}s，job={job_id}）："
+            "请检查本地服务负载（GPU/并发）或稍后重试"
+        )
     return md
 
 
 def test_connection() -> dict:
-    """设置页「测试连接」：只申请一个上传地址验证 token 有效性。
-
-    不上传文件就不会触发解析任务，不消耗解析额度；上传链接 24h 后自动过期。
+    """设置页「测试连接」：online 只申请一个上传地址验证 token（不触发解析、不耗额度）；
+    local 调 GET /v1/health 探活并回传服务版本。
     """
     cfg = _cfg()
+    if cfg.get("mode", "online") == "local":
+        base = cfg.get("local_base_url") or ""
+        if not base:
+            raise MineruError("请先填写本地 MinerU 服务地址")
+        body = _local_json(requests.get(f"{base}/v1/health", timeout=15), "健康检查")
+        if body.get("status") != "ok":
+            raise MineruError(f"本地 MinerU 服务状态异常: {body.get('status') or '未知'}")
+        return {"ok": True, "version": body.get("version", "")}
     if not cfg["api_token"]:
         raise MineruError("请先填写 API Token")
     payload = {"files": [{"name": "connection-test.pdf", "is_ocr": False}]}

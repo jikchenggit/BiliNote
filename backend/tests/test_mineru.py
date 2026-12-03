@@ -1,8 +1,9 @@
 """
-MinerU 在线文档转换测试（配置管理器 + 转换服务 + 摄入管线路由）。
+MinerU 文档转换测试（配置管理器 + 转换服务 + 摄入管线路由）。
 
 全部用假 HTTP 客户端驱动，不触网：
-- 申请上传地址 → PUT → 轮询 → 下载 zip 取 full.md 的完整链路
+- online：申请上传地址 → PUT → 轮询 → 下载 zip 取 full.md 的完整链路
+- local：uploads → PUT content → complete → parse/jobs → 轮询 → 取 markdown（含 sha256 秒传去重）
 - 内容哈希缓存命中（第二次调用零 HTTP）
 - 失败状态 / 业务错误码 / 未启用 / 超大小 → 显式 MineruError
 - parse_courseware：启用走 MinerU，未启用回退 pypdf
@@ -28,6 +29,25 @@ def test_config_manager_defaults(tmp_path: Path):
     assert cfg["api_token"] == ""
     assert cfg["model_version"] == "vlm"
     assert cfg["api_base"] == "https://mineru.net/api/v4"
+    assert cfg["mode"] == "online"
+    assert cfg["local_base_url"] == "http://127.0.0.1:8080"
+    assert cfg["local_tier"] == "standard"
+
+
+def test_config_manager_local_mode_roundtrip(tmp_path: Path):
+    mgr = MineruConfigManager(filepath=str(tmp_path / "mineru.json"))
+    cfg = mgr.update_config(
+        enabled=True, mode="local",
+        local_base_url="  http://192.168.10.166:8080/  ", local_tier="advanced",
+    )
+    assert cfg["mode"] == "local"
+    assert cfg["local_base_url"] == "http://192.168.10.166:8080"  # 去空白与尾斜杠
+    assert cfg["local_tier"] == "advanced"
+    assert MineruConfigManager(filepath=str(tmp_path / "mineru.json")).get_config()["mode"] == "local"
+    with pytest.raises(ValueError):
+        mgr.update_config(mode="不存在的模式")
+    with pytest.raises(ValueError):
+        mgr.update_config(local_tier="不存在的档位")
 
 
 def test_config_manager_roundtrip_and_validation(tmp_path: Path):
@@ -262,3 +282,182 @@ def test_parse_courseware_fallback_pypdf(pdf_file: Path, monkeypatch):
     text = wiki_ext.parse_courseware(pdf_file)
     assert "[Page 1]" in text
     assert "本地提取的文本" in text
+
+
+# ── 本地自建 MinerU（v1 协议）────────────────────────────────────────────
+
+LOCAL_CFG = {"enabled": True, "api_token": "", "model_version": "vlm",
+             "api_base": "https://mineru.net/api/v4", "mode": "local",
+             "local_base_url": "http://127.0.0.1:8080", "local_tier": "standard"}
+
+
+class _FakeLocalRequests:
+    """本地 v1 协议假 HTTP：uploads/complete/parse/jobs/轮询/content/health。"""
+
+    def __init__(self, *, job_states=None, md="# 本地 MD", instant=False,
+                 fail_error="引擎崩溃", create_status=200, content_status=200):
+        self.calls: list[tuple[str, str]] = []
+        self.job_states = list(job_states or ["completed"])
+        self.md = md
+        self.instant = instant  # sha256 秒传：uploads 直接返回 completed+file
+        self.fail_error = fail_error
+        self.create_status = create_status
+        self.content_status = content_status
+        self.put_headers = None
+        self.job_payload = None
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.calls.append(("POST", url))
+        if url.endswith("/v1/uploads"):
+            if self.create_status != 200:
+                return _Resp(status_code=self.create_status,
+                             body={"error": {"message": "服务不可用"}})
+            if self.instant:
+                return _Resp(body={"id": "up-1", "status": "completed", "file": {"id": "file-1"}})
+            return _Resp(body={"id": "up-1", "status": "pending",
+                               "upload_url": "http://127.0.0.1:8080/v1/uploads/up-1/content",
+                               "upload_headers": {"Content-Type": "application/pdf"}})
+        if url.endswith("/complete"):
+            return _Resp(body={"id": "up-1", "status": "completed", "file": {"id": "file-1"}})
+        if url.endswith("/v1/parse/jobs"):
+            self.job_payload = json
+            return _Resp(status_code=202, body={"job_id": "job-1", "status": "queued"})
+        raise AssertionError(f"意外 POST: {url}")
+
+    def put(self, url, data=None, headers=None, timeout=None):
+        self.calls.append(("PUT", url))
+        self.put_headers = headers
+        return _Resp(status_code=200)
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append(("GET", url))
+        if "/v1/parse/jobs/" in url:
+            st = self.job_states.pop(0) if self.job_states else "completed"
+            if st == "completed":
+                return _Resp(body={"status": "completed", "files": [
+                    {"status": "completed", "output_files": {"markdown": {"file_id": "md-1"}}}]})
+            if st in ("failed", "partial", "canceled"):
+                return _Resp(body={"status": st, "files": [
+                    {"status": "failed", "error": {"message": self.fail_error}}]})
+            return _Resp(body={"status": st, "files": [{"status": st}]})
+        if "/v1/files/" in url:
+            return _Resp(status_code=self.content_status, content=self.md.encode("utf-8"))
+        if url.endswith("/v1/health"):
+            return _Resp(body={"status": "ok", "version": "4.0.6"})
+        raise AssertionError(f"意外 GET: {url}")
+
+
+def test_local_happy_path_and_cache(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeLocalRequests(job_states=["queued", "running", "completed"], md="# 本地转换\n\n正文")
+    monkeypatch.setattr(mineru, "requests", fake)
+    messages: list[str] = []
+    md = mineru.pdf_to_markdown(pdf_file, progress=lambda s, p, m: messages.append(m))
+    assert md.startswith("# 本地转换")
+    assert any("本地 MinerU" in m for m in messages)
+    # 上传头以服务端 upload_headers 为准；job 提交带 file_id 源与配置档位
+    assert fake.put_headers == {"Content-Type": "application/pdf"}
+    assert fake.job_payload["files"][0]["source"] == {"type": "file_id", "file_id": "file-1"}
+    assert fake.job_payload["tier"] == "standard"
+    assert fake.job_payload["output_formats"] == ["markdown"]
+    assert len(list((pdf_file.parent.parent / "pdf_cache").glob("*.md"))) == 1
+    before = len(fake.calls)
+    assert mineru.pdf_to_markdown(pdf_file) == md
+    assert len(fake.calls) == before
+
+
+def test_local_instant_dedup_skips_upload(pdf_file: Path, monkeypatch):
+    """服务端 sha256 秒传：uploads 直接 completed 时跳过 PUT/complete。"""
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeLocalRequests(instant=True)
+    monkeypatch.setattr(mineru, "requests", fake)
+    assert mineru.pdf_to_markdown(pdf_file) == "# 本地 MD"
+    assert not any(m == "PUT" for m, _ in fake.calls)
+    assert not any(u.endswith("/complete") for _, u in fake.calls)
+
+
+def test_local_failed_state_raises(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeLocalRequests(job_states=["failed"]))
+    with pytest.raises(mineru.MineruError, match="引擎崩溃"):
+        mineru.pdf_to_markdown(pdf_file)
+
+
+def test_local_http_error_raises(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeLocalRequests(create_status=500))
+    with pytest.raises(mineru.MineruError, match="HTTP 500") as exc:
+        mineru.pdf_to_markdown(pdf_file)
+    assert "服务不可用" in str(exc.value)
+
+
+def test_local_timeout_message_actionable(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "POLL_TIMEOUT", 0)
+    monkeypatch.setattr(mineru, "requests", _FakeLocalRequests(job_states=["queued"]))
+    with pytest.raises(mineru.MineruError, match="job=job-1") as exc:
+        mineru.pdf_to_markdown(pdf_file)
+    assert "本地服务负载" in str(exc.value)
+
+
+def test_local_pending_message_shows_elapsed(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeLocalRequests(job_states=["queued", "queued", "completed"])
+    monkeypatch.setattr(mineru, "requests", fake)
+    messages: list[str] = []
+    mineru.pdf_to_markdown(pdf_file, progress=lambda s, p, m: messages.append(m))
+    queued = [m for m in messages if "排队中，已等待" in m]
+    assert len(queued) == 2
+    assert all("queued" not in m for m in queued)
+
+
+def test_local_on_poll_pause_extends_deadline(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "POLL_INTERVAL", 3)
+    monkeypatch.setattr(mineru, "POLL_TIMEOUT", 10)
+    fake_time = _FakeTime()
+    monkeypatch.setattr(mineru, "time", fake_time)
+    monkeypatch.setattr(mineru, "requests", _FakeLocalRequests(job_states=["queued", "completed"]))
+
+    def hook() -> float:
+        fake_time.now += 20
+        return 20.0
+
+    assert mineru.pdf_to_markdown(pdf_file, on_poll=hook) == "# 本地 MD"
+
+
+def test_local_on_poll_exception_aborts(pdf_file: Path, monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeLocalRequests(job_states=["queued", "completed"])
+    monkeypatch.setattr(mineru, "requests", fake)
+
+    def hook() -> float:
+        raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        mineru.pdf_to_markdown(pdf_file, on_poll=hook)
+    assert not any("/v1/parse/jobs/" in u for _, u in fake.calls)
+
+
+def test_local_empty_markdown_not_timeout(pdf_file: Path, monkeypatch):
+    """空白 PDF 解析出空 markdown 是合法结果，不能误判为超时。"""
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    monkeypatch.setattr(mineru, "requests", _FakeLocalRequests(md=""))
+    assert mineru.pdf_to_markdown(pdf_file) == ""
+
+
+def test_local_test_connection_and_is_enabled(monkeypatch):
+    _enable(monkeypatch, cfg=LOCAL_CFG)
+    fake = _FakeLocalRequests()
+    monkeypatch.setattr(mineru, "requests", fake)
+    assert mineru.test_connection() == {"ok": True, "version": "4.0.6"}
+    assert fake.calls[0] == ("GET", "http://127.0.0.1:8080/v1/health")
+    # local 模式无 token 也启用；缺地址则不启用
+    assert mineru.is_enabled() is True
+    _enable(monkeypatch, cfg={**LOCAL_CFG, "local_base_url": ""})
+    assert mineru.is_enabled() is False
+    with pytest.raises(mineru.MineruError, match="请先填写"):
+        mineru.test_connection()
+    # online 模式无 token 不启用（旧行为不回归）
+    _enable(monkeypatch, cfg={**CFG, "api_token": ""})
+    assert mineru.is_enabled() is False

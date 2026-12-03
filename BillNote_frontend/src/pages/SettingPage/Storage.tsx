@@ -269,8 +269,15 @@ export default function StorageSettings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
-  // ---- MinerU 文档转换配置（PDF→Markdown，摄入前置步骤）----
-  const [mineru, setMineru] = useState({ enabled: false, api_token: '', model_version: 'vlm' })
+  // ---- MinerU 文档转换配置（PDF→Markdown，摄入前置步骤；online 在线 API / local 自建服务）----
+  const [mineru, setMineru] = useState({
+    enabled: false,
+    api_token: '',
+    model_version: 'vlm',
+    mode: 'online' as 'online' | 'local',
+    local_base_url: 'http://127.0.0.1:8080',
+    local_tier: 'standard',
+  })
   const [mineruSaving, setMineruSaving] = useState(false)
   const [mineruTesting, setMineruTesting] = useState(false)
 
@@ -373,6 +380,9 @@ export default function StorageSettings() {
             enabled: cfg.enabled,
             api_token: cfg.api_token,
             model_version: cfg.model_version,
+            mode: cfg.mode === 'local' ? 'local' : 'online',
+            local_base_url: cfg.local_base_url || 'http://127.0.0.1:8080',
+            local_tier: cfg.local_tier || 'standard',
           })
         )
         .catch(() => {})
@@ -389,8 +399,12 @@ export default function StorageSettings() {
   }, [])
 
   const handleMineruSave = async () => {
-    if (mineru.enabled && !mineru.api_token.trim()) {
+    if (mineru.enabled && mineru.mode === 'online' && !mineru.api_token.trim()) {
       toast.error('请填写 MinerU API Token，或关闭启用开关')
+      return
+    }
+    if (mineru.enabled && mineru.mode === 'local' && !mineru.local_base_url.trim()) {
+      toast.error('请填写本地 MinerU 服务地址，或关闭启用开关')
       return
     }
     setMineruSaving(true)
@@ -399,8 +413,18 @@ export default function StorageSettings() {
         enabled: mineru.enabled,
         api_token: mineru.api_token.trim(),
         model_version: mineru.model_version,
+        mode: mineru.mode,
+        local_base_url: mineru.local_base_url.trim(),
+        local_tier: mineru.local_tier,
       })
-      setMineru({ enabled: cfg.enabled, api_token: cfg.api_token, model_version: cfg.model_version })
+      setMineru({
+        enabled: cfg.enabled,
+        api_token: cfg.api_token,
+        model_version: cfg.model_version,
+        mode: cfg.mode === 'local' ? 'local' : 'online',
+        local_base_url: cfg.local_base_url || 'http://127.0.0.1:8080',
+        local_tier: cfg.local_tier || 'standard',
+      })
       toast.success('MinerU 配置已保存，摄入 PDF 时立即生效')
     } catch {
       /* 拦截器已 toast */
@@ -410,20 +434,31 @@ export default function StorageSettings() {
   }
 
   const handleMineruTest = async () => {
-    if (!mineru.api_token.trim()) {
+    if (mineru.mode === 'online' && !mineru.api_token.trim()) {
       toast.error('请先填写 API Token')
+      return
+    }
+    if (mineru.mode === 'local' && !mineru.local_base_url.trim()) {
+      toast.error('请先填写本地 MinerU 服务地址')
       return
     }
     setMineruTesting(true)
     try {
-      // 测试的是输入框里当前 token：先保存再测，避免测到旧值
+      // 测试的是输入框里当前配置：先保存再测，避免测到旧值
       await updateMineruConfig({
         enabled: mineru.enabled,
         api_token: mineru.api_token.trim(),
         model_version: mineru.model_version,
+        mode: mineru.mode,
+        local_base_url: mineru.local_base_url.trim(),
+        local_tier: mineru.local_tier,
       })
-      await testMineruConnection()
-      toast.success('MinerU 连接成功，Token 有效')
+      const res = await testMineruConnection()
+      toast.success(
+        mineru.mode === 'local'
+          ? `本地 MinerU 连接成功${res?.version ? `（v${res.version}）` : ''}`
+          : 'MinerU 连接成功，Token 有效'
+      )
     } catch {
       /* 拦截器已 toast */
     } finally {
@@ -973,11 +1008,11 @@ export default function StorageSettings() {
           </div>
         </section>
 
-        {/* 区块一·附：MinerU 在线文档转换（PDF→Markdown，Wiki 摄入前置步骤） */}
+        {/* 区块一·附：MinerU 文档转换（PDF→Markdown，Wiki 摄入前置步骤；在线 API / 本地自建服务） */}
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-amber-600" />
-            <h2 className="text-base font-semibold text-foreground">PDF 文档转换（MinerU 在线服务）</h2>
+            <h2 className="text-base font-semibold text-foreground">PDF 文档转换（MinerU）</h2>
           </div>
           <div className="rounded-lg border border-border bg-amber-50/30 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -989,24 +1024,67 @@ export default function StorageSettings() {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               启用后 PDF 课件先经 MinerU 精准解析转成 Markdown 再摄入 Wiki（扫描件、表格、公式更完整）；
-              未启用时回退本地文本提取。转换结果按内容缓存，同一课件重复摄入不重复计费。
+              未启用时回退本地文本提取。转换结果按内容缓存，同一课件重复摄入不重复解析。
+              本地自建服务无每日配额与慢速队列限制，推荐局域网部署后使用。
             </p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_180px]">
-              <Input
-                type="password"
-                value={mineru.api_token}
-                onChange={e => setMineru(prev => ({ ...prev, api_token: e.target.value }))}
-                placeholder="API Token（mineru.net → API 管理页创建，有效期约 90 天）"
-                className="bg-card font-mono text-xs"
-              />
+            <div className="mt-3 grid gap-2 sm:grid-cols-[200px_1fr]">
               <select
-                value={mineru.model_version}
-                onChange={e => setMineru(prev => ({ ...prev, model_version: e.target.value }))}
+                value={mineru.mode}
+                onChange={e => setMineru(prev => ({ ...prev, mode: e.target.value as 'online' | 'local' }))}
                 className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
               >
-                <option value="vlm">vlm（精准解析，推荐）</option>
-                <option value="pipeline">pipeline（传统管线）</option>
+                <option value="online">在线 API（mineru.net）</option>
+                <option value="local">本地自建服务（局域网）</option>
               </select>
+              {mineru.mode === 'local' ? (
+                <Input
+                  value={mineru.local_base_url}
+                  onChange={e => setMineru(prev => ({ ...prev, local_base_url: e.target.value }))}
+                  placeholder="本地 MinerU 服务地址，如 http://192.168.10.166:8080"
+                  className="bg-card font-mono text-xs"
+                />
+              ) : (
+                <Input
+                  type="password"
+                  value={mineru.api_token}
+                  onChange={e => setMineru(prev => ({ ...prev, api_token: e.target.value }))}
+                  placeholder="API Token（mineru.net → API 管理页创建，有效期约 90 天）"
+                  className="bg-card font-mono text-xs"
+                />
+              )}
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-[200px_1fr]">
+              {mineru.mode === 'local' ? (
+                <>
+                  <select
+                    value={mineru.local_tier}
+                    onChange={e => setMineru(prev => ({ ...prev, local_tier: e.target.value }))}
+                    className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                  >
+                    <option value="standard">standard（VLM 精准，推荐）</option>
+                    <option value="advanced">advanced（VLM 增强）</option>
+                    <option value="basic">basic（混合管线）</option>
+                    <option value="flash">flash（快速文本提取）</option>
+                  </select>
+                  <p className="self-center text-xs text-muted-foreground">
+                    解析档位由本地服务提供；standard/advanced 走 VLM 模型，扫描件与表格效果更好。
+                  </p>
+                </>
+              ) : (
+                <>
+                  <select
+                    value={mineru.model_version}
+                    onChange={e => setMineru(prev => ({ ...prev, model_version: e.target.value }))}
+                    className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                  >
+                    <option value="vlm">vlm（精准解析，推荐）</option>
+                    <option value="pipeline">pipeline（传统管线）</option>
+                  </select>
+                  <p className="self-center text-xs text-muted-foreground">
+                    在线 API 每日前 1000 页高优先级，超出后降级慢速队列；配额紧张时建议改用本地自建服务。
+                  </p>
+                </>
+              )}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button
@@ -1021,7 +1099,7 @@ export default function StorageSettings() {
                 <Save className="mr-1.5 h-3.5 w-3.5" />
                 {mineruSaving ? '保存中…' : '保存 MinerU 配置'}
               </Button>
-              <span className="text-xs text-slate-400">Token 仅存服务器本地配置文件，不进代码仓库</span>
+              <span className="text-xs text-slate-400">配置仅存服务器本地配置文件，不进代码仓库</span>
             </div>
           </div>
         </section>
