@@ -8,6 +8,8 @@ interface WikiKnowledgePanelProps {
   onClose: () => void
   /** 打开时希望聚焦的课程名（来自章节页签「全屏」按钮派发）；缺省用当前激活课程 */
   initialCourse?: string
+  /** 打开时希望直达的词条 slug（关联看板「打开来源词条」回路） */
+  initialPage?: string
 }
 
 /**
@@ -21,6 +23,7 @@ export const WikiKnowledgePanel: React.FC<WikiKnowledgePanelProps> = ({
   open,
   onClose,
   initialCourse,
+  initialPage,
 }) => {
   const courses = useCourseStore(state => state.courses)
   const activeCourseId = useCourseStore(state => state.activeCourseId)
@@ -105,6 +108,7 @@ export const WikiKnowledgePanel: React.FC<WikiKnowledgePanelProps> = ({
             mode="manage"
             isFull
             onScopeChange={setScope}
+            initialPage={initialPage}
           />
         </div>
       </div>

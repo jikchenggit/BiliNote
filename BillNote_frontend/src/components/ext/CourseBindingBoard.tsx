@@ -12,6 +12,7 @@ import {
   AlertCircle,
   Pencil,
   Link2,
+  RotateCcw,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { useCourseStore, extractChapterName } from '@/store/courseStore'
@@ -133,6 +134,21 @@ function normWs(s: string): string {
   return s.replace(/\s+/g, ' ').trim()
 }
 
+/** 节点拖拽位置按课程持久化（仅本地视图态，不写绑定数据） */
+function posStorageKey(course: string): string {
+  return `bn-board-pos:${courseKey(course)}`
+}
+
+function readSavedPos(course: string): Record<string, { x: number; y: number }> {
+  try {
+    const raw = localStorage.getItem(posStorageKey(course))
+    const d = raw ? JSON.parse(raw) : null
+    return d && typeof d === 'object' ? (d as Record<string, { x: number; y: number }>) : {}
+  } catch {
+    return {}
+  }
+}
+
 interface CourseBindingBoardProps {
   courseName: string
   onClose: () => void
@@ -168,6 +184,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   const [confirmUnbind, setConfirmUnbind] = useState(false)
   const [linkDrag, setLinkDrag] = useState<{
     fromId: string
+    fromSide: 'video' | 'pdf'
     x: number
     y: number
     startClientX: number
@@ -175,6 +192,25 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   } | null>(null)
   const linkDragRef = useRef(linkDrag)
   linkDragRef.current = linkDrag
+
+  // ── 画布自由布局：节点 body 拖拽移动，位置按课程落 localStorage ──
+  const [savedPos, setSavedPos] = useState<Record<string, { x: number; y: number }>>(() =>
+    readSavedPos(course),
+  )
+  const savedPosRef = useRef(savedPos)
+  savedPosRef.current = savedPos
+  const nodeDragRef = useRef<{
+    id: string
+    startX: number
+    startY: number
+    baseX: number
+    baseY: number
+    moved: boolean
+  } | null>(null)
+  const suppressClickRef = useRef(false)
+  // 任务中心首轮拉取成功后才判定「记录已被清理」，避免加载期误报
+  const [centerLoaded, setCenterLoaded] = useState(false)
+  const [resubmitBusy, setResubmitBusy] = useState(false)
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const panRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null)
@@ -214,6 +250,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
         if (res.ok) {
           const d = await res.json()
           setCenterTasks(Array.isArray(d.tasks) ? d.tasks : [])
+          setCenterLoaded(true)
         }
       } catch {
         // 静默
@@ -230,6 +267,11 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     const timer = window.setInterval(() => fetchAll(), 5000)
     return () => window.clearInterval(timer)
   }, [fetchAll])
+
+  // 切课程重读该课程的拖拽位置
+  useEffect(() => {
+    setSavedPos(readSavedPos(course))
+  }, [course])
 
   // ── 节点与连线派生（全部来自主数据源，不落本地状态）──
   const chapters = useMemo(() => {
@@ -458,15 +500,26 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     const pos = new Map<string, { x: number; y: number }>()
     videos.forEach((n, i) => pos.set(n.id, { x: COL_VIDEO_X, y: TOP_PAD + i * ROW_GAP }))
     pdfs.forEach((n, i) => pos.set(n.id, { x: COL_PDF_X, y: TOP_PAD + i * ROW_GAP }))
-    const contentW = COL_PDF_X + NODE_W + 40
-    const contentH = TOP_PAD + Math.max(videos.length, pdfs.length) * ROW_GAP + 30
+    // 用户拖拽过的位置覆盖自动布局（仅覆盖仍存在的节点）
+    for (const [id, p] of Object.entries(savedPos)) {
+      if (pos.has(id) && p && typeof p.x === 'number' && typeof p.y === 'number') pos.set(id, p)
+    }
+    let maxX = COL_PDF_X + NODE_W
+    let maxY = TOP_PAD
+    pos.forEach(p => {
+      maxX = Math.max(maxX, p.x + NODE_W)
+      maxY = Math.max(maxY, p.y + NODE_H)
+    })
+    const contentW = maxX + 40
+    const contentH = Math.max(TOP_PAD + Math.max(videos.length, pdfs.length) * ROW_GAP + 30, maxY + 30)
     return { videos, pdfs, pos, contentW, contentH }
-  }, [nodes, edges])
+  }, [nodes, edges, savedPos])
 
-  // 拖拽悬停命中的课件节点（高亮提示落点）
+  // 拖拽悬停命中的对侧节点（高亮提示落点）
   const dragTargetId = useMemo(() => {
     if (!linkDrag) return null
-    const hit = layout.pdfs.find(n => {
+    const pool = linkDrag.fromSide === 'video' ? layout.pdfs : layout.videos
+    const hit = pool.find(n => {
       const p = layout.pos.get(n.id)
       return (
         p &&
@@ -488,10 +541,12 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     setView({ x: (cw - layout.contentW * k) / 2, y: 12, k })
   }, [layout.contentW, layout.contentH])
 
-  // 数据/课程变化后自适应视图（首次打开、切课程、节点数变化）
+  // 数据/课程变化后自适应视图（首次打开、切课程、节点数变化）；
+  // 不依赖 resetView identity：拖拽改边界时不应重置视图
   useEffect(() => {
     resetView()
-  }, [resetView, course])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [course, nodes.length])
 
   // 滚轮缩放（native listener 才能 preventDefault，React onWheel 是 passive）
   useEffect(() => {
@@ -533,8 +588,84 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     return v?.state === 'ingest_failed' || p?.state === 'failed'
   }
 
+  // 已清理任务兜底：台账终态但任务中心无记录 → 看板内直接重新提交
+  const selectedCleaned = useMemo(() => {
+    if (!selected || !isAdmin || !centerLoaded) return false
+    const hasWikiTitle = (title: string) =>
+      centerTasks.some(c => c.kind === 'wiki' && normWs(c.title || '') === normWs(title))
+    if (selected.side === 'video') {
+      const hasVideo = centerTasks.some(c => c.kind === 'video' && c.id === selected.id)
+      return (
+        !hasVideo &&
+        !hasWikiTitle(`视频笔记-${selected.label}`) &&
+        (selected.state === 'ingested' ||
+          selected.state === 'ingest_failed' ||
+          selected.state === 'note_ready')
+      )
+    }
+    const item = ledger.find(i => i.kind === 'courseware' && i.name === selected.id)
+    const terminal = item?.status === 'done' || item?.status === 'failed'
+    return terminal && !hasWikiTitle(selected.id)
+  }, [selected, isAdmin, centerLoaded, centerTasks, ledger])
+
+  const handleResubmit = async () => {
+    if (!selected || resubmitBusy) return
+    const headers = {
+      'Content-Type': 'application/json',
+      ...useAuthStore.getState().getAuthHeaders(),
+    }
+    if (selected.side === 'pdf') {
+      if (!window.confirm(`重新摄入《${selected.label}》？将强制重跑（绕过重复跳过）。`)) return
+      setResubmitBusy(true)
+      try {
+        const item = ledger.find(i => i.kind === 'courseware' && i.name === selected.id)
+        const targetCourse = course === ALL_COURSES ? item?.course || 'kcsm' : course
+        const res = await fetch(`${apiBase}/api/ext/wiki/ingest-staged`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ filenames: [selected.id], course: targetCourse, force: true }),
+        })
+        const d = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(d.detail || res.statusText || `HTTP ${res.status}`)
+        toast.success('已重新提交摄入，可在任务中心跟踪进度')
+        void fetchAll(true)
+      } catch (err) {
+        toast.error(`重新摄入失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        setResubmitBusy(false)
+      }
+      return
+    }
+    // 视频节点：本地笔记内容重新入库（与自动入库入口同口径）
+    const t = tasks.find(x => x.id === selected.id)
+    const content = typeof t?.markdown === 'string' ? t.markdown.trim() : ''
+    if (content.length < 10) {
+      toast.error('本地无有效笔记内容，请先在笔记页打开该章节后再重新入库')
+      return
+    }
+    const cid = taskCourseMap[selected.id]
+    const resolved = cid && courses.some(c => c.id === cid) ? cid : courses[0]?.id || 'kcsm'
+    const videoCourse = courses.find(c => c.id === resolved)?.name || course
+    setResubmitBusy(true)
+    try {
+      const res = await fetch(`${apiBase}/api/ext/wiki/ingest-note`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: selected.label, content, course: videoCourse }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.detail || res.statusText || `HTTP ${res.status}`)
+      toast.success('已重新提交入库，可在任务中心跟踪进度')
+      void fetchAll(true)
+    } catch (err) {
+      toast.error(`重新入库失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setResubmitBusy(false)
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
       <div className="flex h-full max-h-[860px] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
         {/* Header */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
@@ -584,6 +715,21 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             )}
             <button
               type="button"
+              onClick={() => {
+                setSavedPos({})
+                try {
+                  localStorage.removeItem(posStorageKey(course))
+                } catch {
+                  // 隐私模式等写入受限场景忽略
+                }
+              }}
+              title="清除当前课程的拖拽位置，恢复自动布局"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => zoomBy(1.25)}
               title="放大"
               className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
@@ -630,7 +776,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-violet-200 bg-violet-50 px-4 py-1.5 text-[11px] text-violet-700">
             <Pencil className="h-3 w-3 shrink-0" />
             <span>
-              编辑关联模式：从视频节点按住拖拽到课件节点建立绑定；点击连线选中后可解除；详情面板支持勾选多选。
+              编辑关联模式：节点可自由拖拽布局；从节点边缘连接点拖到对侧节点建立绑定；点击连线选中后可解除；详情面板支持勾选多选。
             </span>
             <button
               type="button"
@@ -662,6 +808,15 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
             }}
             onPointerMove={e => {
+              const nd = nodeDragRef.current
+              if (nd) {
+                const k = viewRef.current.k || 1
+                const dx = (e.clientX - nd.startX) / k
+                const dy = (e.clientY - nd.startY) / k
+                if (Math.hypot(e.clientX - nd.startX, e.clientY - nd.startY) > 3) nd.moved = true
+                setSavedPos(prev => ({ ...prev, [nd.id]: { x: nd.baseX + dx, y: nd.baseY + dy } }))
+                return
+              }
               const d = linkDragRef.current
               if (d) {
                 const pt = toContent(e.clientX, e.clientY)
@@ -673,17 +828,31 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               setView(v => ({ ...v, x: p.baseX + (e.clientX - p.startX), y: p.baseY + (e.clientY - p.startY) }))
             }}
             onPointerUp={e => {
+              const nd = nodeDragRef.current
+              if (nd) {
+                nodeDragRef.current = null
+                if (nd.moved) {
+                  suppressClickRef.current = true
+                  try {
+                    localStorage.setItem(posStorageKey(course), JSON.stringify(savedPosRef.current))
+                  } catch {
+                    // 写入受限忽略：本次会话内位置仍生效
+                  }
+                }
+                return
+              }
               const d = linkDragRef.current
               if (d) {
                 setLinkDrag(null)
-                // 位移极小视为点击（编辑态视频节点的选中入口）
+                // 位移极小视为点击（连接点上的选中入口）
                 const moved = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY)
                 if (moved < 4) {
                   setSelectedId(prev => (prev === d.fromId ? null : d.fromId))
                   return
                 }
                 const pt = toContent(e.clientX, e.clientY)
-                const target = layout.pdfs.find(n => {
+                const pool = d.fromSide === 'video' ? layout.pdfs : layout.videos
+                const target = pool.find(n => {
                   const p = layout.pos.get(n.id)
                   return (
                     p &&
@@ -693,13 +862,18 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     pt.y <= p.y + NODE_H
                   )
                 })
-                if (target) void doBind(d.fromId, target.id)
+                if (target) {
+                  const videoId = d.fromSide === 'video' ? d.fromId : target.id
+                  const pdfId = d.fromSide === 'video' ? target.id : d.fromId
+                  void doBind(videoId, pdfId)
+                }
                 return
               }
               panRef.current = null
             }}
             onPointerCancel={() => {
               panRef.current = null
+              nodeDragRef.current = null
               setLinkDrag(null)
             }}
           >
@@ -783,23 +957,27 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       <g
                         key={`${n.side}:${n.id}`}
                         transform={`translate(${p.x},${p.y})`}
-                        className={editMode && n.side === 'video' ? 'cursor-crosshair' : 'cursor-pointer'}
+                        className="cursor-move"
                         onPointerDown={e => {
                           e.stopPropagation()
-                          // 编辑态：视频节点按下即进入连线拖拽（捕获指针到画布容器）
-                          if (editMode && isAdmin && n.side === 'video') {
-                            const pt = toContent(e.clientX, e.clientY)
-                            setLinkDrag({
-                              fromId: n.id,
-                              x: pt.x,
-                              y: pt.y,
-                              startClientX: e.clientX,
-                              startClientY: e.clientY,
-                            })
-                            containerRef.current?.setPointerCapture(e.pointerId)
+                          // body 拖拽=移动节点（只读/编辑态均可）；连线走边缘连接点
+                          nodeDragRef.current = {
+                            id: n.id,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            baseX: p.x,
+                            baseY: p.y,
+                            moved: false,
                           }
+                          containerRef.current?.setPointerCapture(e.pointerId)
                         }}
-                        onClick={() => setSelectedId(isSel ? null : n.id)}
+                        onClick={() => {
+                          if (suppressClickRef.current) {
+                            suppressClickRef.current = false
+                            return
+                          }
+                          setSelectedId(isSel ? null : n.id)
+                        }}
                       >
                         <rect
                           width={NODE_W}
@@ -836,6 +1014,32 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                           </g>
                         )}
                         <title>{`${n.label}\n${n.stateLabel}${n.detail ? `\n${n.detail}` : ''}`}</title>
+                        {/* 编辑态连接点：从圆点拖出连线到对侧节点=建立真实绑定 */}
+                        {editMode && isAdmin && (
+                          <circle
+                            cx={n.side === 'video' ? NODE_W : 0}
+                            cy={NODE_H / 2}
+                            r={6}
+                            fill="#7c3aed"
+                            stroke="#fff"
+                            strokeWidth={1.5}
+                            className="cursor-crosshair"
+                            onPointerDown={e => {
+                              e.stopPropagation()
+                              const pt = toContent(e.clientX, e.clientY)
+                              setLinkDrag({
+                                fromId: n.id,
+                                fromSide: n.side,
+                                x: pt.x,
+                                y: pt.y,
+                                startClientX: e.clientX,
+                                startClientY: e.clientY,
+                              })
+                              containerRef.current?.setPointerCapture(e.pointerId)
+                            }}
+                            onClick={e => e.stopPropagation()}
+                          />
+                        )}
                       </g>
                     )
                   })}
@@ -845,9 +1049,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     (() => {
                       const a = layout.pos.get(linkDrag.fromId)
                       if (!a) return null
+                      const sx = linkDrag.fromSide === 'video' ? a.x + NODE_W : a.x
                       return (
                         <path
-                          d={`M ${a.x + NODE_W} ${a.y + NODE_H / 2} L ${linkDrag.x} ${linkDrag.y}`}
+                          d={`M ${sx} ${a.y + NODE_H / 2} L ${linkDrag.x} ${linkDrag.y}`}
                           fill="none"
                           stroke="#7c3aed"
                           strokeWidth={2}
@@ -916,8 +1121,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             )}
             <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/85 px-2 py-1 text-[10px] text-slate-400">
               {editMode
-                ? '编辑态：视频节点拖拽到课件节点建立绑定 · 点击连线解除 · 空白处拖拽平移'
-                : '拖拽平移 · 滚轮缩放 · 点击节点查看详情'}
+                ? '编辑态：拖节点自由布局 · 连接点拖到对侧节点建绑定 · 点击连线解除 · 空白处拖拽平移'
+                : '拖节点自由布局 · 空白处拖拽平移 · 滚轮缩放 · 点击节点查看详情'}
             </div>
           </div>
 
@@ -974,6 +1179,24 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     </span>
                   )}
                   <span className="whitespace-pre-wrap break-words">{selected.detail}</span>
+                </div>
+              )}
+
+              {selectedCleaned && (
+                <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-4 text-amber-800">
+                  <span className="mb-0.5 flex items-center gap-1 font-semibold">
+                    <AlertCircle className="h-3 w-3" /> 任务中心记录已被清理
+                  </span>
+                  绑定与台账不受影响，可在此直接重新提交。
+                  <button
+                    type="button"
+                    disabled={resubmitBusy}
+                    onClick={() => void handleResubmit()}
+                    className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    {selected.side === 'pdf' ? '重新摄入' : '重新入库'}
+                  </button>
                 </div>
               )}
 
@@ -1096,7 +1319,6 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     window.dispatchEvent(
                       new CustomEvent('bilinote-open-task-center', { detail }),
                     )
-                    onClose()
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
                 >

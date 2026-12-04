@@ -5,7 +5,6 @@ import { useTaskStore } from '@/store/taskStore'
 import toast from 'react-hot-toast'
 import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
-import { CourseBindingBoard } from '@/components/ext/CourseBindingBoard'
 import { ContradictionResolvePanel } from '@/components/ext/ContradictionResolvePanel'
 import { wikiStageLabel, lintStageLabel, lintStageKey, LINT_STEPS, WIKI_INGEST_STEPS, wikiIngestStageKey } from '@/utils/taskProgress'
 import TaskStageBar from '@/components/ext/TaskStageBar'
@@ -65,6 +64,8 @@ interface KarpathyWikiTabProps {
   mode?: 'companion' | 'manage'
   /** overview 加载后回传 wiki_scope（course/global），供独立面板显示全局库徽章 */
   onScopeChange?: (scope: string) => void
+  /** 打开时希望直达的词条 slug（关联看板「打开来源词条」回路）；变化即跳转 */
+  initialPage?: string
 }
 
 type ActiveView =
@@ -314,6 +315,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   onToggleFull,
   mode = 'companion',
   onScopeChange,
+  initialPage,
 }) => {
   const courseQs = `course=${encodeURIComponent(courseName)}`
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
@@ -328,7 +330,6 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   const [followBanner, setFollowBanner] = useState('')
   const [showHelp, setShowHelp] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
-  const [showBoard, setShowBoard] = useState(false)
   const [ledger, setLedger] = useState<LedgerItem[]>([])
   const [ledgerLoading, setLedgerLoading] = useState(false)
   const [ledgerError, setLedgerError] = useState('')
@@ -811,8 +812,19 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     }
   }, [])
 
+  // 摄入任务条仅显示进行中（queued/parsing/compiling/organizing/paused 等）；
+  // 终态（done/failed/cancelled）不再渲染，避免每次打开面板都看到历史进度条
   const visibleJobs = useMemo(
-    () => jobs.filter(j => !dismissedJobIds[j.id]).slice(0, 3),
+    () =>
+      jobs
+        .filter(
+          j =>
+            !dismissedJobIds[j.id] &&
+            j.stage !== 'done' &&
+            j.stage !== 'failed' &&
+            j.stage !== 'cancelled',
+        )
+        .slice(0, 3),
     [jobs, dismissedJobIds],
   )
 
@@ -899,6 +911,12 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       setLoadingPage(false)
     }
   }
+
+  // 关联看板「打开来源词条」回路：独立面板携带 slug 打开/变化时直达词条
+  useEffect(() => {
+    if (initialPage) void loadSlug(initialPage)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPage])
 
   const openRawFile = async (filename: string, recordHistory = true) => {
     if (!isFull) setSidebarOpen(false)
@@ -1699,13 +1717,15 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
 
               <button
                 type="button"
-                onClick={() => setShowBoard(true)}
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('bilinote-open-binding-board', {
+                      detail: { course: courseName },
+                    }),
+                  )
+                }
                 title="一屏查看视频（章节）与课件（PDF）的 N:M 绑定全貌与摄入状态，孤立/失败节点一目了然"
-                className={`flex items-center gap-1 rounded px-2 py-1 ${
-                  showBoard
-                    ? 'bg-violet-100 font-semibold text-violet-800'
-                    : 'text-slate-600 hover:bg-slate-200/70'
-                }`}
+                className="flex items-center gap-1 rounded px-2 py-1 text-slate-600 hover:bg-slate-200/70"
               >
                 <Network className="h-3.5 w-3.5" />
                 <span>关联看板</span>
@@ -2429,18 +2449,6 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         )}
       </div>
-
-      {/* 视频 ↔ 课件 N:M 关联看板（仅 manage 模式挂载，避免章节页签与独立面板双处状态） */}
-      {showBoard && isManage && (
-        <CourseBindingBoard
-          courseName={courseName}
-          onClose={() => setShowBoard(false)}
-          onOpenPage={slug => {
-            setShowBoard(false)
-            loadSlug(slug)
-          }}
-        />
-      )}
     </div>
   )
 }

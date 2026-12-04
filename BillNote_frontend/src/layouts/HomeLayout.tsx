@@ -33,6 +33,7 @@ import { useAuthStore } from '@/store/authStore'
 import { BackgroundTaskCenterButton } from '@/components/ext/BackgroundTaskCenter'
 import { NotificationCenterPanel } from '@/components/ext/NotificationCenter'
 import { WikiKnowledgePanel } from '@/components/wiki/WikiKnowledgePanel'
+import { CourseBindingBoard } from '@/components/ext/CourseBindingBoard'
 import { useNotificationStore } from '@/store/notificationStore'
 import toast from 'react-hot-toast'
 import logo from '@/assets/icon.svg'
@@ -84,6 +85,10 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   // 知识库全屏独立面板：HomePage 保持挂载，播放/后台任务不中断
   const [wikiPanelOpen, setWikiPanelOpen] = useState(false)
   const [wikiPanelCourse, setWikiPanelCourse] = useState<string | undefined>(undefined)
+  // 看板「打开来源词条」回路携带的 slug；面板关闭即清空，避免下次重开误跳
+  const [wikiPanelPage, setWikiPanelPage] = useState<string | undefined>(undefined)
+  // 关联看板独立弹层：挂在根部，Wiki 抽屉关闭不影响看板存活
+  const [boardCourse, setBoardCourse] = useState<string | null>(null)
   const [menuPos, setMenuPos] = useState<{ left: number; bottom: number } | null>(null)
   const userMenuBtnRef = useRef<HTMLButtonElement>(null)
   const userMenuRef = useRef<HTMLDivElement>(null)
@@ -128,10 +133,21 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     const onOpenWiki = (e: Event) => {
       const detail = (e as CustomEvent<{ courseName?: string }>).detail
       setWikiPanelCourse(detail?.courseName)
+      setWikiPanelPage(undefined)
       setWikiPanelOpen(true)
     }
     window.addEventListener('bilinote-open-wiki-panel', onOpenWiki)
     return () => window.removeEventListener('bilinote-open-wiki-panel', onOpenWiki)
+  }, [])
+
+  // Wiki 页签「关联看板」按钮派发：在根部独立打开看板（不随 Wiki 抽屉卸载）
+  useEffect(() => {
+    const onOpenBoard = (e: Event) => {
+      const detail = (e as CustomEvent<{ course?: string }>).detail
+      setBoardCourse(detail?.course || 'kcsm')
+    }
+    window.addEventListener('bilinote-open-binding-board', onOpenBoard)
+    return () => window.removeEventListener('bilinote-open-binding-board', onOpenBoard)
   }, [])
 
   // 逐字段订阅：整店订阅会让任意课程状态（暂存/绑定/排序）变化都重渲染整个导航，
@@ -1054,8 +1070,26 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
       <WikiKnowledgePanel
         open={wikiPanelOpen}
         initialCourse={wikiPanelCourse}
-        onClose={() => setWikiPanelOpen(false)}
+        initialPage={wikiPanelPage}
+        onClose={() => {
+          setWikiPanelOpen(false)
+          setWikiPanelPage(undefined)
+        }}
       />
+
+      {/* 关联看板独立弹层（z-60，压在 Wiki 抽屉之上）：跳来源词条时关看板开面板 */}
+      {boardCourse !== null && (
+        <CourseBindingBoard
+          courseName={boardCourse}
+          onClose={() => setBoardCourse(null)}
+          onOpenPage={slug => {
+            setBoardCourse(null)
+            setWikiPanelCourse(boardCourse)
+            setWikiPanelPage(slug)
+            setWikiPanelOpen(true)
+          }}
+        />
+      )}
 
       {/* 消息中心右抽屉：由底部用户菜单唤起 */}
       <NotificationCenterPanel open={notifOpen} onClose={() => setNotifOpen(false)} />

@@ -164,6 +164,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   collapsed = false,
 }) => {
   const [open, setOpen] = useState(false)
+  // 定位态（看板跳转唤起）：提升到 z-70 盖住看板（z-60），关闭时复位
+  const [elevated, setElevated] = useState(false)
+  const closeCenter = () => {
+    setOpen(false)
+    setElevated(false)
+  }
   const [tasks, setTasks] = useState<CenterTaskItem[]>([])
   const [activeCount, setActiveCount] = useState(0)
   const [filter, setFilter] = useState<FilterKey>('all')
@@ -357,6 +363,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         focusScrolledRef.current = false
         setFocusRowKey(null)
         setFocusSegId(null)
+        setElevated(true)
         if (focusTimerRef.current) {
           window.clearTimeout(focusTimerRef.current)
           focusTimerRef.current = null
@@ -888,8 +895,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
       {/* 右侧滑出抽屉 */}
       {open && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
-          <div className="flex-1" onClick={() => setOpen(false)} />
+        <div className={`fixed inset-0 ${elevated ? 'z-[70]' : 'z-50'} flex justify-end bg-slate-900/25 backdrop-blur-[1px]`}>
+          <div className="flex-1" onClick={closeCenter} />
           <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-lg">
             {/* Header */}
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
@@ -925,7 +932,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={closeCenter}
                   title="关闭"
                   className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
@@ -1359,7 +1366,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                   type="button"
                                   onClick={() => {
                                     useTaskStore.getState().setCurrentTask(primary.id)
-                                    setOpen(false)
+                                    closeCenter()
                                   }}
                                   className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                                 >
