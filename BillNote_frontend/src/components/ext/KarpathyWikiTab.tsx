@@ -770,13 +770,15 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     setHistoryStack([{ kind: 'index' }])
     setHistoryIdx(0)
     fetchOverview()
-    fetchJobs()
+    // 摄入进度仅管理员可见：学员不拉 jobs，避免无意义轮询
+    if (isAdmin) fetchJobs()
     if (showLedger) fetchLedger()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseName])
 
-  // 当存在进行中的摄入任务时每 2 秒自动轮询进度
+  // 当存在进行中的摄入任务时每 2 秒自动轮询进度（学员无进度 UI，不轮询）
   useEffect(() => {
+    if (!isAdmin) return
     const hasRunning = jobs.some(
       j =>
         j.stage !== 'done' &&
@@ -787,7 +789,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     if (!hasRunning) return
     const timer = setInterval(fetchJobs, 2000)
     return () => clearInterval(timer)
-  }, [jobs, courseName])
+  }, [jobs, courseName, isAdmin])
 
   // 摄入完成或已取消的任务 6 秒后自动隐藏，避免长期占据阅读区
   useEffect(() => {
