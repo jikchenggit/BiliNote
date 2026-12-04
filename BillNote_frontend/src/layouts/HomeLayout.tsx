@@ -73,7 +73,8 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     const cutoff = Date.now() - 3 * 60 * 60 * 1000
     return tasks.filter(t => {
       if (t.queueClearedAt) return false
-      if (t.status !== 'SUCCESS' && t.status !== 'FAILED') return true
+      // 历史状态字符串含 FAILED（TaskStatus 联合类型有遗留拼写 FAILD），按字符串比较
+      if (String(t.status) !== 'SUCCESS' && String(t.status) !== 'FAILED') return true
       const ts = t.createdAt ? new Date(t.createdAt).getTime() : 0
       return ts >= cutoff
     }).length

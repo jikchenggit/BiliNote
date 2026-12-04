@@ -511,7 +511,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       const localVideoIds = ids.filter(id =>
         useTaskStore
           .getState()
-          .tasks.some(t => t.id === id && (t.status === 'SUCCESS' || t.status === 'FAILED')),
+          .tasks.some(
+            t =>
+              t.id === id &&
+              // 历史状态字符串含 FAILED（TaskStatus 联合类型有遗留拼写 FAILD），按字符串比较
+              (String(t.status) === 'SUCCESS' || String(t.status) === 'FAILED'),
+          ),
       )
       if (localVideoIds.length) useTaskStore.getState().markTasksQueueCleared(localVideoIds)
       const results = await Promise.allSettled(
