@@ -69,11 +69,31 @@ const FILTER_TABS: { key: FilterKey; label: string }[] = [
 // 口径：进行中=running/queued/paused；已完成=done+cancelled（终态）；已失败=failed。
 type StatusFilter = 'all' | 'active' | 'done' | 'failed'
 
-const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
-  { key: 'all', label: '全部状态' },
-  { key: 'active', label: '进行中' },
-  { key: 'done', label: '已完成' },
-  { key: 'failed', label: '已失败' },
+const STATUS_FILTERS: { key: StatusFilter; label: string; idle: string; active: string }[] = [
+  {
+    key: 'all',
+    label: '全部状态',
+    idle: 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200',
+    active: 'bg-slate-800 text-white',
+  },
+  {
+    key: 'active',
+    label: '进行中',
+    idle: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100',
+    active: 'bg-blue-600 text-white',
+  },
+  {
+    key: 'done',
+    label: '已完成',
+    idle: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100',
+    active: 'bg-emerald-600 text-white',
+  },
+  {
+    key: 'failed',
+    label: '已失败',
+    idle: 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100',
+    active: 'bg-red-600 text-white',
+  },
 ]
 
 const statusBucket = (s: CenterTaskStatus): Exclude<StatusFilter, 'all'> =>
@@ -945,9 +965,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     type="button"
                     onClick={() => setStatusFilter(sf.key)}
                     className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                      active
-                        ? 'bg-slate-800 text-white'
-                        : 'bg-slate-50 text-slate-500 ring-1 ring-slate-200 hover:bg-slate-100'
+                      active ? sf.active : sf.idle
                     }`}
                   >
                     {sf.label} {statusCounts[sf.key]}
