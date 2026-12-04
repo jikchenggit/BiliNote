@@ -720,19 +720,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             onModeChange={m => setRightFull(m === 'full')}
           />
         </div>
-      ) : rightFull && rightTab === 'wiki' ? (
-        <div className="flex-1 overflow-hidden bg-white">
-          <KarpathyWikiTab
-            courseName={currentCourseName}
-            providerId={currentTask?.formData?.provider_id}
-            modelName={currentTask?.formData?.model_name}
-            lessonTitle={currentTask?.audioMeta?.title || ''}
-            noteContext={selectedContent}
-            transcript={currentTask?.transcript}
-            isFull
-            onToggleFull={() => setRightFull(false)}
-          />
-        </div>
       ) : (
         <div className="flex-1 overflow-hidden bg-white">
           <ResizablePanelGroup direction="horizontal" className="h-full w-full">
@@ -809,8 +796,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     lessonTitle={currentTask?.audioMeta?.title || ''}
                     noteContext={selectedContent}
                     transcript={currentTask?.transcript}
-                    isFull={false}
-                    onToggleFull={() => setRightFull(true)}
                   />
                 )}
                 {rightTab === 'chat' && currentTask && (

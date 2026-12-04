@@ -32,6 +32,7 @@ import { useCourseStore, sortCourses, type SortMode } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 import { BackgroundTaskCenterButton } from '@/components/ext/BackgroundTaskCenter'
 import { NotificationCenterPanel } from '@/components/ext/NotificationCenter'
+import { WikiKnowledgePanel } from '@/components/wiki/WikiKnowledgePanel'
 import { useNotificationStore } from '@/store/notificationStore'
 import toast from 'react-hot-toast'
 import logo from '@/assets/icon.svg'
@@ -80,6 +81,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   )
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  // 知识库全屏独立面板：HomePage 保持挂载，播放/后台任务不中断
+  const [wikiPanelOpen, setWikiPanelOpen] = useState(false)
+  const [wikiPanelCourse, setWikiPanelCourse] = useState<string | undefined>(undefined)
   const [menuPos, setMenuPos] = useState<{ left: number; bottom: number } | null>(null)
   const userMenuBtnRef = useRef<HTMLButtonElement>(null)
   const userMenuRef = useRef<HTMLDivElement>(null)
@@ -118,6 +122,17 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
       document.removeEventListener('keydown', onKey)
     }
   }, [userMenuOpen])
+
+  // 章节 Wiki 页签的「全屏」按钮改为派发打开独立面板（携带当前课程名）
+  useEffect(() => {
+    const onOpenWiki = (e: Event) => {
+      const detail = (e as CustomEvent<{ courseName?: string }>).detail
+      setWikiPanelCourse(detail?.courseName)
+      setWikiPanelOpen(true)
+    }
+    window.addEventListener('bilinote-open-wiki-panel', onOpenWiki)
+    return () => window.removeEventListener('bilinote-open-wiki-panel', onOpenWiki)
+  }, [])
 
   // 逐字段订阅：整店订阅会让任意课程状态（暂存/绑定/排序）变化都重渲染整个导航，
   // 是左侧操作卡顿的根因之一。
@@ -815,6 +830,35 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             </div>
           ) : null}
 
+          {/* 知识库：全屏独立面板入口（与任务中心/消息中心同 z-50 覆盖层 precedent） */}
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleNavItemClick('wiki', () => {
+                      setWikiPanelCourse(undefined)
+                      setWikiPanelOpen(true)
+                    })
+                  }
+                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                    wikiPanelOpen
+                      ? 'bg-primary-light text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  {wikiPanelOpen && (
+                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
+                  )}
+                  <BookOpen className="h-[18px] w-[18px] shrink-0" />
+                  <span className={navCollapsed ? 'hidden' : ''}>知识库</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">知识库独立面板（全屏，不中断视频播放）</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+
         </div>
 
         {/* 底部：任务中心（唯一任务入口，含原本地批量队列） + 用户菜单（消息中心/系统设置） + 退出 */}
@@ -1005,6 +1049,13 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {Preview}
       </main>
+
+      {/* 知识库全屏独立面板：由侧边栏「知识库」或章节页签全屏按钮唤起 */}
+      <WikiKnowledgePanel
+        open={wikiPanelOpen}
+        initialCourse={wikiPanelCourse}
+        onClose={() => setWikiPanelOpen(false)}
+      />
 
       {/* 消息中心右抽屉：由底部用户菜单唤起 */}
       <NotificationCenterPanel open={notifOpen} onClose={() => setNotifOpen(false)} />

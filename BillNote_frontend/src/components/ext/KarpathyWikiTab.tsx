@@ -56,6 +56,14 @@ interface KarpathyWikiTabProps {
   transcript?: Transcript
   isFull?: boolean
   onToggleFull?: () => void
+  /**
+   * companion（默认）= 章节内伴随阅读：只保留目录/正文/双链/搜索/随视频跟随，
+   * 上传课件/台账/看板/巡检/导出/schema 编辑/raw 删除等管理 UI 一律隐藏；
+   * manage = 顶部「知识库」独立面板：全能力（isAdmin 门控不变）。
+   */
+  mode?: 'companion' | 'manage'
+  /** overview 加载后回传 wiki_scope（course/global），供独立面板显示全局库徽章 */
+  onScopeChange?: (scope: string) => void
 }
 
 type ActiveView =
@@ -303,9 +311,13 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
   transcript,
   isFull = false,
   onToggleFull,
+  mode = 'companion',
+  onScopeChange,
 }) => {
   const courseQs = `course=${encodeURIComponent(courseName)}`
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
+  // 管理 UI（摄入/维护/导出/台账/看板/schema 编辑/raw 删除）仅 manage 模式挂载
+  const isManage = mode === 'manage'
   const autoIngestToWiki = useCourseStore(state => state.autoIngestToWiki)
   const setAutoIngestToWiki = useCourseStore(state => state.setAutoIngestToWiki)
   const courses = useCourseStore(state => state.courses)
@@ -622,6 +634,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
       const r = await res.json()
       if (!res.ok) return null
       setOverview(r)
+      onScopeChange?.(r.wiki_scope || 'course')
       return r
     } catch {
       return null
@@ -1336,19 +1349,21 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 <span className="truncate">演进日志 (log.md)</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => loadSchema()}
-                title="课程编排规范：每次摄入/合并/问答/巡检都会注入大模型系统提示词"
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
-                  activeView.kind === 'schema'
-                    ? 'bg-violet-100 font-semibold text-violet-800'
-                    : 'text-slate-700 hover:bg-slate-200/70'
-                }`}
-              >
-                <Settings2 className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                <span className="truncate">编排规范 (schema)</span>
-              </button>
+              {isManage && (
+                <button
+                  type="button"
+                  onClick={() => loadSchema()}
+                  title="课程编排规范：每次摄入/合并/问答/巡检都会注入大模型系统提示词"
+                  className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                    activeView.kind === 'schema'
+                      ? 'bg-violet-100 font-semibold text-violet-800'
+                      : 'text-slate-700 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <Settings2 className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                  <span className="truncate">编排规范 (schema)</span>
+                </button>
+              )}
             </div>
 
             <div className="mb-2">
@@ -1476,7 +1491,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                             <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
                             <span className="truncate">{name}</span>
                           </button>
-                          {isAdmin && (
+                          {isAdmin && isManage && (
                             <button
                               type="button"
                               onClick={() => handleDeleteRawFile(name)}
@@ -1565,7 +1580,20 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               <HelpCircle className="h-3.5 w-3.5" />
             </button>
 
-            {onToggleFull && (
+            {mode === 'companion' ? (
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('bilinote-open-wiki-panel', { detail: { courseName } }),
+                  )
+                }
+                title="打开知识库独立面板（全屏，不中断视频播放）"
+                className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            ) : onToggleFull ? (
               <button
                 type="button"
                 onClick={onToggleFull}
@@ -1574,7 +1602,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               >
                 {isFull ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -1609,33 +1637,37 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <span>演进日志</span>
           </button>
 
-          <button
-            type="button"
-            onClick={toggleLedger}
-            title="查看每份课件与视频笔记的摄入结果（成功 / 失败 / 未摄入），失败可定位原因"
-            className={`flex items-center gap-1 rounded px-2 py-1 ${
-              showLedger
-                ? 'bg-violet-100 font-semibold text-violet-800'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <ClipboardList className="h-3.5 w-3.5" />
-            <span>摄入台账</span>
-          </button>
+          {isManage && (
+            <>
+              <button
+                type="button"
+                onClick={toggleLedger}
+                title="查看每份课件与视频笔记的摄入结果（成功 / 失败 / 未摄入），失败可定位原因"
+                className={`flex items-center gap-1 rounded px-2 py-1 ${
+                  showLedger
+                    ? 'bg-violet-100 font-semibold text-violet-800'
+                    : 'text-slate-600 hover:bg-slate-200/70'
+                }`}
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+                <span>摄入台账</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowBoard(true)}
-            title="一屏查看视频（章节）与课件（PDF）的 N:M 绑定全貌与摄入状态，孤立/失败节点一目了然"
-            className={`flex items-center gap-1 rounded px-2 py-1 ${
-              showBoard
-                ? 'bg-violet-100 font-semibold text-violet-800'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <Network className="h-3.5 w-3.5" />
-            <span>关联看板</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowBoard(true)}
+                title="一屏查看视频（章节）与课件（PDF）的 N:M 绑定全貌与摄入状态，孤立/失败节点一目了然"
+                className={`flex items-center gap-1 rounded px-2 py-1 ${
+                  showBoard
+                    ? 'bg-violet-100 font-semibold text-violet-800'
+                    : 'text-slate-600 hover:bg-slate-200/70'
+                }`}
+              >
+                <Network className="h-3.5 w-3.5" />
+                <span>关联看板</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1646,7 +1678,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
 
-          {isAdmin && (
+          {isAdmin && isManage && (
             <>
               <span className="ml-auto mr-0.5 h-4 w-px bg-slate-200" />
 
@@ -1976,6 +2008,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {isAdmin &&
+                      isManage &&
                       job.stage !== 'done' &&
                       job.stage !== 'failed' &&
                       job.stage !== 'cancelled' && (
@@ -2013,7 +2046,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                           </button>
                         </>
                       )}
-                    {isAdmin && job.stage === 'failed' && (
+                    {isAdmin && isManage && job.stage === 'failed' && (
                       <button
                         type="button"
                         onClick={() => handleRetryJob(job)}
@@ -2314,7 +2347,7 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                   </article>
 
                   {/* 矛盾记录页：管理员人工裁定面板（record 留档 / resolve 删页清引用） */}
-                  {isAdmin && activeView.kind === 'page' && activeView.slug.startsWith('contradictions/') && (
+                  {isAdmin && isManage && activeView.kind === 'page' && activeView.slug.startsWith('contradictions/') && (
                     <ContradictionResolvePanel
                       courseName={courseName}
                       pageRel={activeView.slug}
@@ -2365,8 +2398,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
         )}
       </div>
 
-      {/* 视频 ↔ 课件 N:M 关联看板（只读查看 + 定位，全员可用） */}
-      {showBoard && (
+      {/* 视频 ↔ 课件 N:M 关联看板（仅 manage 模式挂载，避免章节页签与独立面板双处状态） */}
+      {showBoard && isManage && (
         <CourseBindingBoard
           courseName={courseName}
           onClose={() => setShowBoard(false)}

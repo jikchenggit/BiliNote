@@ -1,0 +1,110 @@
+import React, { useEffect, useState } from 'react'
+import { BookOpen, Globe, X } from 'lucide-react'
+import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
+import { useCourseStore } from '@/store/courseStore'
+
+interface WikiKnowledgePanelProps {
+  open: boolean
+  onClose: () => void
+  /** 打开时希望聚焦的课程名（来自章节页签「全屏」按钮派发）；缺省用当前激活课程 */
+  initialCourse?: string
+}
+
+/**
+ * 顶部导航「知识库」全屏独立面板。
+ *
+ * 与消息中心/任务中心同一 z-50 覆盖层 precedent：HomePage 保持挂载，
+ * 视频播放与后台任务不中断；内核复用 KarpathyWikiTab 的 manage 全能力模式。
+ * 服务器 wiki_scope=global 时显示「全局知识库」徽章并锁定课程切换（服务端忽略 course）。
+ */
+export const WikiKnowledgePanel: React.FC<WikiKnowledgePanelProps> = ({
+  open,
+  onClose,
+  initialCourse,
+}) => {
+  const courses = useCourseStore(state => state.courses)
+  const activeCourseId = useCourseStore(state => state.activeCourseId)
+  const [courseName, setCourseName] = useState('KCSM')
+  const [scope, setScope] = useState('course')
+
+  // 每次打开时重置聚焦课程：优先事件携带的课程，其次当前激活课程
+  useEffect(() => {
+    if (!open) return
+    const active = courses.find(c => c.id === activeCourseId)?.name
+    setCourseName(initialCourse || active || courses[0]?.name || 'KCSM')
+    setScope('course')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialCourse])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  const isGlobal = scope === 'global'
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-white">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4">
+        <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+          <BookOpen className="h-4 w-4 text-violet-600" />
+          知识库
+        </span>
+
+        {isGlobal ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-medium text-violet-700">
+            <Globe className="h-3 w-3" />
+            全局知识库 · 全课程共享
+          </span>
+        ) : (
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+            课程
+            <select
+              value={courseName}
+              onChange={e => setCourseName(e.target.value)}
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20"
+            >
+              {courses.map(c => (
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+              {!courses.some(c => c.name === courseName) && (
+                <option value={courseName}>{courseName}</option>
+              )}
+            </select>
+          </label>
+        )}
+
+        <span className="hidden text-[11px] text-slate-400 sm:inline">
+          全屏独立面板 · 不中断视频播放与后台任务
+        </span>
+
+        <button
+          type="button"
+          onClick={onClose}
+          title="关闭知识库面板（Esc）"
+          className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <KarpathyWikiTab
+          key={courseName}
+          courseName={courseName}
+          mode="manage"
+          isFull
+          onScopeChange={setScope}
+        />
+      </div>
+    </div>
+  )
+}
