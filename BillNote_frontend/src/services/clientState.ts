@@ -5,8 +5,8 @@ import request from '@/utils/request'
 // 笔记正文/转写不在 payload 内（服务器 note_results 权威，task_status 按需回源）。
 
 export interface ClientStateSnapshot {
-  course?: Record<string, any>
-  tasks?: Record<string, any>[]
+  course?: Record<string, unknown>
+  tasks?: Record<string, unknown>[]
   currentTaskId?: string | null
 }
 
@@ -31,10 +31,10 @@ export const pushClientState = (
   )
 
 // 409 时后端 HTTPException.detail = {state, updated_at}；request 拦截器 reject 该 body
-export const extractConflict = (e: any): ClientStateConflict | null => {
-  const d = e?.detail
+export const extractConflict = (e: unknown): ClientStateConflict | null => {
+  const d = (e as { detail?: ClientStateConflict } | null)?.detail
   if (d && typeof d === 'object' && d.state && typeof d.updated_at === 'string') {
-    return d as ClientStateConflict
+    return d
   }
   return null
 }

@@ -36,7 +36,7 @@ function buildPayload(): ClientStateSnapshot {
       id: task.id,
       status: task.status,
       createdAt: task.createdAt,
-      platform: (task as any).platform,
+      platform: (task as { platform?: string }).platform,
       audioMeta: task.audioMeta,
       formData: task.formData,
       queueClearedAt: task.queueClearedAt,

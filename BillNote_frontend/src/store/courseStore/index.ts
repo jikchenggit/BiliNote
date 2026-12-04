@@ -576,7 +576,7 @@ export const useCourseStore = create<CourseState>()(
             ? snapshot.courses
             : [DEFAULT_COURSE]
         const nextActive =
-          snapshot.activeCourseId && nextCourses.some(c => c.id === snapshot.activeCourseId)
+          snapshot.activeCourseId && nextCourses.some((c: any) => c.id === snapshot.activeCourseId)
             ? snapshot.activeCourseId
             : nextCourses[0].id
         set({
