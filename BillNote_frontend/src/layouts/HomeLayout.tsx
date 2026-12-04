@@ -909,9 +909,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
         {/* 底部：任务中心（唯一任务入口，含原本地批量队列） + 用户菜单（消息中心/系统设置） + 退出 */}
         <div className={`mt-2 flex flex-col gap-1 border-t border-border pt-2 ${navCollapsed ? 'w-full items-center px-0' : 'px-2.5'}`}>
-          <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
-            <BackgroundTaskCenterButton collapsed={navCollapsed} />
-          </div>
+          {/* 任务中心仅管理员可见：学员不渲染入口与面板（含其轮询/通知） */}
+          {isAdmin && (
+            <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
+              <BackgroundTaskCenterButton collapsed={navCollapsed} />
+            </div>
+          )}
           <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
             <button
               ref={userMenuBtnRef}

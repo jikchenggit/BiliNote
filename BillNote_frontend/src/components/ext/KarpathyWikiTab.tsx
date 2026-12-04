@@ -2010,8 +2010,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
           </div>
         )}
 
-        {/* 自动摄入进度任务条（仅显示未隐藏的任务，完成后 6 秒自动消失，也可手动关闭） */}
-        {visibleJobs.length > 0 && (
+        {/* 自动摄入进度任务条（仅管理员；仅显示未隐藏的任务，完成后 6 秒自动消失，也可手动关闭） */}
+        {isAdmin && visibleJobs.length > 0 && (
           <div className="space-y-1.5 border-b border-slate-200 bg-slate-50/90 px-3 py-2 text-xs">
             {visibleJobs.map(job => (
               <div

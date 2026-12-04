@@ -1559,6 +1559,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     打开来源词条 [[{selected.sourcePage}]]
                   </button>
                 )}
+                {/* 任务中心仅管理员：学员不展示跳转按钮（避免死按钮） */}
+                {isAdmin && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1587,6 +1589,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                   <Activity className="h-3 w-3" />
                   在任务中心查看 / 重试
                 </button>
+                )}
               </div>
             </div>
           )}

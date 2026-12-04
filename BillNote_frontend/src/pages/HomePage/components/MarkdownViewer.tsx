@@ -550,8 +550,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       const singleInfo = videoStageInfo(taskStatus)
       return (
         <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
-          {/* 多任务不再内嵌列表：计数横幅 + 任务中心单入口（全部进度在面板内观察） */}
-          {activeTasks.length > 1 && (
+          {/* 多任务不再内嵌列表：计数横幅 + 任务中心单入口（全部进度在面板内观察；学员无任务中心） */}
+          {isAdmin && activeTasks.length > 1 && (
             <div className="flex w-full max-w-md items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary-light/70 px-3 py-2 text-xs text-primary">
               <span className="flex min-w-0 items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -682,7 +682,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         }}
       />
 
-      {activeTasks.length > 0 && (
+      {isAdmin && activeTasks.length > 0 && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-primary/20 bg-primary-light/70 px-4 py-1.5 text-xs text-primary">
           <div className="flex min-w-0 items-center gap-2">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />

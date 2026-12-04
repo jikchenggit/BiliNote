@@ -13,6 +13,7 @@ import {
   type NotificationItem,
   type NotificationKind,
 } from '@/store/notificationStore'
+import { useAuthStore } from '@/store/authStore'
 
 type FilterTab = 'all' | NotificationKind | 'archive'
 
@@ -57,10 +58,13 @@ export const NotificationCenterPanel: React.FC<{ open: boolean; onClose: () => v
     }
     if (item.taskId) {
       // 凡有目标任务的消息一律跳任务中心定位高亮（成功/失败同口径）；
-      // 看章节诉求由任务中心行内「查看笔记」按钮承担
-      window.dispatchEvent(
-        new CustomEvent('bilinote-open-task-center', { detail: { taskId: item.taskId } }),
-      )
+      // 看章节诉求由任务中心行内「查看笔记」按钮承担；
+      // 学员无任务中心，仅已读关闭不跳转
+      if (useAuthStore.getState().user?.role === 'admin') {
+        window.dispatchEvent(
+          new CustomEvent('bilinote-open-task-center', { detail: { taskId: item.taskId } }),
+        )
+      }
       onClose()
     }
   }
