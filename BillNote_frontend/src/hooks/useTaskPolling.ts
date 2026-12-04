@@ -210,7 +210,7 @@ export const useTaskPolling = (interval = 3000) => {
             {
               taskId: t.id,
               title,
-              markdown: (t.markdown || '').trim(),
+              markdown: typeof t.markdown === 'string' ? t.markdown.trim() : '',
               courseName: courseNameOf(t),
               providerId: t.formData?.provider_id,
               modelName: t.formData?.model_name,
