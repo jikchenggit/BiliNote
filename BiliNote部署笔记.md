@@ -9,7 +9,7 @@ tags:
   - 项目/BiliNote
 version: v3.0.0
 repo: https://github.com/jikchenggit/BiliNote
-date: 2026-12-01
+date: 2026-12-04
 status: ready
 ---
 
@@ -17,9 +17,9 @@ status: ready
 
 > [!abstract] 项目简介
 > **BiliNote**（当前增强版 `v3.0.0`）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，集成：
-> - **课程 → 章节工作台**：左侧导航直接嵌套一级课程目录、分离上传暂存与一键「生成课程」、全高 1080p 视频播放与 **AI 字幕自动纠偏（WebVTT）**、暂停框选视觉问答 (VLM)、全屏右上角悬浮跟随思维导图、**N:M 视频-课件多对多绑定**（HTTP 206 流式秒开 PDF）。
-> - **自演进 Obsidian 风格 LLM Wiki**：按课程隔离知识库（零嵌入 BM25F + PPR），支持课件暂存/批量摄入、视频笔记自动入库、随视频进度自动打开对应 `[[双链]]` 词条、0-Token Lint 巡检与一键导出 Obsidian `.zip`。
-> - **运维与数据闭环**：全局后台任务进度中心、知识库清理/导出/导入、3 档范围（`config` / `courses` / `all`）应用备份/还原/系统初始化、以及 Linux 一键源码部署与 systemd 运维脚本。
+> - **课程 → 章节工作台**：左侧导航直接嵌套一级课程目录、分离上传暂存与一键「生成课程」、全高 1080p 视频播放、暂停框选视觉问答 (VLM)、全屏右上角悬浮跟随思维导图、**N:M 视频-课件多对多绑定**（HTTP 206 流式秒开 PDF）、**独立画布关联看板**（搜索定位 / 状态过滤 / 拖拽绑定与解绑 / 视频与课件替换）。
+> - **自演进 Obsidian 风格 LLM Wiki**：按课程隔离或**全局共享**知识库（零嵌入 BM25F + PPR），PDF 课件优先经 **MinerU（在线 / 本地双模式）**转 Markdown、课件暂存/批量摄入、视频笔记自动入库、随视频进度自动打开对应 `[[双链]]` 词条、后台 job 化 Lint 巡检、矛盾人工裁定与一键导出 Obsidian `.zip`。
+> - **运维与数据闭环**：全局后台任务进度中心（视频 / Wiki / 知识库 / 备份统一聚合）、消息中心（已读归档）、**视频与课件替换**（`replace-video` / `replace-pdf` 两段式预览确认 / `replace-pdf-asset` 资产级 N:M 绑定整体迁移）、知识库清理/导出/导入、3 档范围（`config` / `courses` / `all`）应用备份/还原/系统初始化、以及 Linux 一键源码部署与 systemd 运维脚本。
 > - **多模型角色分工 & 角色鉴权**：内置 OpenAI / DeepSeek / Qwen / Claude / Gemini / Groq / Ollama / **MiniMax Token Plan**，支持按 VLM / Wiki 编译 / Wiki 对话分别指定模型；提供**管理者与学员分离邮箱鉴权**、批量辅助注册、学员评论与 AI 诊断分析。
 > - 完整需求与架构规格：[PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md)
 > - 源码仓库：[jikchenggit/BiliNote（master 分支）](https://github.com/jikchenggit/BiliNote/tree/refs/heads/master)（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）
@@ -444,6 +444,20 @@ sudo nginx -t && sudo systemctl reload nginx
 | `HF_ENDPOINT` | `https://hf-mirror.com` | 运行时 | HuggingFace 模型下载源，默认走国内镜像；可改为 `https://huggingface.co` |
 | `FFMPEG_BIN_PATH` | 空 | 运行时 | Docker 已内置留空即可；源码部署若未配 PATH 可填绝对路径 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | 空 | 运行时 | 代理兜底配置（容器访问宿主机代理可用 `http://host.docker.internal:7890`） |
+| `NOTE_OUTPUT_DIR` | `note_results` | 运行时 | 笔记 / 转写缓存与视频任务断点（`{task_id}.meta.json`）目录 |
+| `OUT_DIR` | `./static/screenshots` | 运行时 | 截图输出目录 |
+| `DATA_DIR` | `data` | 运行时 | 数据目录（`.env.example` 中的生产环境配置项） |
+| `DATABASE_URL` | `sqlite:///bili_note.db` | 运行时 | SQLite 数据库路径（相对 `backend/` 工作目录） |
+| `UPLOADS_DIR` | `uploads` | 运行时 | 本地视频上传目录（存储配置 `uploads_dir` 的环境变量兜底） |
+| `WIKI_STORE_DIR` | `./data/wiki_store` | 运行时 | Wiki 知识库根目录（存储配置 `wiki_store_dir` 的环境变量兜底；Compose 固定挂 `/app/data/wiki_store`） |
+| `ADMIN_EMAIL` | `admin@bilinote.local` | 首次启动 | 内置管理员账号邮箱（数据库尚无管理员时自动创建） |
+| `ADMIN_PASSWORD` | 随机生成 | 首次启动 | 管理员初始密码；未设置时随机生成并打印在后端启动日志（仅一次） |
+| `AUTH_SECRET` | 自动生成 | 运行时 | JWT 签名密钥；未设置时自动生成并持久化到数据库旁 `auth_secret.key`（权限 0600），换密钥 = 全员重新登录 |
+| `TOKEN_EXPIRE_HOURS` | `168` | 运行时 | 登录 token 有效期（小时，默认 7 天） |
+| `MINERU_POLL_TIMEOUT` | `1800` | 运行时 | MinerU 在线 PDF 解析轮询超时（秒） |
+| `BILINOTE_SHUTDOWN_GRACE_SECONDS` | `3` | 运行时 | 优雅停机看门狗：断点落盘后等待该秒数强制结束进程，保证 Ctrl-C / `docker stop` 不卡住 |
+| `BILINOTE_DISABLE_AUTO_RECOVERY` | 未设置 | 启动时 | 置 `1` 关闭启动断点自动续跑（仅排查恢复逻辑时使用） |
+| `BILINOTE_LOG_DIR` | 默认日志目录 | 运行时 | 覆盖后端日志目录（跑测试时隔离生产 `app.log`） |
 
 > [!warning] 两类重要提醒
 > 1. **LLM API Key 不要写在 `.env` 里**：部署完成后在前端「设置 → 模型供应商」统一录入并持久化到 SQLite（笔记生成、AI 问答、视频框选视觉问答与演进 Wiki 共用同一套模型供应商配置）。
@@ -462,6 +476,8 @@ sudo nginx -t && sudo systemctl reload nginx
 - [ ] **配置存储目录与多模型分工**：进入 **「设置 → 存储与模型分工」**，核对视频/笔记/Wiki/截图存储路径，并按需为 **VLM 视频框选问答**、**Wiki 课件编译**、**Wiki 课程对话** 分别指定最合适的模型
 - [ ] **确认转写引擎**：进入 **「设置 → 音频转写配置」**（无 GPU 推荐 `fast-whisper (tiny)` 或在线 `bcut` / `groq`；有 NVIDIA GPU 可切 `medium` / `large-v3`）
 - [ ] **（可选）开通学员账号**：在 **「设置 → 学员与权限管理」** 批量导入学员邮箱（或让学员在登录页自行注册普通学员账号；学员端仅可见学习视图，无后台管理与删课权限）
+- [ ] **（可选）启用 MinerU PDF 转换**：在 **「设置 → 存储与模型分工」** 打开 MinerU 开关并填入 API Token（在线模式默认 `https://mineru.net/api/v4`；本地自建模式默认 `http://127.0.0.1:8080`），解析版本可选 `vlm` / `pipeline`；未启用时 PDF 回退 pypdf 纯文本抽取，转换失败显式报错可重试，结果按内容哈希缓存于 `{wiki_store}/pdf_cache/`
+- [ ] **（可选）选择 Wiki 知识库范围**：在 **「设置 → 存储与模型分工」** 把 `wiki_scope` 设为 `course`（按课程隔离，默认）或 `global`（全局共享根库）；切到 global 后可执行「合并存量课程库」把 `courses/*` 旧库单向合并进根库（只移动不删除，需无在途摄入任务）
 - [ ] **（可选）配置代理与 Cookie**：进入 **「设置 → 下载配置」** 配置全局代理（访问 YouTube / 海外模型接口）或同步 B 站 Cookie
 - [ ] 拖入 1~2 个本地视频到目标「归属课程组」，确认转写、笔记生成、自动入库 Wiki 与思维导图跟随全流程畅通
 
@@ -476,12 +492,16 @@ sudo nginx -t && sudo systemctl reload nginx
 | 笔记视频截图 | `bilinote-static` → `/app/backend/static` | `./backend/static/screenshots/` |
 | Whisper 模型缓存 | `bilinote-models` → `/app/backend/models` | `./backend/models/` |
 | 上传的本地视频 | 容器内 `/app/backend/uploads` | `./backend/uploads/` |
-| 自演进 Wiki 知识库（按课程隔离 `raw/`、`wiki/`） | `bilinote-data` → `/app/backend/data/wiki_store` | `./data/wiki_store/` → `/app/data/wiki_store` |
+| 笔记缓存与视频任务断点（`{task_id}.meta.json` / `.status.json`） | 容器内 `/app/backend/note_results` | `./backend/note_results/` |
+| 登录签名密钥（未设 `AUTH_SECRET` 时自动生成） | 数据库旁 `auth_secret.key`（0600） | `./backend/auth_secret.key` |
+| MinerU / 模型分工 / 存储等运行时 JSON 配置 | `bilinote-config` → `/app/backend/config`（含 `mineru.json`、`ai_roles.json`、`storage.json`） | `./backend/config/*.json` |
+| 自演进 Wiki 知识库（`course` 模式按课程隔离 / `global` 模式统一根库，含 `raw/`、`wiki/`） | `bilinote-data` → `/app/backend/data/wiki_store` | `./data/wiki_store/` → `/app/data/wiki_store` |
+| Wiki 摄入队列 / MinerU 缓存 / 合并改名映射 | 同上知识库目录内 `_ingest_queue.json`、`pdf_cache/`、`_merge_rename_map.json` | `./data/wiki_store/` 内同名文件 |
 | 应用备份存档（`.zip`） | `bilinote-data` → `/app/backend/data/backups` | `./backend/data/backups/` |
 
 > [!tip] Web 端可视化备份、还原与清理（推荐）
 > 管理员可直接在 **「设置 → 存储位置」** 中操作，所有长耗时任务均会实时汇报至左侧边栏的 **后台任务进度中心**：
-> - **知识库管理**：支持清空当前课程 Wiki（可选是否清空 `raw/`）、一键清空整个知识库（同步清理磁盘文件）、导出/导入知识库 `.zip`；
+> - **知识库管理**：支持清空当前课程 Wiki（可选是否清空 `raw/`）、一键清空整个知识库（同步清理磁盘文件）、导出/导入知识库 `.zip`；**`global` 全局共享模式下单课程清空会被拒绝（400）**，请改用全量清理；
 > - **应用备份 / 还原 / 系统初始化**：支持按 **仅配置数据 (`config`)**、**仅课程数据 (`courses`)** 或 **全部 (`all`)** 三档范围一键打包备份、上传还原（含前端课程/章节/绑定状态自动回填）或出厂初始化。
 
 **彻底重置（Compose 命令行模式）：**
@@ -535,6 +555,15 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 > 3. 执行 `docker-compose -f docker-compose.gpu.yml logs backend` 检查是否有 CUDA / cuDNN 相关报错（后端已内置 `ctranslate2.get_cuda_device_count() > 0` 兜底检测，即使未装可选 `torch` 也可识别显卡）；
 > 4. 确认前端「音频转写配置」中选择的是 **Faster Whisper（本地）**。
 
-> [!faq]- 6. 升级或拉取新代码后，新增接口（如 MiniMax 供应商 / 暂停任务）未生效
-> 后端默认以非热重载模式（`reload=False`）运行，更新后端代码后务必重启后端服务（systemd 执行 `sudo systemctl restart bilinote-backend`，Compose 执行 `docker-compose restart backend`）；首次重启会自动向已有 SQLite 增量补齐新增的内置模型供应商（如 `MiniMax Token Plan`），不会覆盖已有 Key。
+> [!faq]- 6. 升级或拉取新代码后，新增接口（如 MiniMax 供应商 / 暂停任务 / 替换课件）未生效
+> 后端默认以非热重载模式（`reload=False`）运行，**任何后端代码改动都必须重启后端服务才生效**（systemd 执行 `sudo systemctl restart bilinote-backend`，Compose 执行 `docker-compose restart backend`；若改了依赖还需先 `uv sync` / 重新 build）；首次重启会自动向已有 SQLite 增量补齐新增的内置模型供应商（如 `MiniMax Token Plan`），不会覆盖已有 Key。前端若以 `pnpm dev` 运行则 pull 后热更新即生效；生产静态托管需重新 `pnpm build` 并拷贝 `dist/`（`bilinote-ctl.sh update` 已一键包含）。
+
+> [!faq]- 7. 解绑后的视频-课件关联又被自动配对「复活」？
+> 已修复：手动解绑会写入「解绑墓碑」（前端 `courseStore.pdfUnbindTombstones`），自动配对只作用于「未绑定且无墓碑」的章节；同时模糊匹配已收紧为「主干相同 / 去版本号主干相同 / 归一化全等 / 归一化前缀包含且短侧 ≥ 6 字符」四级规则，不再任意子串互含，避免跨单元错绑。若确需重新自动关联，先在看板手动拖拽绑定即可。
+
+> [!faq]- 8. 替换视频 / 课件时上传了与原文件内容相同的文件？
+> 替换接口（`/api/chapter/replace-video`、`/api/chapter/replace-pdf`、`/api/chapter/replace-pdf-asset`）会先比对上传内容 sha256 与原文件，相同直接返回 `skipped: true` 并提示，不产生任务、不动绑定；global 模式下同名课件上传同样先比哈希——相同幂等跳过，不同自动改名 `{stem}__{课程slug}{suffix}` 避免跨课程覆盖。
+
+> [!faq]- 9. 设置页「重启服务」后如何确认重启完成？中断的任务会丢吗？
+> 后端每次进程启动生成新的 `boot_id`，`GET /api/sys_health` 回传；前端轮询到 `boot_id` **发生变化**才算重启完成（旧进程退出前仍会应答 200，只看状态码会误判）。重启前会先同步落盘断点：视频任务断点在 `NOTE_OUTPUT_DIR/{task_id}.meta.json`，Wiki 摄入队列在 `{WIKI_STORE_DIR}/_ingest_queue.json`，启动时自动续跑；失败任务保留记录可在任务中心按原参数重试。
 

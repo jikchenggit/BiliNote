@@ -2,14 +2,14 @@
 
 ## 架构约束
 - **统一模型配置与角色分工**：所有 AI 能力（VLM 框选问答、Wiki 编译、Wiki 对话、评论诊断分析）必须通过数据库供应商配置与 `ai_roles`（`resolve_llm(..., role="vlm"|"compile"|"chat")`）解析模型，禁止引入独立 sidecar `.env` Key（如 `DASHSCOPE_API_KEY`）。
-- **课程问答基于 LLM Wiki**：`ChatPanel.tsx` 使用课程隔离的 Obsidian 风格 LLM Wiki（`/api/ext/wiki/query`），不要切回 ChromaDB ONNX 向量检索（国内环境拉取 AWS S3 模型易卡死）。
+- **课程问答基于 LLM Wiki**：`ChatPanel.tsx` 使用课程隔离（`wiki_scope=global` 时为全局共享根库）的 Obsidian 风格 LLM Wiki（`/api/ext/wiki/query`），不要切回 ChromaDB ONNX 向量检索（国内环境拉取 AWS S3 模型易卡死）。
 - **思维导图粒度**：思维导图仅面向单章节笔记，不新增全局 Wiki 思维导图。
 - **角色鉴权边界**：管理者与学员分离鉴权；新建/上传/删除课程、Wiki 写入/暂停/取消、后台设置、评论 AI 诊断等能力仅限 `role === 'admin'`。
 
 ## LLM Wiki 知识库（对齐 GD4AI/obsidian-llm-wiki）
 - **代码位置**：`backend/app/services/wiki/`（`frontmatter` / `slug` / `terms` / `graph` / `store` / `prompts` / `llm` / `ingest` / `query` / `lint`），路由层 `backend/app/routers/wiki_ext.py` 只做参数解析与鉴权，业务逻辑一律下沉到 service。
 - **零嵌入**：不使用 embedding/向量库；`[[双链]]` 本身就是知识图谱，检索走 BM25F（`terms.py`）+ Monte Carlo PPR（`graph.py`）。
-- **PDF 课件先经 MinerU 转换**（对齐上游 obsidian-llm-wiki）：`parse_courseware` 对 PDF 优先走 MinerU 在线 API（`services/wiki/mineru.py`）转 Markdown 再摄入；启用开关/token/解析版本在设置页「存储与模型分工」配置（`MineruConfigManager` → `config/mineru.json`，已 gitignore，**不进代码/.env/提交历史**）；未启用回退 pypdf；转换失败显式失败可重试，不静默降级；结果按内容哈希缓存 `{store}/pdf_cache/`。
+- **PDF 课件先经 MinerU 转换**（对齐上游 obsidian-llm-wiki）：`parse_courseware` 对 PDF 优先走 MinerU（`services/wiki/mineru.py`）转 Markdown 再摄入；支持**在线 / 本地双模式**（`mode: online|local`，在线默认 `https://mineru.net/api/v4`，本地默认 `http://127.0.0.1:8080`，适配本地 MinerU 4.3+ task-first 协议并 404 回退旧 uploads 流程）；启用开关/token/解析版本（`vlm`|`pipeline`）/模式在设置页「存储与模型分工」配置（`MineruConfigManager` → `config/mineru.json`，已 gitignore，**不进代码/.env/提交历史**）；未启用回退 pypdf；转换失败显式失败可重试，不静默降级；轮询超时默认 1800s（`MINERU_POLL_TIMEOUT` 可调），轮询中注入 on_poll 暂停钩子（进度回调不得覆盖 paused）；结果按内容哈希缓存 `{store}/pdf_cache/`。
 - **推理模型空响应必须显式报错**：MiniMax-M 等推理模型的思考 token 计入 `max_tokens`，预算耗尽时 `finish_reason=length` 且正文为空；`llm.py::_create` 识别后抛 `LlmError`，主抽取调用（`_extract_items`）不设 `default={}`，JSON 解析失败让任务显式失败，不得静默当成「未提取到词条」；抽取/建页/问答的 `max_tokens` 已预留双倍余量（16000）。
 - **Wiki LLM 客户端超时与重试**：`resolve_llm` 的 OpenAI 客户端 `timeout=600`（推理模型大预算单次调用可达数分钟，120s 会频繁超时）；SDK 的 `APITimeoutError`/`APIConnectionError` 无 `status_code` 且非内置 `TimeoutError` 子类，`llm.py::is_retryable` 必须按类名 + 文案（含 `timed out`）识别为可重试，重试由 `LlmGateway` 统一控制（SDK `max_retries=0`）。
 - **目录结构**：原始课件只读存放在 `raw/`；生成内容分目录存放于 `wiki/{entities,concepts,sources,contradictions,pages}`，另有 `wiki/{index.md,log.md,schema/config.md}`。
@@ -34,7 +34,8 @@
 - **global 模式清理/备份边界**：`run_wiki_clear` 单课程清空被拒绝（路由 400 / service ValueError，提示改用全量清理），`clear_all_courses` 不变；知识库导出/还原的 course 分支在 global 模式统一指向根库。
 
 ## AI 对话（右侧面板）
-- **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 3`，支持会话 `pinned` 置顶与时间分组）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 → v3 均使用纯函数迁移）。
+- **存储**：会话与消息存前端 `chatStore`（`bilinote-chat-storage`，`version: 4`，支持会话 `pinned` 置顶与时间分组）；每个章节可有多会话，消息带稳定 `id`（反馈与滚动定位都依赖它）。**改结构必须写 `migrate`**，否则用户历史会丢（v1 → v2 → v3 → v4 均使用纯函数迁移）。
+- **会话级模型与自定义指令（v4）**：会话可选 `systemPrompt` / `providerId` / `modelName`；`ChatPanel` 请求时 `providerId = session.providerId || task.formData.provider_id`，仅当会话同时指定供应商与模型时才传 `model_override: true`（请求级优先于 `ai_roles` chat 角色配置）；`system_prompt` 追加到内置系统提示词之后（空串不追加）；课程对话传 `include_citations: false`（答案不带双链与依据清单）。
 - **渲染**：与 Wiki 页共用 `components/markdown/WikiMarkdown`（H2 紫条、引用紫边、代码深底）；AI 正文字号 13px。
 - **反馈落库**：👍/👎 写 `chat_feedback` 表（`POST/GET/DELETE /api/ext/chat/feedback`），登录即可、不需要管理员；同一用户 + 同一消息 upsert 一条。`rating` 是字符串 `"up"` / `"down"`（pydantic pattern 校验），传数字会 422。
 - **问答只读**：回答不自动回写 Wiki；「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
@@ -42,8 +43,18 @@
 ## 课程编排、任务中心与数据管理约束
 - **N:M 视频-课件绑定**：前端 `courseStore`（`bilinote-course-storage`，`version: 2`）以 `chapterPdfsMap: Record<string, string[]>` 为主数据源并同步维护 `chapterPdfMap` 兼容旧版；支持单节视频绑定多份 PDF 与单份 PDF 批量关联多节视频。
 - **暂存先行工作流**：视频上传（`/api/upload`）与课件上传（`POST /api/ext/wiki/upload-raw`）仅落盘并暂存至课程暂存区，不自动触发生成/摄入；由「生成课程」统一提交视频任务、`POST /api/ext/wiki/ingest-staged` 并建立 N:M 关联。
-- **统一后台任务中心**：`backend/app/services/task_center.py` 与 `GET /api/tasks/center` 统一聚合视频、Wiki、知识库与备份还原任务；所有后台长耗时维护操作均须上报至 `task_center`。
+- **统一后台任务中心**：`backend/app/services/task_center.py` 与 `GET /api/tasks/center`（登录即可）统一聚合视频、Wiki、知识库与备份还原任务；所有后台长耗时维护操作均须上报至 `task_center`。批量视频队列已并入单一任务中心入口；单行 dismiss 仅管理员（服务端 `require_admin_dep` 403 拦截，前端同步按 `isAdmin` 隐藏）；历史任务支持多选清理。
 - **知识库清理与 3 档备份/还原/初始化**：`backend/app/services/backup_service.py` 与 `backend/app/routers/backup.py`（全部 `require_admin_dep`）支持 `config` / `courses` / `all` 三档作用域；所有 ZIP 解压必须做 Zip-Slip 路径校验，清理操作必须真实删除磁盘文件。
+
+## 视频/课件替换与关联看板
+- **替换三端点均在 `routers/chapter_manage.py`（前缀 `/api/chapter`，管理员）**：
+  - `POST /replace-video`（Form `task_id` + File）：上传内容 sha256 与原视频相同 → `{skipped: true, identical: true}`；异内容落盘后 `insert_video_task` 保持原 `task_id` 的 DB 一致性、更新 `display_name`、向已有 `status.json` 追加 `video_replaced_at`（无状态文件不凭空造）；**旧视频文件保留**。
+  - `POST /replace-pdf`（Form `task_id`/`file`/`course`/`provider_id`/`model_name`/`video_context`/`confirm`）：扩展名白名单 `.pptx/.pdf/.md/.txt`；**两段式**——`confirm=false` 返回 dry_run 计划（`new_name`/`old_raw`/`old_source_slugs`/`other_refs`/`will_delete_old_raw`，排除将被 superseded 的旧来源页），`confirm=true` 才执行；执行序 = 在途守卫（非终态或存在 meta → 409）→ 旧 raw 队列 busy（`stage != failed` → 409）→ `resolve_llm` 预验 → `_save_raw_file` → 改绑定 → 建 job（队列 item 携 `replace_cleanup`，同名替换 `force=true`）→ 后台投递；提交失败回滚绑定。
+  - `POST /replace-pdf-asset`（Form `old_filename`/`file`/`course`/`provider_id`/`model_name`）：资产级替换，旧 raw 不存在 404；全部绑定章节过在途守卫；`remap_pdf_filenames({old: saved})` 整体迁移 N:M 绑定，`replace_cleanup.task_id=None`；失败反向 remap 回滚；返回 `migrated_bindings`。
+- **收尾清理不变量（`services/wiki/replace.py::perform_replace_cleanup`）**：`replace_cleanup={old_raw,new_raw,task_id,course}` 随队列落盘，摄入 done 后执行——先把旧来源页标 `superseded`（tags 追加，正文一字不改，`superseded_by` 指向新来源页双链，无新页时退化 raw 名），再复查「DB 绑定（排除自身）+ 非 superseded 来源页 + 摄入队列」全无引用才删旧 raw，否则 `kept_reason` 保留；**绝不触碰 `note_results` 与实体/概念词条正文**。`predict_raw_name` 与 `_save_raw_file` 必须同口径（global 同名先比 sha256，异内容 `{stem}__{课程slug}{suffix}`）。
+- **解绑墓碑与自动配对**：手动解绑写 `courseStore.pdfUnbindTombstones`；`utils/chapterBinding.ts::autoBindCoursePdfs` 只作用于「未绑定且无墓碑」章节（course 固定 `'kcsm'`）；`refreshChapterBindings` 先拉 `GET /wiki/merge-rename-map` 重映射再水合。自动配对 `match_pdf_for_video` 四级规则：主干相同 → 去版本号主干相同 → 归一化（去扩展名/版本号/分隔符/小写）全等 → 归一化**前缀包含且短侧 ≥ 6 字符**（禁任意子串互含）；batch-bind 视频名优先级 `video_names[idx]` > `display_name` > `video_id`，候选 = 前端传入 ∪ raw 实存文件 sorted。
+- **关联看板（`src/components/ext/CourseBindingBoard.tsx`）**：独立全屏画布弹层（z-[60]，压过 Wiki 面板 z-50），入口在左侧导航「知识库」下方；状态过滤 `all|isolated|failed|active|replaced`；搜索 Enter/定位按钮把首个命中节点居中、未命中淡出；`Esc` 清选中，`Delete`/`Backspace`（editMode + isAdmin + 选中连线）直接解绑，输入框/IME 焦点忽略；**容器 `onPointerDown` 对 `closest('button, input, select, a')` 目标直接 return**（指针捕获修复，否则解绑/取消按钮失效）；右侧节点详情面板的「替换视频/替换课件」按钮仅 `isAdmin` 可见，`video_replaced` 徽标标识已替换视频。
+- **知识库面板与章节 Wiki 页签**：导航「知识库」打开全屏独立面板（`WikiKnowledgePanel`，HomePage 保持挂载不中断播放）；`KarpathyWikiTab` 分 `mode: companion`（默认章节伴随，只留目录/正文/双链/搜索/跟随）与 `manage`（管理 UI 仅管理员）；摄入台账/关联看板按钮对学员隐藏。
 
 ## 中断恢复（崩溃 / Ctrl-C / 重启服务）
 - **统一策略：断点落盘 + 启动续跑**。所有长耗时任务在开跑前必须把「重跑所需的全部参数」写盘，进程被 `kill -9` / OOM / Ctrl-C 打断后由启动钩子捞回，不允许只把状态放内存。
@@ -85,7 +96,7 @@
 - **分屏拖动与 PDF 适应宽度**：拖动 `ResizableHandle` 时给左右面板加 `pointer-events-none select-none` 防止 PDF `<iframe>` 吞掉鼠标事件；内嵌 PDF 统一附加 `#view=FitH&navpanes=0` 以自适应宽度。
 - **全屏视频叠加层**：不要使用 `controlsList="nofullscreen"`（Chrome 会显示置灰坏按钮）；改用 CSS 隐藏原生全屏图标并通过容器 `requestFullscreen()` 进入全屏，确保悬浮思维导图正常显示。
 - **设置以弹窗呈现**：`Index.tsx` 保持 `HomePage` 挂载，`/settings/*` 以居中弹窗覆盖显示并提供明确返回键，切换设置不打断底层视频播放与后台队列。
-- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
+- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节 / 知识库 / 关联看板）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
 - **覆盖型浮层必须不透明背景**：叠在阅读区之上的侧栏/浮层（如 `KarpathyWikiTab` 非全屏目录侧栏）用 `bg-muted` / `bg-card` 等实色令牌；`bg-muted/40` 这类半透明色会让底层正文透出形成叠影，除非配套 `backdrop-blur`。
 - **前端「无新增报错」用基线对比**：`pnpm build` 只跑 `vite build`（不含 tsc）；仓库存量 tsc/eslint 错误较多（store/services 层 any/未用变量），验证改动是否引入新错误时用 `git worktree add --detach /tmp/bn_base <父提交>` + 软链 `node_modules`，两边各跑 `pnpm exec tsc -b` 与 `pnpm lint`，去掉行列号归一化后 `comm` 对比错误集合，不要只看绝对数。
 

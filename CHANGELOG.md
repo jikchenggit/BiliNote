@@ -2,6 +2,103 @@
 
 本项目所有重要变更记录于此。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+> 说明：本 fork（jikchenggit/BiliNote）仅在 `master` 分支演进，**未打 git tag**；`2.5.0` / `3.0.0` 版本号与 README 对齐，日期取主线提交落地日。每条变更标注影响范围（前端 / 后端 / 测试 / 部署 / 文档）与对应 commit。
+
+## [3.0.0] - 2026-12-04
+
+主线（2026-12-03 ~ 12-04）：视频/课件替换与资产级绑定迁移、独立画布关联看板、全局共享 Wiki 与 MinerU 双模式、矛盾裁定与会话级模型。
+
+### Added
+
+- **视频/课件替换三端点**（后端/前端，`da01e1c` / `2c593df` / `a66a834`）：`POST /api/chapter/replace-video`（DB 一致性 + 在途守卫，旧视频文件保留）、`POST /api/chapter/replace-pdf`（dry_run 预览 / confirm 执行两段式，旧来源页标 `superseded`，复查「DB 绑定 + 非 superseded 来源页 + 摄入队列」全无引用才删旧 raw）、`POST /api/chapter/replace-pdf-asset`（资产级：N:M 绑定全量迁移 + 旧来源安全清理）；上传内容 sha256 与原文件相同直接返回 `skipped: true`；dry_run 的 `will_delete_old_raw` 排除将被 superseded 的旧来源页（`2c593df`）。
+- **看板替换入口与快捷操作**（前端，`a66a834`）：关联看板右侧节点详情面板「替换视频 / 替换课件」按钮（仅管理员）；`Delete`/`Backspace` 直接解绑选中连线、`Esc` 取消选中；关键词搜索定位（命中居中、未命中淡出）与状态过滤（全部 / 孤立 / 失败 / 进行中 / 已替换）。
+- **关联看板独立画布化与导航入口**（前端，`2d1d6b0` / `98fdbef` / `06c62fb`）：N:M 关联看板独立全屏画布（层叠压过 Wiki 面板），入口迁至左侧导航「知识库」下方并移除 Wiki 工具栏按钮；编辑态拖拽绑定与重复上传三链路幂等跳过（`987ba2f`）。
+- **解绑墓碑与匹配收紧**（前端/后端，`a864baa`）：手动解绑写入 `courseStore.pdfUnbindTombstones`，自动配对只作用于「未绑定且无墓碑」章节；模糊匹配收紧为「主干 / 去版本号 / 归一化全等 / 归一化前缀包含且短侧 ≥ 6 字符」四级规则，修复跨单元错绑与解绑后自动关联「复活」。
+- **全局共享 Wiki 与存量库合并**（后端/前端，`499286a`）：存储开关 `wiki_scope`（`course`|`global`），global 模式全部 wiki 端点指向根库并统一单锁串行；`POST /api/ext/wiki/merge-courses` 单向合并（只移动不删除、幂等可重跑），改名映射 `_merge_rename_map.json` 透出供前端绑定水合重映射；删课件跨课程引用保护（409 + 引用清单，`force=true` 强删）。
+- **MinerU 本地自建双模式**（后端，`fcd8f1b` / `2ac2188`）：`mineru.json` 新增 `mode`（online|local）与 `local_base_url`，适配本地 MinerU 4.3+ task-first 协议并 404 回退旧 uploads 流程。
+- **矛盾人工裁定与 Lint 后台 job**（后端/前端，`8a98c37`）：`POST /api/ext/wiki/contradiction/resolve`（record 留档 / resolve 消解，可选 `page_edits` 同步修正）；`POST /wiki/lint` 返回 `job_id`，按因果序阶段（scan → dedup → phase0~5 → finalize）上报任务中心。
+- **会话级模型与自定义指令**（前端/后端，`309034f` / `08c7a10`）：chatStore v4（会话新增 `systemPrompt` / `providerId` / `modelName`，纯函数 migrate）；`/wiki/query` 支持 `system_prompt` 追加与 `model_override` 显式覆盖 chat 角色配置。
+- **知识库独立面板**（前端，`44b5e7b`）：导航「知识库」全屏独立面板，章节 Wiki 标签页瘦身为 companion 伴随模式（管理 UI 仅管理员）。
+- **任务中心统一入口与历史清理**（前端，`49655e3` / `bfe78d5` / `b6dc9a3`）：批量视频队列并入单一任务中心入口；历史任务多选清理；通知点击始终定位对应任务。
+- **备份删除与服务重启覆盖前后端**（后端/前端，`ed273cf`）：历史备份存档支持删除；「重启服务」覆盖前后端进程，前端就绪以 `boot_id` 变化判定。
+- **终态摄入台账落盘**（后端，`f0d7199`）：重启后成功/失败列表不丢，首次自溯源页补齐。
+- **消息中心失败通知**（前端，`6279530`）：视频生成 / 课件摄入 / 笔记入库失败红色呈现，点击定位任务中心重试。
+- **转写结果统一繁转简**（后端，`49d5d22`）：opencc t2s，存量缓存一次性回源刷新。
+
+### Fixed
+
+- **解绑/取消按钮失效**（前端，`a66a834`）：画布容器指针捕获吞掉按钮点击，`onPointerDown` 对 `button/input/select/a` 目标直接放行。
+- **自动入库对账**（前端，`671b3d8`）：mark-on-success + 在途去重 + 台账对账回填。
+- **任务中心 dismiss 权限**（前端，`fae7097`）：单行忽略按钮仅管理员可见（服务端已 403 拦截）。
+- **学员端权限边界**（前端，`b191baf`）：管理面板对学员隐藏摄入台账 / 关联看板按钮。
+- **MinerU 暂停/取消与超时**（后端，`a935faf` / `612dfb5`）：轮询注入 on_poll 暂停钩子，进度回调不再覆盖 paused；轮询超时 900s → 1800s，可经 `MINERU_POLL_TIMEOUT` 调整。
+- **超长文件名 Errno 36**（后端，`a8acae7`）：矛盾页 / 词条文件名按 UTF-8 字节截断 180。
+- **think 思考块同口径剥离**（后端/前端，`60faa67` / `7e7d443` / `f50b196`）：摄入入口兜底清洗、入库前、断点续跑与浏览器缓存 rehydrate 均剥离，防 think 入 Wiki。
+- **台账归属与定位**（后端/前端，`741c83f` / `acc9de6` / `da884a7`）：match_key 按 slug 同源回配、course key 归一（kcsm vs KCSM）、空白归一。
+- **任务中心排序稳定**（前端，`1653a27` / `eb99e67`）：按状态组排序（进行中 > 排队 > 暂停 > 失败 > 终态），活跃组同权，暂停/继续不再跨组跳动。
+- **九项 UX 修复与状态过滤**（前端，`b177309` / `95f3c69` / `18e2aac`）：模型保存/删除即时刷新、lint 进度刷新回填、摄入/巡检共享阶段步进器、Wiki 面板右抽屉、任务中心状态过滤语义色 pills、去冗余计数徽标。
+- **本地视频去重口径**（后端，`a85b9d9`）：改用原始文件名 `raw_info.file_name`，旧结果 stem 退化兼容。
+- **刷新页面 Errno 5**（后端，`a247fce`）：死 pty 标准流探针重定向 + 裸 print 转 logger。
+- **重启前端环境回放**（后端，`7dec5c9`）：回放原进程环境，避免继承后端 `VITE_*` 指向本机。
+
+### Internal
+
+- **测试隔离**（测试，`91bed9d`）：backup_service 的 StorageConfigManager 进 isolated_env，修复宿主机 `wiki_scope=global` 泄漏进单课程清空守卫测试。
+
+## [2.5.0] - 2026-12-02
+
+主线（2026-11-30 ~ 12-02）：课程工作台、课程级 LLM Wiki、角色鉴权、后台任务中心与中断恢复基础、uv 工程化与 Linux 一键部署。
+
+### Added
+
+- **课程 → 章节工作台**（前端/后端，`40fd5a5` / `b3fc0f6` / `81070c6` / `2b17b44`）：HomeLayout 左侧导航、NoteForm 章节管理、章节课件绑定落库与按文件名自动关联、章节排序权限、自动连播与安全加固。
+- **课程级自演进 Obsidian 风格 LLM Wiki**（前端/后端，`82467d2` / `5212126` / `a53a97e`）：零嵌入 BM25F + PPR 检索、`[[双链]]`、index/log、课件摄入与视频笔记入库、一键导出 Obsidian `.zip`；KarpathyWikiTab 与聊天反馈落库。
+- **VLM 暂停框选视觉问答**（前端/后端，`8212f3f` / `7c2a6eb`）：FrameCropOverlay 框选 + `POST /api/ext/vlm/ask-frame`。
+- **管理者/学员分离鉴权与评论 AI 诊断**（前端/后端，`1baa0e6` / `40fd5a5`）：邮箱登录、学员自助注册、批量辅助注册；鉴权以数据库角色为准。
+- **后台任务中心与通知系统**（前端/后端，`1715af0` / `053f3aa` / `33bf496`）：`GET /api/tasks/center` 统一聚合与存储管理设置；任务中心多选 + 一键暂停/恢复（`7851f77`）、源文件缺失前置校验与一键清理失败（`0fbb812`）。
+- **MinerU 在线 PDF 转换**（后端，`e9d557b`）：PDF 课件经 MinerU 在线 API 转 Markdown 再摄入，推理模型空响应显式报错，结果按内容哈希缓存。
+- **中断恢复与失败真因落盘**（后端，`8f9fd03` / `9401e1e` / `826c695` / `7fcfd6b`）：摄入失败真因随队列落盘并重启回填；重试断点丢失按文件名从 raw/ 重建参数；空转写/空分段显式报错替代 IndexError；失败真因不被通用消息覆盖。
+- **Linux 一键部署脚本**（部署，`fc911a3` / `2b17b44`）：`scripts/deploy-linux.sh`、systemd 单元模板与 `scripts/bilinote-ctl.sh`。
+- **uv 依赖管理与 CI**（部署/测试，`00aea87` / `a6e3ad1` / `526935f`）：后端迁移 uv（`pyproject.toml` + `uv.lock`），GitHub Actions Docker / 桌面端构建工作流与后端单元测试。
+
+### Changed
+
+- **LLM 客户端超时与重试**（后端，`b80b8bc`）：Wiki `resolve_llm` 客户端超时提至 600s，SDK 超时/连接异常纳入可重试判定（重试由 LlmGateway 统一控制）。
+- **并发与队列语义**（后端，`9cc767d` / `a4817a6`）：恢复端点不再抢写「进行中」，暂停等待释放并发名额，修复继续摄入后迟迟不开始。
+- **全站视觉令牌统一**（前端，`8fdfd69` / `5ce0666` / `be45584`）：控件状态 / 进度条加粗 + aria / 窄面板横向裁切修复 / 代码复制局域网剪贴板兜底。
+
+### Removed
+
+- **AI 字幕自动纠偏（WebVTT）实验链路**（后端/前端，`053f3aa`）：删除 `subtitle_service.py` 与相关路由，播放器不再挂载 AI 修复字幕 `<track>`。
+
+### Internal
+
+- **日志目录隔离**（测试，`0dae7a4`）：`BILINOTE_LOG_DIR` 覆盖测试恢复外层 env，保持服务器测试日志隔离。
+- **AGENTS 防坑约定**（文档，`7be0622` / `c5b2379`）：队列 stage/error 落盘、鉴权 DB 角色、taskStore IndexedDB、浮层不透明背景、PS 工具链等。
+
+## [2.4.5] - 2026-08-25
+
+上游 JefferyHcool/BiliNote 发布（本仓库未同步对应 tag）；桌面端 `tauri.conf.json` 版本在 `8fbac5b` 升至 2.4.5。
+
+### Fixed
+
+- **yt-dlp 零重试**（后端，`58ec74f`）：未设 retries 时网络抖动一次任务即失败。
+- **YouTube "Requested format is not available"**（后端，`3e579b1`）：修复笔记生成失败。
+- **Whisper 模型选择**（后端，`e5849ca` / `456ee60`）：尊重显式模型选择、修复选择缓存。
+- **视频链接缺协议头**（前端，`7591166`）：自动补 `https://` 而非直接拒绝。
+- **必剪转写实例复用**（后端，`944985f`）：上传状态残留与并发竞争。
+- **B 站链接规范化**（后端，`b85d7bc`）：含 BV 号的任意链接（稍后再看/收藏夹/追踪参数）。
+- **DeepSeek 模型列表为空 & whisper 下载不走代理**（后端，`bebf2e8`，#417）。
+
+### Security
+
+- **requests 升级 2.32.4**（后端，`f0090f9`）：修复 CVE-2024-47081（GHSA-9hjg-9r4m-mvj7）。
+
+### Internal
+
+- **测试补充**（测试，`a8ae70a` / `9eb0fc8` / `5f51b34`）：Whisper 模型持久化选择、yt-dlp 重试预算、YouTube metadata 可重试运行。
+- **发版准备**（部署，`8fbac5b`）：桌面端版本号注入 2.4.5。
+
 ## [2.4.4] - 2026-06-23
 
 ### Security

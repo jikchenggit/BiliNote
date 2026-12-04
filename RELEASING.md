@@ -2,6 +2,11 @@
 
 本文档面向**发版执行者**，覆盖从 `develop` 切发版到产物上架商店的完整步骤。日常分支与提交规范见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
+> [!info] 本 fork（jikchenggit/BiliNote）当前实态
+> 本仓库目前**只有 `master` 分支，无 `develop`，也未打过任何 git tag**。下文的 `develop → release/X.Y.Z → tag` 流程是上游（JefferyHcool/BiliNote）约定，保留作为未来正式发版的参考。
+> 实际交付节奏：直接提交 master（commitlint 校验 `type(scope): subject`）→ 本地校验 → push → 服务器 `git pull` + **重启后端服务**（后端 `reload=False`，代码改动不重启不生效；前端 `pnpm dev` 热更新即生效，生产静态托管需重新 build，`scripts/bilinote-ctl.sh update` 已一键包含）。
+> 版本号以 README 标题与 CHANGELOG 段维护（当前 `v3.0.0`，对应 master `a864baa`，2026-12-04）；桌面端 `BillNote_frontend/src-tauri/tauri.conf.json` 的版本仍为上游注入的 `2.4.5`，与 Web 端版本号独立。
+
 ---
 
 ## 流程总览
@@ -157,5 +162,8 @@ git checkout -b hotfix/<scope>-<事项>
 
 | Version | Date | Tag |
 |---|---|---|
+| 3.0.0 | 2026-12-04 | 无 tag（本 fork master `a864baa`，见 [CHANGELOG](./CHANGELOG.md)） |
+| 2.5.0 | 2026-12-02 | 无 tag（本 fork master，2026-11-30 ~ 12-02 主线） |
+| 2.4.5 | 2026-08-25 | 本仓库未同步 tag（上游发布，`8fbac5b`） |
 | 2.1.0 | 2026-05-07 | [`v2.1.0`](https://github.com/JefferyHcool/BiliNote/releases/tag/v2.1.0) |
 | 2.0.0 | (上游 web 端 v2.0.0) | [`v2.0.0`](https://github.com/JefferyHcool/BiliNote/releases/tag/v2.0.0) |
