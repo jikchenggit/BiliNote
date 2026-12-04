@@ -26,6 +26,8 @@ import { useTaskStore } from '@/store/taskStore'
 import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 import { restartBackendService } from '@/services/system'
+import TaskStageBar from '@/components/ext/TaskStageBar'
+import { videoStageInfo } from '@/utils/taskProgress'
 import {
   buildPipelineRows,
   isVideoNoteWikiTask,
@@ -172,6 +174,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 title: `课件摄入完成：${t.title}`,
                 detail: t.message || '已完成 Wiki 词条编译与更新',
                 course: t.course,
+                taskId: t.id,
                 dedupeKey: `wiki-done:${t.id}`,
               })
             }
@@ -238,6 +241,69 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     [apiBase],
   )
 
+  // 本机章节标题表：视频任务 id → 章节名，用于匹配「视频笔记-{章节}」入库任务
+  const chapterTitleById = useMemo(
+    () => new Map(localTasks.map(t => [t.id, extractChapterName(t)] as const)),
+    [localTasks],
+  )
+  const courseNameOf = useCallback(
+    (taskId: string) => courses.find(c => c.id === taskCourseMap[taskId])?.name || '',
+    [courses, taskCourseMap],
+  )
+
+  // 本地 taskStore 视频任务并入唯一任务面板：center 未覆盖的任务（含前端
+  // 本地排队态）合成视频行补齐；已打队列清理标记的不复活。终态只保留最近
+  // 3 小时（与原批量队列同口径）。顺序沿用 store（新任务在前），center
+  // 任务保持轮询锁序，两段拼接后进度刷新不跳动。
+  const localExtraTasks = useMemo(() => {
+    const centerIds = new Set(tasks.map(t => t.id))
+    const cutoff = Date.now() - 3 * 60 * 60 * 1000
+    const extras: CenterTaskItem[] = []
+    for (const t of localTasks) {
+      if (centerIds.has(t.id) || t.queueClearedAt) continue
+      // 历史状态字符串含遗留拼写 FAILD，按字符串比较
+      const st = String(t.status).toUpperCase()
+      const terminal = st === 'SUCCESS' || st === 'FAILED' || st === 'FAILD'
+      if (terminal) {
+        const ts = t.createdAt ? new Date(t.createdAt).getTime() : 0
+        if (ts < cutoff) continue
+      }
+      const status: CenterTaskStatus =
+        st === 'SUCCESS'
+          ? 'done'
+          : st === 'FAILED' || st === 'FAILD'
+            ? 'failed'
+            : st === 'PAUSED'
+              ? 'paused'
+              : st === 'PENDING'
+                ? 'queued'
+                : 'running'
+      extras.push({
+        id: t.id,
+        kind: 'video',
+        title: extractChapterName(t) || t.audioMeta?.title || `任务 ${t.id.slice(0, 8)}`,
+        course: courseNameOf(t.id),
+        stage: status === 'failed' ? 'FAILED' : st,
+        status,
+        progress: status === 'failed' ? 100 : videoStageInfo(st).pct,
+        created_at: t.createdAt,
+        updated_at: t.createdAt,
+        extra: { local: true },
+      })
+    }
+    return extras
+  }, [tasks, localTasks, courseNameOf])
+  const mergedTasks = useMemo(() => [...localExtraTasks, ...tasks], [localExtraTasks, tasks])
+  // 徽标合并口径：center 活跃数 + 本地未覆盖的未终态任务（进行中/排队/已暂停）
+  const extraActiveCount = useMemo(
+    () =>
+      localExtraTasks.filter(
+        t => t.status === 'running' || t.status === 'queued' || t.status === 'paused',
+      ).length,
+    [localExtraTasks],
+  )
+  const badgeActiveCount = activeCount + extraActiveCount
+
   // 初始拉取 + 监听全局事件
   useEffect(() => {
     fetchCenterTasks()
@@ -259,46 +325,68 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     const onRefresh = () => {
       fetchCenterTasks()
     }
+    // 旧「批量生成队列」入口事件保留为别名：打开任务中心并切视频页签
+    const onOpenQueue = () => {
+      setFilter('video')
+      setOpen(true)
+      fetchCenterTasks(true)
+    }
     window.addEventListener('bilinote-open-task-center', onOpen)
     window.addEventListener('bilinote-refresh-task-center', onRefresh)
+    window.addEventListener('bilinote-open-queue-panel', onOpenQueue)
     return () => {
       window.removeEventListener('bilinote-open-task-center', onOpen)
       window.removeEventListener('bilinote-refresh-task-center', onRefresh)
+      window.removeEventListener('bilinote-open-queue-panel', onOpenQueue)
     }
   }, [fetchCenterTasks])
 
-  // 有活跃任务或抽屉打开时每 3 秒轮询，空闲时 15 秒轻量检查
+  // 有活跃任务（含本地未覆盖任务）或抽屉打开时每 3 秒轮询，空闲时 15 秒轻量检查
   useEffect(() => {
-    const intervalMs = open || activeCount > 0 ? 3000 : 15000
+    const intervalMs = open || badgeActiveCount > 0 ? 3000 : 15000
     const timer = window.setInterval(() => {
       fetchCenterTasks()
     }, intervalMs)
     return () => window.clearInterval(timer)
-  }, [open, activeCount, fetchCenterTasks])
+  }, [open, badgeActiveCount, fetchCenterTasks])
 
   const filteredTasks = useMemo(() => {
-    if (filter === 'all') return tasks
+    if (filter === 'all') return mergedTasks
     if (filter === 'backup') {
-      return tasks.filter(t => t.kind === 'backup' || t.kind === 'system')
+      return mergedTasks.filter(t => t.kind === 'backup' || t.kind === 'system')
     }
     if (filter === 'video') {
-      return tasks.filter(t => t.kind === 'video' || isVideoNoteWikiTask(t))
+      return mergedTasks.filter(t => t.kind === 'video' || isVideoNoteWikiTask(t))
     }
     if (filter === 'wiki') {
-      return tasks.filter(t => t.kind === 'wiki' && !isVideoNoteWikiTask(t))
+      return mergedTasks.filter(t => t.kind === 'wiki' && !isVideoNoteWikiTask(t))
     }
-    return tasks.filter(t => t.kind === filter)
-  }, [tasks, filter])
+    return mergedTasks.filter(t => t.kind === filter)
+  }, [mergedTasks, filter])
 
-  // 本机章节标题表：视频任务 id → 章节名，用于匹配「视频笔记-{章节}」入库任务
-  const chapterTitleById = useMemo(
-    () => new Map(localTasks.map(t => [t.id, extractChapterName(t)] as const)),
-    [localTasks],
-  )
-  const courseNameOf = useCallback(
-    (taskId: string) => courses.find(c => c.id === taskCourseMap[taskId])?.name || '',
-    [courses, taskCourseMap],
-  )
+  // 当前页签汇总（原批量队列头部能力并入）：计数 + 平均总进度
+  const tabStats = useMemo(() => {
+    const running = filteredTasks.filter(
+      t => t.status === 'running' || t.status === 'queued',
+    ).length
+    const paused = filteredTasks.filter(t => t.status === 'paused').length
+    const done = filteredTasks.filter(t => t.status === 'done').length
+    const failed = filteredTasks.filter(t => t.status === 'failed').length
+    const total = filteredTasks.length
+    const pct = total
+      ? Math.round(
+          filteredTasks.reduce(
+            (acc, t) =>
+              acc +
+              (t.status === 'failed' || t.status === 'cancelled'
+                ? 100
+                : Math.max(0, Math.min(100, t.progress || 0))),
+            0,
+          ) / total,
+        )
+      : 0
+    return { running, paused, done, failed, total, pct }
+  }, [filteredTasks])
 
   // 展示层聚合：行在首个成员位置输出；再按状态组稳定排序（组内保持锁定顺序，
   // 进度刷新与暂停/继续都不跳动；自然完成/失败时行随组移动沉底）。
@@ -315,9 +403,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     const req = focusRequestRef.current
     if (!req || !open || loading || focusRowKey) return
     const norm = (s: string) => (s || '').trim()
-    let target = req.taskId ? tasks.find(t => t.id === req.taskId) : undefined
+    let target = req.taskId ? mergedTasks.find(t => t.id === req.taskId) : undefined
     if (!target && req.taskTitle) {
-      target = tasks.find(t => norm(t.title) === norm(req.taskTitle || ''))
+      target = mergedTasks.find(t => norm(t.title) === norm(req.taskTitle || ''))
     }
     if (!target) {
       focusRequestRef.current = null
@@ -362,7 +450,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       focusScrolledRef.current = false
       focusTimerRef.current = null
     }, 2600)
-  }, [open, loading, tasks, filter, pipelineRows, focusRowKey])
+  }, [open, loading, mergedTasks, filter, pipelineRows, focusRowKey])
 
   // 卸载时清理高亮计时器
   useEffect(
@@ -440,7 +528,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       const results = await Promise.allSettled(
         targets.map(async t => {
           if (t.kind === 'video') {
-            return action === 'pause' ? pause_task(t.id) : resume_task(t.id)
+            const r = action === 'pause' ? await pause_task(t.id) : await resume_task(t.id)
+            // 本地 store 同步置态：center 轮询覆盖前也能立即反映暂停/继续
+            useTaskStore
+              .getState()
+              .updateTaskContent(t.id, { status: (action === 'pause' ? 'PAUSED' : 'PENDING') as any })
+            return r
           }
           const res = await fetch(
             `${apiBase}/api/ext/wiki/jobs/${encodeURIComponent(t.id)}/${action}`,
@@ -491,6 +584,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       const okCount = failedTasks.length - failed
       if (okCount > 0) toast.success(`已清除 ${okCount} 条失败记录`)
       if (failed > 0) toast.error(`${failed} 条清除失败，请重试`)
+      // 本地视频失败记录同步打队列清理标记，避免合成行复活
+      const localVideoIds = failedTasks.filter(t => t.kind === 'video').map(t => t.id)
+      if (localVideoIds.length) useTaskStore.getState().markTasksQueueCleared(localVideoIds)
       fetchCenterTasks()
     } finally {
       setBulkBusy(false)
@@ -555,6 +651,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
           await pause_task(task.id)
           toast.success('已暂停视频任务')
         }
+        useTaskStore
+          .getState()
+          .updateTaskContent(task.id, { status: (isPaused ? 'PENDING' : 'PAUSED') as any })
       } else if (task.kind === 'wiki') {
         const action = isPaused ? 'resume' : 'pause'
         const res = await fetch(
@@ -632,6 +731,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         method: 'POST',
         headers: useAuthStore.getState().getAuthHeaders(),
       })
+      // 本地终态视频记录同步打队列清理标记，避免 center 移除后合成行复活
+      // （markTasksQueueCleared 内部只认 SUCCESS/FAILED，wiki id 自动无操作）
+      useTaskStore.getState().markTasksQueueCleared([taskId])
       setTasks(prev => prev.filter(t => t.id !== taskId))
     } catch {
       toast.error('移除记录失败')
@@ -716,18 +818,18 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             fetchCenterTasks(true)
           }}
           className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          title="后台任务中心"
+          title="任务中心（视频/课件Wiki/知识库/备份还原）"
         >
           <Activity
-            className={`h-[18px] w-[18px] ${activeCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
+            className={`h-[18px] w-[18px] ${badgeActiveCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
           />
-          {activeCount > 0 ? (
+          {badgeActiveCount > 0 ? (
             <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-primary px-1 py-0 text-[9px] leading-4 font-semibold text-white">
-              {activeCount > 99 ? '99+' : activeCount}
+              {badgeActiveCount > 99 ? '99+' : badgeActiveCount}
             </span>
-          ) : tasks.length > 0 ? (
+          ) : mergedTasks.length > 0 ? (
             <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-slate-200 px-1 py-0 text-[9px] leading-4 font-medium text-slate-700">
-              {tasks.length > 99 ? '99+' : tasks.length}
+              {mergedTasks.length > 99 ? '99+' : mergedTasks.length}
             </span>
           ) : null}
         </button>
@@ -743,17 +845,17 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
         >
           <span className="flex items-center gap-2">
             <Activity
-              className={`h-4 w-4 ${activeCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
+              className={`h-4 w-4 ${badgeActiveCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
             />
-            <span>后台任务中心</span>
+            <span>任务中心</span>
           </span>
-          {activeCount > 0 ? (
+          {badgeActiveCount > 0 ? (
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-white">
-              {activeCount}
+              {badgeActiveCount}
             </span>
-          ) : tasks.length > 0 ? (
+          ) : mergedTasks.length > 0 ? (
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-              {tasks.length}
+              {mergedTasks.length}
             </span>
           ) : null}
         </button>
@@ -768,10 +870,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
               <div className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-primary" />
-                <h2 className="text-sm font-semibold text-slate-900">后台任务进度中心</h2>
-                {activeCount > 0 && (
+                <h2 className="text-sm font-semibold text-slate-900">任务中心</h2>
+                {badgeActiveCount > 0 && (
                   <span className="rounded-full bg-primary-light px-2 py-0.5 text-[11px] font-medium text-primary">
-                    {activeCount} 个运行中
+                    {badgeActiveCount} 个运行中
                   </span>
                 )}
               </div>
@@ -827,6 +929,39 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                 )
               })}
             </div>
+
+            {/* 当前页签汇总：计数 + 总进度（原批量队列头部能力并入唯一面板） */}
+            {tabStats.total > 0 && (
+              <div className="shrink-0 border-b border-slate-100 bg-white px-3 py-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">
+                    进行中 {tabStats.running}
+                  </span>
+                  {tabStats.paused > 0 && (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">
+                      已暂停 {tabStats.paused}
+                    </span>
+                  )}
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                    已完成 {tabStats.done}
+                  </span>
+                  {tabStats.failed > 0 && (
+                    <span className="rounded-full bg-red-50 px-2 py-0.5 text-red-700">
+                      失败 {tabStats.failed}
+                    </span>
+                  )}
+                  <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                    总进度 {tabStats.pct}%
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 transition-all duration-500"
+                    style={{ width: `${tabStats.pct}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* 批量控制：多选 + 一键暂停/恢复，避免计费窗口内烧完模型额度 */}
             {isAdmin && (pausableTasks.length > 0 || failedTasks.length > 0 || finishedRows.length > 0) && (
@@ -1063,6 +1198,13 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                           />
                         </div>
 
+                        {/* 视频行内嵌 7 阶段条（本地合成行与 center 行同口径） */}
+                        {primary.kind === 'video' && !rowFinished && (
+                          <div className="mt-2">
+                            <TaskStageBar status={primary.stage} />
+                          </div>
+                        )}
+
                         {/* 流水线阶段链：笔记生成 → 笔记入库，同屏可见各段阶段与进度 */}
                         {isPipeline && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -1168,6 +1310,23 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 重试
                               </button>
                             )}
+
+                            {/* 看章节诉求由行内「查看笔记」承担（消息点击一律跳任务中心） */}
+                            {primary.kind === 'video' &&
+                              row.status === 'done' &&
+                              localTasks.some(t => t.id === primary.id) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    useTaskStore.getState().setCurrentTask(primary.id)
+                                    setOpen(false)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                >
+                                  <BookOpen className="h-3 w-3" />
+                                  查看笔记
+                                </button>
+                              )}
 
                             {primary.download_url && row.status === 'done' && (
                               <button

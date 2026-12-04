@@ -257,7 +257,7 @@ export const useTaskPolling = (interval = 3000) => {
                 useNotificationStore.getState().addNotification({
                   kind: 'video',
                   title: `笔记生成成功：${videoTitle}`,
-                  detail: '已完成音视频转写与 AI 笔记总结，点击可查看章节',
+                  detail: '已完成音视频转写与 AI 笔记总结，点击可在任务中心定位该任务',
                   course: courseName,
                   taskId: task.id,
                   dedupeKey: `video:${task.id}`,
