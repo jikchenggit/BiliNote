@@ -201,6 +201,21 @@ def isolated_env(tmp_path, monkeypatch):
         },
     )
 
+    # backup_service 内部新建 StorageConfigManager() 读真实 config/storage.json：
+    # 若宿主机 wiki_scope=global，按课程清理守卫会 400（环境泄漏）。
+    # 这里同样隔离：固定 course 模式 + 临时目录。
+    class _IsolatedStorageMgr:
+        def get_raw_config(self):
+            return {
+                "uploads_dir": str(uploads_dir),
+                "note_output_dir": str(note_dir),
+                "wiki_store_dir": str(wiki_dir),
+                "screenshots_dir": str(shots_dir),
+                "wiki_scope": "course",
+            }
+
+    monkeypatch.setattr(backup_service, "StorageConfigManager", _IsolatedStorageMgr)
+
     # 清理内存任务状态
     with task_center._lock:
         task_center._jobs.clear()
