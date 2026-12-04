@@ -459,16 +459,19 @@ def replace_pdf(
         new_name = wiki_replace.predict_raw_name(
             paths.raw_dir, name, course, data, wiki_ext._is_wiki_global()
         )
-        refs = (
-            wiki_replace.raw_reference_report(paths, old_raw, queue_items, exclude_task_id=task_id)
-            if old_raw
-            else {"db_bindings": [], "source_pages": [], "queue_jobs": []}
-        )
         old_sources = (
             [r.rel_path for r in wiki_replace._source_pages_for_raw(paths, old_raw)]
             if old_raw
             else []
         )
+        refs = (
+            wiki_replace.raw_reference_report(paths, old_raw, queue_items, exclude_task_id=task_id)
+            if old_raw
+            else {"db_bindings": [], "source_pages": [], "queue_jobs": []}
+        )
+        # 旧来源页替换后会被标 superseded（单列在 old_source_slugs），
+        # 不算阻断删除的「其他引用」——与 perform_replace_cleanup 的实际判据同口径。
+        refs["source_pages"] = [p for p in refs["source_pages"] if p not in set(old_sources)]
         return R.success({
             "dry_run": True,
             "new_name": new_name,
