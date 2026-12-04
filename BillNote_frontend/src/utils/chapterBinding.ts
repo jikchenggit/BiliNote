@@ -64,8 +64,9 @@ export interface AutoBindResult {
  */
 export async function autoBindCoursePdfs(courseId: string): Promise<AutoBindResult> {
   const chapters = chaptersOfCourse(courseId)
-  const bound = useCourseStore.getState().chapterPdfMap
-  const targets = chapters.filter(t => !bound[t.id])
+  const { chapterPdfMap: bound, pdfUnbindTombstones: tombstones } = useCourseStore.getState()
+  // 用户显式解绑过的章节（墓碑）不参与自动配对，避免「解绑后又自动关联」
+  const targets = chapters.filter(t => !bound[t.id] && !tombstones?.[t.id])
   const skipped = chapters.length - targets.length
 
   if (targets.length === 0) {

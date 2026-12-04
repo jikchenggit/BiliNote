@@ -130,6 +130,7 @@ export function migrateCourseStateV1(persistedState: any): any {
     ...persistedState,
     chapterPdfsMap,
     chapterPdfMap: buildLegacyPdfMap(chapterPdfsMap),
+    pdfUnbindTombstones: persistedState.pdfUnbindTombstones || {},
     stagedVideos: persistedState.stagedVideos || {},
     stagedCourseware: persistedState.stagedCourseware || {},
   }
@@ -144,6 +145,8 @@ interface CourseState {
   chapterPdfMap: Record<string, string>
   /** N:M map: taskId -> raw filenames[] (1 video -> many PDFs, 1 PDF -> many videos) */
   chapterPdfsMap: Record<string, string[]>
+  /** 用户显式解绑过的章节：自动关联不得复活这些章节（手动重新绑定即清除） */
+  pdfUnbindTombstones: Record<string, boolean>
   /** Course staging cache: courseId -> uploaded videos waiting for「生成课程」 */
   stagedVideos: Record<string, StagedVideoItem[]>
   /** Course staging cache: courseId -> uploaded raw courseware filenames waiting for「生成课程」 */
@@ -208,6 +211,7 @@ export const useCourseStore = create<CourseState>()(
       taskCourseMap: {},
       chapterPdfMap: {},
       chapterPdfsMap: {},
+      pdfUnbindTombstones: {},
       stagedVideos: {},
       stagedCourseware: {},
       autoIngestToWiki: true,
@@ -269,9 +273,12 @@ export const useCourseStore = create<CourseState>()(
             (state.chapterPdfMap[taskId] ? [state.chapterPdfMap[taskId]] : [])
           const nextList = prevList.includes(filename) ? prevList : [...prevList, filename]
           const nextPdfsMap = { ...state.chapterPdfsMap, [taskId]: nextList }
+          const nextTomb = { ...state.pdfUnbindTombstones }
+          delete nextTomb[taskId]
           return {
             chapterPdfsMap: nextPdfsMap,
             chapterPdfMap: { ...state.chapterPdfMap, [taskId]: nextList[0] },
+            pdfUnbindTombstones: nextTomb,
           }
         })
       },
@@ -292,9 +299,12 @@ export const useCourseStore = create<CourseState>()(
             nextPdfsMap[taskId] = nextList
             nextLegacy[taskId] = nextList[0]
           }
+          // 显式解绑留下墓碑：自动关联（上传课件/一键关联）不再复活该章节
+          const nextTomb = { ...state.pdfUnbindTombstones, [taskId]: true }
           return {
             chapterPdfsMap: nextPdfsMap,
             chapterPdfMap: nextLegacy,
+            pdfUnbindTombstones: nextTomb,
           }
         })
       },
@@ -304,6 +314,7 @@ export const useCourseStore = create<CourseState>()(
         set(state => {
           const nextPdfsMap = { ...state.chapterPdfsMap }
           const nextLegacy = { ...state.chapterPdfMap }
+          const nextTomb = { ...state.pdfUnbindTombstones }
           for (const taskId of taskIds) {
             if (!taskId) continue
             const prevList =
@@ -311,10 +322,12 @@ export const useCourseStore = create<CourseState>()(
             const nextList = prevList.includes(filename) ? prevList : [...prevList, filename]
             nextPdfsMap[taskId] = nextList
             nextLegacy[taskId] = nextList[0]
+            delete nextTomb[taskId]
           }
           return {
             chapterPdfsMap: nextPdfsMap,
             chapterPdfMap: nextLegacy,
+            pdfUnbindTombstones: nextTomb,
           }
         })
       },
@@ -545,6 +558,7 @@ export const useCourseStore = create<CourseState>()(
           chapterPdfMap: buildLegacyPdfMap(nextPdfsMap),
           stagedVideos: {},
           stagedCourseware: {},
+          pdfUnbindTombstones: snapshot.pdfUnbindTombstones || {},
           manualChapterOrder: snapshot.manualChapterOrder || {},
         })
       },

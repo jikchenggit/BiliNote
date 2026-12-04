@@ -125,7 +125,8 @@ def match_pdf_for_video(video_name: str, pdf_names: List[str]) -> Optional[str]:
     1. 主干完全相同（去扩展名）
     2. 主干去版本号后相同
     3. 归一化（去分隔符/版本号/大小写）后完全相同
-    4. 归一化后互相包含（视频名是课件名子串，或反之）
+    4. 归一化后前缀包含（短侧≥6字符）：允许课件名带额外后缀，
+       但禁止任意子串互含——短标题（如「简介」「安装」）会跨单元误配
     """
     video_stem = _stem(video_name)
     video_stem_nv = _strip_version(video_stem)
@@ -143,7 +144,10 @@ def match_pdf_for_video(video_name: str, pdf_names: List[str]) -> Optional[str]:
             return pdf
     for pdf in pdf_names:
         pn = _normalize(pdf)
-        if pn and video_norm and (pn in video_norm or video_norm in pn):
+        if not pn or not video_norm:
+            continue
+        shorter, longer = (pn, video_norm) if len(pn) <= len(video_norm) else (video_norm, pn)
+        if len(shorter) >= 6 and longer.startswith(shorter):
             return pdf
     return None
 

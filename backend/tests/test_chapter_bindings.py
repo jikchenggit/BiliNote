@@ -47,6 +47,19 @@ def test_match_returns_none_when_nothing_similar():
     assert chapter_manage.match_pdf_for_video("01-迁移信息搜集", ["99-完全无关.pdf"]) is None
 
 
+def test_match_short_title_substring_no_cross_unit():
+    """短标题（如「简介」）不得子串互含跨单元误配（线上「简介↔管控平台」类错绑根因）。"""
+    pdfs = ["UNIT01-01-KFS简介-V0.43.pdf", "UNIT04-过滤器-01简介-V0.47.pdf"]
+    assert chapter_manage.match_pdf_for_video("简介", pdfs) is None
+    assert chapter_manage.match_pdf_for_video("安装", ["UNIT05-KFS管控平台的部署-V0.48.pdf"]) is None
+
+
+def test_match_prefix_containment_still_works():
+    """长名前缀包含仍允许：课件名比视频名多一段后缀（非版本号）时能配上。"""
+    pdf = "UNIT04-过滤器-01简介-含练习-V0.47.pdf"
+    assert chapter_manage.match_pdf_for_video("UNIT04-过滤器-01简介", [pdf]) == pdf
+
+
 def test_match_skips_empty_candidates():
     assert chapter_manage.match_pdf_for_video("", ["01-迁移信息搜集.pdf"]) is None
 
