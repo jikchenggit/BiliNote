@@ -387,14 +387,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     return mergedTasks.filter(t => t.kind === filter)
   }, [mergedTasks, filter])
 
-  // 当前页签汇总（原批量队列头部能力并入）：计数 + 平均总进度
+  // 当前页签汇总：仅平均总进度（状态计数已由状态筛选 pill 承担，不再重复展示）
   const tabStats = useMemo(() => {
-    const running = filteredTasks.filter(
-      t => t.status === 'running' || t.status === 'queued',
-    ).length
-    const paused = filteredTasks.filter(t => t.status === 'paused').length
-    const done = filteredTasks.filter(t => t.status === 'done').length
-    const failed = filteredTasks.filter(t => t.status === 'failed').length
     const total = filteredTasks.length
     const pct = total
       ? Math.round(
@@ -408,7 +402,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
           ) / total,
         )
       : 0
-    return { running, paused, done, failed, total, pct }
+    return { total, pct }
   }, [filteredTasks])
 
   // 展示层聚合：行在首个成员位置输出；再按状态组稳定排序（组内保持锁定顺序，
@@ -962,27 +956,11 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
               })}
             </div>
 
-            {/* 当前页签汇总：计数 + 总进度（原批量队列头部能力并入唯一面板） */}
+            {/* 当前页签汇总：仅总进度（状态计数见上方筛选 pill） */}
             {tabStats.total > 0 && (
               <div className="shrink-0 border-b border-slate-100 bg-white px-3 py-2">
-                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">
-                    进行中 {tabStats.running}
-                  </span>
-                  {tabStats.paused > 0 && (
-                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">
-                      已暂停 {tabStats.paused}
-                    </span>
-                  )}
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                    已完成 {tabStats.done}
-                  </span>
-                  {tabStats.failed > 0 && (
-                    <span className="rounded-full bg-red-50 px-2 py-0.5 text-red-700">
-                      失败 {tabStats.failed}
-                    </span>
-                  )}
-                  <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                <div className="flex items-center justify-end text-[10px] font-medium">
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
                     总进度 {tabStats.pct}%
                   </span>
                 </div>
