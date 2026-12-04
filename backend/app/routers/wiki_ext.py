@@ -627,12 +627,21 @@ def resolve_llm(
     provider_id: Optional[str] = None,
     model_name: Optional[str] = None,
     role: str = "chat",
+    model_override: bool = False,
 ) -> tuple[OpenAI, str]:
-    """按「多模型角色分工 → 请求指定模型 → 数据库默认启用供应商」优先级解析 LLM。"""
+    """按「多模型角色分工 → 请求指定模型 → 数据库默认启用供应商」优先级解析 LLM。
+
+    `model_override=True` 时优先级反转为「请求指定模型 → 角色分工」，
+    供问答面板显式选择模型使用；默认 False，摄入/巡检等角色分工不受影响。
+    """
     roles = _roles_mgr.get_roles()
     role_cfg = roles.get(role) or {}
-    eff_provider_id = role_cfg.get("provider_id") or provider_id
-    eff_model_name = role_cfg.get("model_name") or model_name
+    if model_override:
+        eff_provider_id = provider_id or role_cfg.get("provider_id")
+        eff_model_name = model_name or role_cfg.get("model_name")
+    else:
+        eff_provider_id = role_cfg.get("provider_id") or provider_id
+        eff_model_name = role_cfg.get("model_name") or model_name
 
     provider = None
     if eff_provider_id:
@@ -697,8 +706,13 @@ def resolve_llm(
     return client, resolved_model
 
 
-def _gateway(provider_id: Optional[str], model_name: Optional[str], role: str) -> tuple[LlmGateway, str]:
-    client, model = resolve_llm(provider_id, model_name, role=role)
+def _gateway(
+    provider_id: Optional[str],
+    model_name: Optional[str],
+    role: str,
+    model_override: bool = False,
+) -> tuple[LlmGateway, str]:
+    client, model = resolve_llm(provider_id, model_name, role=role, model_override=model_override)
     return LlmGateway(client, model), model
 
 
@@ -934,6 +948,10 @@ class WikiQueryReq(BaseModel):
     course: str = "kcsm"
     # False 时答案不带 [[双链]] 与「依据词条清单」（右侧「AI 对话」用）
     include_citations: bool = True
+    # 用户自定义补充指令：追加到内置系统提示词之后（空串不追加）
+    system_prompt: str = ""
+    # True 时请求 provider_id/model_name 优先于 ai_roles chat 角色配置
+    model_override: bool = False
 
 
 class WikiIngestAnswerReq(BaseModel):
@@ -1978,7 +1996,9 @@ def query_wiki(req: WikiQueryReq):
     注意：问答**不再自动回写** Wiki（避免每次提问都触发一轮「抽取 + 去重 + 建页」）。
     需要沉淀时由前端「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
     """
-    gateway, model = _gateway(req.provider_id, req.model_name, role="chat")
+    gateway, model = _gateway(
+        req.provider_id, req.model_name, role="chat", model_override=req.model_override
+    )
     paths = _wiki_paths(req.course)
     result = wiki_query.query_wiki(
         paths.store,
@@ -1986,6 +2006,7 @@ def query_wiki(req: WikiQueryReq):
         gateway,
         note_context=req.note_context,
         include_citations=req.include_citations,
+        system_prompt=req.system_prompt,
     )
     return {
         "answer": result.answer,

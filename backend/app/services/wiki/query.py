@@ -312,6 +312,7 @@ def query_wiki(
     note_context: str = "",
     top_n: int = RETRIEVAL_BUDGET,
     include_citations: bool = True,
+    system_prompt: str = "",
     progress=None,
 ) -> QueryResult:
     """
@@ -320,6 +321,8 @@ def query_wiki(
     `progress(stage, message)` 用于向前端反馈当前阶段；
     `include_citations=False` 时不要求模型输出双链/依据清单，
     并在返回前把残留的 `[[...]]` 清理掉。
+    `system_prompt` 是用户自定义补充指令，追加到内置系统提示词之后
+    （空串不追加），不覆盖检索/引用等内置约束。
     """
     result = QueryResult()
 
@@ -429,10 +432,13 @@ def query_wiki(
                 seen.add(page.path)
                 selected.append(page)
 
+    extra_instruction = (system_prompt or "").strip()
     system_prompt, cited, effective_pure_llm = assemble_context(
         selected, bodies, arm, pure_llm, note_context=note_context,
         include_citations=include_citations,
     )
+    if extra_instruction:
+        system_prompt += "\n\n**用户补充指令（在不违反上述检索与引用约束的前提下遵循）：**\n" + extra_instruction[:4000]
 
     if progress:
         progress("answering", "正在生成回答...")

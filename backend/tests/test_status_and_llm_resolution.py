@@ -120,6 +120,37 @@ def test_resolve_llm_honors_valid_role_model(stub_llm, monkeypatch):
     assert model == "role-picked"
 
 
+def test_resolve_llm_model_override_priority(stub_llm, monkeypatch):
+    """问答面板显式选模型（model_override=True）时请求模型优先于 ai_roles；
+    默认 False 时角色分工仍优先，摄入/巡检不受影响。"""
+    monkeypatch.setattr(
+        wiki_ext,
+        "_roles_mgr",
+        type("R", (), {"get_roles": staticmethod(lambda: {
+            "chat": {"provider_id": "prov-1", "model_name": "role-picked"},
+        })})(),
+    )
+    monkeypatch.setattr(
+        wiki_ext,
+        "get_all_models",
+        lambda: [
+            {"id": 1, "provider_id": "prov-1", "model_name": "role-picked"},
+            {"id": 2, "provider_id": "prov-1", "model_name": "user-picked"},
+        ],
+    )
+    # 默认：角色分工优先，请求模型被忽略
+    _client, model = wiki_ext.resolve_llm(model_name="user-picked", role="chat")
+    assert model == "role-picked"
+    # 显式覆盖：请求模型优先
+    _client, model = wiki_ext.resolve_llm(
+        model_name="user-picked", role="chat", model_override=True
+    )
+    assert model == "user-picked"
+    # 覆盖模式下未指定模型 → 回退角色分工
+    _client, model = wiki_ext.resolve_llm(role="chat", model_override=True)
+    assert model == "role-picked"
+
+
 # ── 2. 状态文件：原子写 + 容错读 ────────────────────────────────────────────
 
 @pytest.fixture()

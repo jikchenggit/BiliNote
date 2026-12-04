@@ -238,6 +238,21 @@ def test_query_on_empty_wiki_explains_and_answers(store: Path, gateway: LlmGatew
     assert "词条" in result.answer
 
 
+def test_query_appends_user_system_prompt(store: Path, gateway: LlmGateway, fake_client: _FakeClient):
+    """用户补充指令追加到内置系统提示词之后；空串不追加。"""
+    wiki_ingest.ingest_source(store, "lesson.md", "KingbaseES 支持 WAL 日志。", gateway)
+    wiki_query.query_wiki(store, "WAL 日志是什么", gateway, system_prompt="请始终用英文回答")
+    answer_prompt = fake_client.prompts[-1]
+    assert "用户补充指令" in answer_prompt
+    assert "请始终用英文回答" in answer_prompt
+    # 补充指令属于系统提示词段（在用户问题之前），不覆盖检索/引用约束
+    assert answer_prompt.index("用户补充指令") < answer_prompt.index("问题：")
+
+    fake_client.prompts.clear()
+    wiki_query.query_wiki(store, "WAL 日志是什么", gateway, system_prompt="   ")
+    assert "用户补充指令" not in fake_client.prompts[-1]
+
+
 def test_lint_reports_and_fixes(store: Path, gateway: LlmGateway):
     wiki_ingest.ingest_source(store, "lesson.md", "KingbaseES 支持 WAL 日志。", gateway)
     # 制造一个悬空双链
