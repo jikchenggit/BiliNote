@@ -45,7 +45,32 @@ export const replaceVideoApi = (task_id: string, file: File) => {
   })
 }
 
-// 重命名（改显示名 + 重命名磁盘文件）
-export const renameChapterApi = (task_id: string, new_name: string) => {
-  return request.post('/chapter/rename', { task_id, new_name })
+// 重命名（改显示名 + 重命名磁盘文件 + 改写引用）；course 传当前课程名，global 模式后端自动指根库
+export const renameChapterApi = (task_id: string, new_name: string, course?: string) => {
+  return request.post('/chapter/rename', { task_id, new_name, course: course || 'kcsm' })
+}
+
+// 替换课件（两段式）：confirm=false 预览资产清单（dry_run），confirm=true 真替换 + 后台摄入新课件
+export const replacePdfApi = (
+  task_id: string,
+  file: File,
+  opts: {
+    course?: string
+    provider_id?: string
+    model_name?: string
+    video_context?: string
+    confirm?: boolean
+  } = {},
+) => {
+  const formData = new FormData()
+  formData.append('task_id', task_id)
+  formData.append('file', file)
+  formData.append('course', opts.course || 'kcsm')
+  if (opts.provider_id) formData.append('provider_id', opts.provider_id)
+  if (opts.model_name) formData.append('model_name', opts.model_name)
+  if (opts.video_context) formData.append('video_context', opts.video_context)
+  formData.append('confirm', opts.confirm ? 'true' : 'false')
+  return request.post('/chapter/replace-pdf', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
 }

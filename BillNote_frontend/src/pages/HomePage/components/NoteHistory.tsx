@@ -29,6 +29,7 @@ import toast from 'react-hot-toast'
 import {
   bindChapterPdfApi,
   renameChapterApi,
+  replacePdfApi,
   replaceVideoApi,
 } from '@/services/chapter.ts'
 import { autoBindCoursePdfs, refreshChapterBindings } from '@/utils/chapterBinding.ts'
@@ -55,6 +56,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const tasks = useTaskStore(state => state.tasks)
   const removeTask = useTaskStore(state => state.removeTask)
   const updateTaskContent = useTaskStore(state => state.updateTaskContent)
+  const markVideoReplaced = useTaskStore(state => state.markVideoReplaced)
+  const retryTask = useTaskStore(state => state.retryTask)
   const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   // 逐字段订阅，避免整店订阅导致任意课程状态变化都重渲染整个章节列表（卡顿根因）
@@ -63,6 +66,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const taskCourseMap = useCourseStore(state => state.taskCourseMap)
   const chapterPdfMap = useCourseStore(state => state.chapterPdfMap)
   const bindChapterPdf = useCourseStore(state => state.bindChapterPdf)
+  const unbindChapterPdf = useCourseStore(state => state.unbindChapterPdf)
+  const remapChapterPdfFilenames = useCourseStore(state => state.remapChapterPdfFilenames)
   const courseSortMode = useCourseStore(state => state.courseSortMode)
   const chapterSortMode = useCourseStore(state => state.chapterSortMode)
   const manualChapterOrder = useCourseStore(state => state.manualChapterOrder)
@@ -177,19 +182,33 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       return
     }
     try {
-      await renameChapterApi(task.id, newName)
+      // course 传当前课程名：后端据此定位 raw 目录（不再硬编码 kcsm）
+      const res: any = await renameChapterApi(task.id, newName, activeCourse.name || 'kcsm')
+      // 后端已改写来源页/队列/其他章节绑定；本地同步重映射绑定表与视频 URL
+      const renamed: Array<{ from: string; to: string }> = res?.renamed_files || []
+      const pdfMapping: Record<string, string> = {}
+      let nextVideoUrl = task.formData?.video_url || ''
+      for (const r of renamed) {
+        if (/\.(pdf|pptx|md|txt)$/i.test(r.to)) {
+          pdfMapping[r.from] = r.to
+        } else if (nextVideoUrl.endsWith(`/uploads/${r.from}`)) {
+          nextVideoUrl = nextVideoUrl.slice(0, nextVideoUrl.length - r.from.length) + r.to
+        }
+      }
+      if (Object.keys(pdfMapping).length > 0) remapChapterPdfFilenames(pdfMapping)
       updateTaskContent(task.id, {
         audioMeta: { ...task.audioMeta, title: newName },
+        formData: { ...task.formData, video_url: nextVideoUrl },
       } as any)
-      toast.success('已重命名')
-    } catch {
-      toast.error('重命名失败')
+      toast.success('已重命名，文件与引用已同步')
+    } catch (e: any) {
+      toast.error(e?.detail || e?.msg || '重命名失败')
     } finally {
       setRenamingTaskId(null)
     }
   }
 
-  // 替换视频：上传新文件，只替换不重新生成
+  // 替换视频：上传新文件，只替换不自动重新生成；同步本地标题/URL 并打「待重生成」标记
   const handleReplaceVideo = (task: any) => {
     if (!isAdmin) return
     const input = document.createElement('input')
@@ -200,13 +219,20 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       input.value = ''
       if (!file) return
       try {
-        const res = await replaceVideoApi(task.id, file)
+        const res: any = await replaceVideoApi(task.id, file)
+        const newTitle = res?.display_name || task.audioMeta?.title
         updateTaskContent(task.id, {
           formData: { ...task.formData, video_url: res?.video_url || task.formData?.video_url },
+          audioMeta: {
+            ...task.audioMeta,
+            title: newTitle,
+            video_id: res?.display_name || task.audioMeta?.video_id,
+          },
         } as any)
-        toast.success('视频已替换')
-      } catch {
-        toast.error('替换视频失败')
+        markVideoReplaced(task.id, res?.video_replaced_at)
+        toast.success('视频已替换，笔记待重新生成')
+      } catch (e: any) {
+        toast.error(e?.detail || e?.msg || '替换视频失败')
       }
     }
     input.click()
@@ -225,7 +251,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
   const activeCourse = sortedCourses[activeCourseIdx] || courses[0] || { id: 'kcsm', name: 'KCSM' }
   const badgeStyle = COURSE_BADGE_STYLES[activeCourseIdx % COURSE_BADGE_STYLES.length]
 
-  // 替换 PDF：上传新课件并绑定到章节
+  // 替换课件：两段式真替换（dry_run 预览资产清单 → 二次确认 → 解绑旧/绑新 + 后台摄入）
   const handleReplacePdf = (task: any) => {
     if (!isAdmin) return
     const input = document.createElement('input')
@@ -236,29 +262,39 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       input.value = ''
       if (!file) return
       try {
-        // 后端 /wiki/ingest 的 course 是 Form 字段且按课程名划目录，
+        // 后端 replace-pdf 的 course 是 Form 字段且按课程名划目录，
         // 必须传 name（与其余摄入入口一致），传 id 会落到错误课程目录。
         const courseKey = activeCourse.name || 'kcsm'
-        const fd = new FormData()
-        fd.append('files', file)
-        fd.append('course', courseKey)
-        const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
-        const res = await fetch(`${base}/api/ext/wiki/ingest`, {
-          method: 'POST',
-          headers: useAuthStore.getState().getAuthHeaders(),
-          body: fd,
-        })
-        const d = await res.json()
-        if (!res.ok) {
-          toast.error(`上传失败：${d.detail || res.statusText}`)
-          return
+        const preview: any = await replacePdfApi(task.id, file, { course: courseKey, confirm: false })
+        const lines = [
+          `新课件：${preview?.new_name || file.name}`,
+          preview?.old_raw ? `旧课件：${preview.old_raw}` : '旧课件：（无绑定）',
+        ]
+        if (preview?.old_source_slugs?.length) {
+          lines.push(`旧来源词条（标 superseded，不删除）：${preview.old_source_slugs.join('、')}`)
         }
-        const savedName = d.ingesting?.[0] || file.name
+        const refs = preview?.other_refs || {}
+        const otherCount =
+          (refs.db_bindings?.length || 0) +
+          (refs.source_pages?.length || 0) +
+          (refs.queue_jobs?.length || 0)
+        if (otherCount > 0) {
+          lines.push(`旧课件仍有 ${otherCount} 处其他引用，将保留旧文件`)
+        } else if (preview?.will_delete_old_raw) {
+          lines.push('旧课件无其他引用，摄入完成后将删除旧文件')
+        }
+        lines.push('', '确认替换？')
+        if (!window.confirm(lines.join('\n'))) return
+        const res: any = await replacePdfApi(task.id, file, { course: courseKey, confirm: true })
+        const savedName = res?.pdf_filename || preview?.new_name || file.name
+        // DB 绑定后端已改；本地解绑旧/绑新，避免「替换实为追加」
+        if (preview?.old_raw && preview.old_raw !== savedName) {
+          unbindChapterPdf(task.id, preview.old_raw)
+        }
         bindChapterPdf(task.id, savedName)
-        await bindChapterPdfApi(task.id, savedName)
-        toast.success('课件已替换并绑定')
-      } catch {
-        toast.error('替换课件失败')
+        toast.success('课件已替换，正在后台摄入新课件')
+      } catch (e: any) {
+        toast.error(e?.detail || e?.msg || '替换课件失败')
       }
     }
     input.click()
@@ -585,6 +621,28 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
                           <FileText className="h-3 w-3" />
                           <span>{pdfLabel}</span>
                         </button>
+                        {/* 视频已替换但笔记未重生成：独立状态徽章 + 显式重新生成入口 */}
+                        {task.videoReplacedAt && task.status === 'SUCCESS' && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md bg-orange-50 px-2 py-1 font-medium text-orange-700 ring-1 ring-orange-200"
+                            title="视频已替换，当前笔记仍是旧视频生成的"
+                          >
+                            视频已替换 · 笔记待重新生成
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  retryTask(task.id)
+                                  toast.success('已提交重新生成，完成后自动清除替换标记')
+                                }}
+                                className="ml-0.5 rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-orange-700"
+                              >
+                                重新生成
+                              </button>
+                            )}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>

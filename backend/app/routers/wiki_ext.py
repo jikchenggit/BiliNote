@@ -848,6 +848,35 @@ def bg_ingest_doc(
 
         touched = [*result.created, *result.updated]
         if job_id:
+            # 替换摄入收尾：队列项携带 replace_cleanup（随队列落盘，重启续跑不丢）时，
+            # 先标旧来源页 superseded，再复查引用，无引用才删旧 raw；
+            # 清理失败不阻断摄入成功态，报告写进 extra 供任务中心展示。
+            cleanup_report = None
+            with _wiki_queue_lock:
+                q_items = _load_wiki_queue()
+            q_rec = next((x for x in q_items if x.get("id") == job_id), None)
+            cleanup = (q_rec or {}).get("replace_cleanup")
+            if cleanup:
+                try:
+                    from app.services.wiki.replace import perform_replace_cleanup
+
+                    cleanup_report = perform_replace_cleanup(
+                        _wiki_paths(cleanup.get("course") or course), cleanup, q_items
+                    )
+                except Exception as ce:  # noqa: BLE001 - 清理失败不影响摄入结果
+                    logger.error(f"替换收尾清理失败 job={job_id}: {ce}")
+                    cleanup_report = {
+                        "error": str(ce),
+                        "old_raw": str(cleanup.get("old_raw") or ""),
+                        "deleted": False,
+                    }
+            extra = {
+                "skipped": bool(result.skipped),
+                "skip_reason": result.reason if result.skipped else "",
+                "source_page": result.source_page if result.skipped else "",
+            }
+            if cleanup_report is not None:
+                extra["replace_cleanup"] = cleanup_report
             _update_job(
                 job_id,
                 stage="done",
@@ -858,11 +887,7 @@ def bg_ingest_doc(
                     else f"已存在，已跳过：{result.reason}"
                 ),
                 touched_pages=touched,
-                extra={
-                    "skipped": bool(result.skipped),
-                    "skip_reason": result.reason if result.skipped else "",
-                    "source_page": result.source_page if result.skipped else "",
-                },
+                extra=extra,
             )
             _remove_wiki_queue_item(job_id)
     except _WikiJobCancelled:

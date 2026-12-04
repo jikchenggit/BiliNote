@@ -61,7 +61,7 @@ interface LedgerItem {
   skip_reason?: string
 }
 
-type VideoState = 'no_note' | 'note_ready' | 'ingested' | 'ingest_failed'
+type VideoState = 'no_note' | 'note_ready' | 'ingested' | 'ingest_failed' | 'video_replaced'
 type PdfState = 'not_ingested' | 'ingesting' | 'ingested' | 'failed'
 
 interface BoardNode {
@@ -89,6 +89,7 @@ const VIDEO_STATE_META: Record<VideoState, { label: string; fill: string; stroke
   note_ready: { label: '已生成未入库', fill: '#fffbeb', stroke: '#fcd34d', text: '#b45309' },
   ingested: { label: '入库成功', fill: '#ecfdf5', stroke: '#6ee7b7', text: '#047857' },
   ingest_failed: { label: '入库失败', fill: '#fef2f2', stroke: '#f87171', text: '#b91c1c' },
+  video_replaced: { label: '视频已替换', fill: '#fff7ed', stroke: '#fdba74', text: '#c2410c' },
 }
 
 const PDF_STATE_META: Record<PdfState, { label: string; fill: string; stroke: string; text: string }> = {
@@ -149,6 +150,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   const chapterPdfsMap = useCourseStore(state => state.chapterPdfsMap)
   const chapterPdfMap = useCourseStore(state => state.chapterPdfMap)
   const tasks = useTaskStore(state => state.tasks)
+  const retryTask = useTaskStore(state => state.retryTask)
 
   const [course, setCourse] = useState(courseName || courses[0]?.name || 'KCSM')
   const [wikiScope, setWikiScope] = useState<'course' | 'global'>('course')
@@ -345,6 +347,13 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
         detail = cv.message || '后端未记录失败原因'
       } else if (cv && (cv.status === 'running' || cv.status === 'queued' || cv.status === 'paused')) {
         detail = `笔记生成中：${videoStageInfo(cv.stage).label} ${Math.round(cv.progress || 0)}%`
+      }
+
+      // 视频已替换但笔记未重生成：独立状态覆盖「已生成未入库/已入库」，
+      // 避免旧笔记被误判为当前视频的有效产物；重生成中（非 SUCCESS）仍走原进度展示
+      if (t.videoReplacedAt && t.status === 'SUCCESS') {
+        state = 'video_replaced'
+        detail = '视频已替换，笔记待重新生成'
       }
 
       const bound = pdfsOf(t.id)
@@ -1041,6 +1050,20 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               </div>
 
               <div className="flex flex-col gap-1.5">
+                {selected.side === 'video' && selected.state === 'video_replaced' && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // 显式 task_id 重试绕过 dedup；成功后 updateTaskContent 自动清除替换标记
+                      retryTask(selected.id)
+                      toast.success('已提交重新生成，完成后自动清除替换标记')
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-orange-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-orange-700"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    重新生成笔记
+                  </button>
+                )}
                 {selected.sourcePage && (
                   <button
                     type="button"

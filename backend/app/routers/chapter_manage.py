@@ -7,22 +7,26 @@
 import os
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, field_validator
 
 from app.db.video_task_dao import (
     clear_pdf_filename,
     get_task_by_task_id,
+    insert_video_task,
     list_known_task_ids,
     list_pdf_bindings,
+    remap_pdf_filenames,
     update_display_name,
     update_pdf_filename,
 )
 from app.services.storage_config_manager import StorageConfigManager
 from app.services.wiki.store import get_wiki_store
+from app.utils.atomic_json import read_json_safe, write_json_atomic
 from app.utils.auth_deps import require_admin_dep
 from app.utils.logger import get_logger
 from app.utils.response import ResponseWrapper as R
@@ -52,6 +56,29 @@ def _safe_filename(name: str) -> str:
     name = Path(name).name.strip()
     name = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", name)
     return name or "unnamed"
+
+
+# 与 app.services.note.NOTE_OUTPUT_DIR / note_dedup 同口径；不 import note 服务，
+# 避免章节管理链路触发转写器模块的重型导入。
+def _note_output_dir() -> Path:
+    return Path(os.getenv("NOTE_OUTPUT_DIR", "note_results"))
+
+
+_TERMINAL_TASK_STATUSES = {"SUCCESS", "FAILED", "FAILD"}
+
+
+def _ensure_not_in_flight(task_id: str) -> None:
+    """在途守卫：任务非终态（含 PAUSED）或存在续跑 meta 时禁止替换/重命名。
+
+    生成线程正在读写视频/状态文件，此时换文件会产生竞态与台账失配。
+    """
+    out_dir = _note_output_dir()
+    data = read_json_safe(str(out_dir / f"{task_id}.status.json"))
+    status = str(data.get("status") or "").upper() if isinstance(data, dict) else ""
+    if status and status not in _TERMINAL_TASK_STATUSES:
+        raise HTTPException(status_code=409, detail=f"任务正在进行（{status}），请等待完成或取消后再操作")
+    if (out_dir / f"{task_id}.meta.json").exists():
+        raise HTTPException(status_code=409, detail="任务存在未完成的断点续跑记录，请先等待完成或取消")
 
 
 def _strip_version(name: str) -> str:
@@ -149,6 +176,8 @@ class BatchBindRequest(BaseModel):
 class RenameRequest(BaseModel):
     task_id: str
     new_name: str  # 新的显示名（不含扩展名）
+    # 章节所属课程（前端传 activeCourse.name）；global 模式经 _wiki_paths 自动指向根库
+    course: str = "kcsm"
 
     @field_validator("task_id")
     @classmethod
@@ -225,15 +254,17 @@ def replace_video(
     file: UploadFile = File(...),
     _user: dict = Depends(require_admin_dep),
 ):
-    """上传新视频文件替换旧视频（只替换文件，不重新生成笔记）。
+    """上传新视频文件替换旧视频（只替换文件，不自动重新生成笔记）。
 
-    新文件以「原文件名」存到 uploads 目录，返回新的 video_url。
+    一致性补齐：同步更新 DB video_id/display_name 与 status.json 的
+    video_replaced_at 标记；旧视频文件保留，在途任务 409 阻止。
     """
     ensure_task_id(task_id)
     try:
         rec = get_task_by_task_id(task_id)
         if not rec:
             raise HTTPException(status_code=404, detail="任务不存在")
+        _ensure_not_in_flight(task_id)
 
         safe_name = _safe_filename(file.filename or "")
         uploads_dir = _uploads_dir()
@@ -243,9 +274,29 @@ def replace_video(
         with open(dest, "wb") as f:
             shutil.copyfileobj(file.file, f, length=1024 * 1024)
 
+        # 台账/去重/看板都以 DB video_id + display_name 为口径，只换文件不改库
+        # 会导致 match_key 失配；这里同步补齐（insert_video_task 幂等 upsert）。
+        new_stem = Path(safe_name).stem
+        insert_video_task(new_stem, "local", task_id)
+        update_display_name(task_id, new_stem)
+
+        replaced_at = datetime.now().isoformat(timespec="seconds")
+        status_path = _note_output_dir() / f"{task_id}.status.json"
+        status_data = read_json_safe(str(status_path))
+        if isinstance(status_data, dict) and status_data:
+            # 只追加标记不改状态；无状态文件时不凭空造一个（避免幽灵任务）
+            status_data["video_replaced_at"] = replaced_at
+            write_json_atomic(str(status_path), status_data)
+
         video_url = f"/uploads/{safe_name}"
-        logger.info(f"替换视频: task_id={task_id} -> {video_url}")
-        return R.success({"task_id": task_id, "video_url": video_url, "filename": safe_name})
+        logger.info(f"替换视频: task_id={task_id} -> {video_url}（DB 已同步，旧笔记待重新生成）")
+        return R.success({
+            "task_id": task_id,
+            "video_url": video_url,
+            "filename": safe_name,
+            "display_name": new_stem,
+            "video_replaced_at": replaced_at,
+        })
     except HTTPException:
         raise
     except Exception as e:
@@ -258,59 +309,248 @@ def replace_video(
 
 @router.post("/rename")
 def rename(req: RenameRequest, _user: dict = Depends(require_admin_dep)):
-    """重命名章节显示名，并同步重命名磁盘上的视频与课件文件。"""
+    """重命名章节显示名，同步重命名磁盘文件并改写全部引用。
+
+    修复：raw 目录按课程解析（不再硬编码 kcsm）；目标同名 409 不静默覆盖；
+    在途守卫；改写来源页 source_file/正文 raw 引用/队列 raw_path/其他章节绑定；
+    重建 index。视频文件改名后同步 DB video_id。
+    """
+    from app.routers import wiki_ext
+    from app.services.wiki import replace as wiki_replace
+    from app.services.wiki import store as wiki_store
+
     try:
         rec = get_task_by_task_id(req.task_id)
         if not rec:
             raise HTTPException(status_code=404, detail="任务不存在")
+        _ensure_not_in_flight(req.task_id)
 
-        new_name = _safe_filename(req.new_name)
-        if not new_name:
+        if not (req.new_name or "").strip():
             raise HTTPException(status_code=400, detail="新名称不能为空")
+        new_name = _safe_filename(req.new_name)
 
-        renamed_files = []
+        paths = wiki_ext._wiki_paths(req.course)
+        raw_dir = paths.raw_dir
+        uploads_dir = _uploads_dir()
 
-        # 1. 更新显示名
-        update_display_name(req.task_id, new_name)
-
-        # 2. 重命名课件 PDF 文件（raw 目录）
-        old_pdf = rec.get("pdf_filename")
+        # 先规划后执行：任一目标同名都在改名前 409，避免改了一半的中间态
+        old_pdf = rec.get("pdf_filename") or ""
+        pdf_plan = None  # (old_path, new_path)
         if old_pdf:
-            raw_dir = _wiki_raw_dir()
             old_pdf_path = raw_dir / old_pdf
-            if old_pdf_path.exists():
-                ext = old_pdf_path.suffix
-                new_pdf_name = f"{new_name}{ext}"
-                new_pdf_path = raw_dir / new_pdf_name
-                if new_pdf_path != old_pdf_path:
-                    old_pdf_path.rename(new_pdf_path)
-                    update_pdf_filename(req.task_id, new_pdf_name)
-                    renamed_files.append({"from": old_pdf, "to": new_pdf_name})
+            new_pdf_name = f"{new_name}{Path(old_pdf).suffix}"
+            new_pdf_path = raw_dir / new_pdf_name
+            if new_pdf_path != old_pdf_path and old_pdf_path.exists():
+                if new_pdf_path.exists():
+                    raise HTTPException(status_code=409, detail=f"目标课件已存在：{new_pdf_name}")
+                pdf_plan = (old_pdf_path, new_pdf_path)
 
-        # 3. 重命名视频文件（uploads 目录）
-        # 视频名无法直接从 task 反推，但 display_name 通常来自视频文件名。
-        # 这里尝试用旧 display_name 匹配 uploads 里同名的视频文件。
-        old_display = rec.get("display_name") or ""
-        if old_display and old_display != new_name:
-            uploads_dir = _uploads_dir()
+        # 视频名候选：display_name 优先，其次 video_id（local 任务即文件主干）
+        video_plan = None  # (old_path, new_path)
+        candidates = []
+        for cand in (rec.get("display_name") or "", rec.get("video_id") or ""):
+            if cand and cand != new_name and cand not in candidates:
+                candidates.append(cand)
+        for cand in candidates:
             for ext in (".mp4", ".webm", ".ogg", ".mov", ".mkv"):
-                old_video_path = uploads_dir / f"{old_display}{ext}"
+                old_video_path = uploads_dir / f"{cand}{ext}"
                 if old_video_path.exists():
                     new_video_path = uploads_dir / f"{new_name}{ext}"
-                    old_video_path.rename(new_video_path)
-                    renamed_files.append({"from": old_video_path.name, "to": new_video_path.name})
+                    if new_video_path.exists():
+                        raise HTTPException(status_code=409, detail=f"目标视频文件已存在：{new_video_path.name}")
+                    video_plan = (old_video_path, new_video_path)
                     break
+            if video_plan:
+                break
+
+        renamed_files = []
+        if pdf_plan:
+            pdf_plan[0].rename(pdf_plan[1])
+            renamed_files.append({"from": pdf_plan[0].name, "to": pdf_plan[1].name})
+        if video_plan:
+            video_plan[0].rename(video_plan[1])
+            renamed_files.append({"from": video_plan[0].name, "to": video_plan[1].name})
+
+        # 1. 更新显示名；视频改名后同步 video_id（去重/台账口径）
+        update_display_name(req.task_id, new_name)
+        if video_plan:
+            insert_video_task(Path(video_plan[1].name).stem, "local", req.task_id)
+
+        # 2. 课件改名后的引用改写：本章节与其他绑定同课件的章节、来源页、队列
+        rewritten_pages: list = []
+        queue_rewrites = 0
+        if pdf_plan:
+            old_pdf_name, new_pdf_name = pdf_plan[0].name, pdf_plan[1].name
+            remap_pdf_filenames({old_pdf_name: new_pdf_name})
+            rewritten_pages = wiki_replace.rewrite_raw_references(paths, old_pdf_name, new_pdf_name)
+            with wiki_ext._wiki_queue_lock:
+                items = wiki_ext._load_wiki_queue()
+                queue_rewrites = wiki_replace.rewrite_queue_raw_paths(
+                    items, old_pdf_name, new_pdf_name, raw_dir
+                )
+                if queue_rewrites:
+                    wiki_ext._save_wiki_queue(items)
+            with wiki_ext._get_course_lock(req.course):
+                wiki_store.regenerate_index_file(paths.store, wiki_ext._course_label(req.course))
+                wiki_store.append_log_entry(
+                    paths.store,
+                    op="RENAME",
+                    title=new_name,
+                    summary=(
+                        f"重命名《{old_pdf_name}》→《{new_pdf_name}》，"
+                        f"改写 {len(rewritten_pages)} 篇词条引用、{queue_rewrites} 条队列记录"
+                    ),
+                )
 
         return R.success({
             "task_id": req.task_id,
             "display_name": new_name,
             "renamed_files": renamed_files,
+            "rewritten_pages": rewritten_pages,
+            "queue_rewrites": queue_rewrites,
         })
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"rename 失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── 接口 3.5：替换课件（真替换 + 旧资产安全清理）───────────────────────
+
+
+@router.post("/replace-pdf")
+def replace_pdf(
+    bg: BackgroundTasks,
+    task_id: str = Form(...),
+    file: UploadFile = File(...),
+    course: str = Form(default="kcsm"),
+    provider_id: Optional[str] = Form(default=None),
+    model_name: Optional[str] = Form(default=None),
+    video_context: str = Form(default=""),
+    confirm: bool = Form(default=False),
+    _user: dict = Depends(require_admin_dep),
+):
+    """两段式替换课件：confirm=False 预览资产清单（dry_run），confirm=True 执行。
+
+    执行序：在途守卫 → 落盘新课件（复用 upload-raw 同名哈希/改名口径）→
+    改绑定 → 后台摄入（队列携带 replace_cleanup，done 后标旧来源页
+    superseded + 复查引用才删旧 raw）；提交失败回滚绑定，旧资产无损。
+    """
+    from app.routers import wiki_ext
+    from app.services.wiki import replace as wiki_replace
+
+    ensure_task_id(task_id)
+    rec = get_task_by_task_id(task_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    name = Path(file.filename or "").name
+    if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
+        raise HTTPException(status_code=400, detail=f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
+
+    paths = wiki_ext._wiki_paths(course)
+    old_raw = rec.get("pdf_filename") or ""
+    data = file.file.read()
+
+    with wiki_ext._wiki_queue_lock:
+        queue_items = wiki_ext._load_wiki_queue()
+
+    if not confirm:
+        new_name = wiki_replace.predict_raw_name(
+            paths.raw_dir, name, course, data, wiki_ext._is_wiki_global()
+        )
+        refs = (
+            wiki_replace.raw_reference_report(paths, old_raw, queue_items, exclude_task_id=task_id)
+            if old_raw
+            else {"db_bindings": [], "source_pages": [], "queue_jobs": []}
+        )
+        old_sources = (
+            [r.rel_path for r in wiki_replace._source_pages_for_raw(paths, old_raw)]
+            if old_raw
+            else []
+        )
+        return R.success({
+            "dry_run": True,
+            "new_name": new_name,
+            "old_raw": old_raw,
+            "old_source_slugs": old_sources,
+            "other_refs": refs,
+            "will_delete_old_raw": bool(old_raw) and old_raw != new_name and not any(refs.values()),
+        })
+
+    # ── 执行阶段 ──
+    _ensure_not_in_flight(task_id)
+    if old_raw:
+        busy = [
+            x for x in queue_items
+            if (Path(str(x.get("raw_path") or "")).name == old_raw or x.get("filename") == old_raw)
+            and str(x.get("stage") or "") != "failed"
+        ]
+        if busy:
+            raise HTTPException(status_code=409, detail="旧课件存在在途摄入任务，请先等待完成或取消")
+    # 先验证模型可用再动任何资产，避免绑定改了却提交不了
+    wiki_ext.resolve_llm(provider_id, model_name, role="compile")
+
+    file.file.seek(0)
+    saved = wiki_ext._save_raw_file(paths.raw_dir, name, file.file, course)
+    dest = (paths.raw_dir / saved).resolve()
+
+    cleanup = None
+    if old_raw and old_raw != saved:
+        cleanup = {"old_raw": old_raw, "new_raw": saved, "task_id": task_id, "course": course}
+    # 同名替换（课程模式覆盖 / global 同内容幂等）无旧资产可清，force 重摄入刷新词条
+    force = cleanup is None
+
+    if not update_pdf_filename(task_id, saved):
+        raise HTTPException(status_code=500, detail="更新课件绑定失败")
+    try:
+        job_id = wiki_ext._create_job(course, saved)
+        wiki_ext._update_job(
+            job_id, stage="queued", progress=10,
+            message=f"替换课件《{saved}》已加入摄入队列...",
+        )
+        item = {
+            "id": job_id,
+            "filename": saved,
+            "text": "",
+            "provider_id": provider_id,
+            "model_name": model_name,
+            "video_context": video_context,
+            "course": course,
+            "source_tags": ["courseware"],
+            "force": force,
+            "raw_path": str(dest),
+            "stage": "queued",
+        }
+        if cleanup:
+            # 随队列落盘：重启续跑后 done 收尾仍能拿到清理参数
+            item["replace_cleanup"] = cleanup
+        wiki_ext._persist_wiki_queue_item(item)
+        bg.add_task(
+            wiki_ext._dispatch_wiki_ingest_batch,
+            [((saved, "", provider_id, model_name, video_context, course, job_id,
+               ("courseware",), force), {"raw_path": dest})],
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        # 提交失败回滚绑定；旧 raw/旧来源页未动，失败路径旧资产无损
+        if old_raw:
+            update_pdf_filename(task_id, old_raw)
+        else:
+            clear_pdf_filename(task_id)
+        logger.error(f"replace-pdf 提交失败已回滚绑定: task_id={task_id} {e}")
+        raise HTTPException(status_code=500, detail=f"替换摄入提交失败，绑定已回滚：{e}")
+
+    logger.info(f"替换课件: task_id={task_id} {old_raw or '(无)'} -> {saved} job={job_id}")
+    return R.success({
+        "dry_run": False,
+        "task_id": task_id,
+        "pdf_filename": saved,
+        "job_id": job_id,
+        "course": course,
+        "replace_cleanup": cleanup,
+    })
 
 
 # ── 接口 4：查询 / 解除全部绑定 ──────────────────────────────────────────

@@ -48,6 +48,8 @@ export interface Task {
   createdAt: string
   // 队列清理标记：仅表示「已移出批量队列视图」，笔记/章节数据不动；重试时清除
   queueClearedAt?: string
+  // 视频替换标记：旧笔记仍是旧视频生成的，待用户手动重新生成；重新生成成功时清除
+  videoReplacedAt?: string
   formData: {
     video_url: string
     link: undefined | boolean
@@ -66,6 +68,7 @@ interface TaskStore {
   updateTaskContent: (id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) => void
   removeTask: (id: string) => void
   markTasksQueueCleared: (ids: string[]) => void
+  markVideoReplaced: (id: string, at?: string) => void
   clearTasks: () => void
   setCurrentTask: (taskId: string | null) => void
   getCurrentTask: () => Task | null
@@ -156,10 +159,16 @@ export const useTaskStore = create<TaskStore>()(
                   ...task,
                   ...data,
                   markdown: updatedMarkdown,
+                  // 重新生成成功：清除「视频已替换待重生成」标记
+                  ...(data.status === 'SUCCESS' ? { videoReplacedAt: undefined } : {}),
                 }
               }
 
-              return { ...task, ...data }
+              return {
+                ...task,
+                ...data,
+                ...(data.status === 'SUCCESS' ? { videoReplacedAt: undefined } : {}),
+              }
             }),
           })),
 
@@ -249,6 +258,14 @@ export const useTaskStore = create<TaskStore>()(
 
       clearTasks: () => set({ tasks: [], currentTaskId: null }),
 
+      // 替换视频后打标记：列表/看板展示「视频已替换，笔记待重新生成」独立状态
+      markVideoReplaced: (id, at) =>
+        set(state => ({
+          tasks: state.tasks.map(t =>
+            t.id === id ? { ...t, videoReplacedAt: at || new Date().toISOString() } : t,
+          ),
+        })),
+
       setCurrentTask: taskId => set({ currentTaskId: taskId }),
 
       // 存量缓存回源专用：SUCCESS 任务不再轮询，繁→简清理后需强制替换转写副本，
@@ -260,10 +277,11 @@ export const useTaskStore = create<TaskStore>()(
     }),
     {
       name: 'task-storage',
-      version: 2,
+      version: 3,
       // v0→v1：剥离缓存笔记里混入的思考块（think）。服务器磁盘清理后
       // 浏览器旧副本仍会渲染 think 前缀，必须在 rehydrate 时同步清洗。
       // v1→v2：新增可选字段 queueClearedAt（队列清理标记），旧数据无需转换。
+      // v2→v3：新增可选字段 videoReplacedAt（视频替换标记），旧数据无需转换。
       migrate: (persisted: any, version: number) => {
         if (version < 1 && persisted && Array.isArray(persisted.tasks)) {
           persisted.tasks = persisted.tasks.map((t: any) =>
