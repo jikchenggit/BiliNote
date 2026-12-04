@@ -1637,7 +1637,8 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
             <span>演进日志</span>
           </button>
 
-          {isManage && (
+          {/* 摄入台账 / 关联看板属管理观测能力：仅管理员 + manage 模式可见 */}
+          {isAdmin && isManage && (
             <>
               <button
                 type="button"
