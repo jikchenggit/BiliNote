@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Bell,
   ChevronUp,
+  ListChecks,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -67,6 +68,16 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const removeTask = useTaskStore(state => state.removeTask)
   const currentTask = useTaskStore(state => state.getCurrentTask())
   const setCurrentTask = useTaskStore(state => state.setCurrentTask)
+  // 批量队列入口徽标：与面板同口径（进行中 + 3 小时内终态，已清理标记除外）
+  const queueBadgeCount = useMemo(() => {
+    const cutoff = Date.now() - 3 * 60 * 60 * 1000
+    return tasks.filter(t => {
+      if (t.queueClearedAt) return false
+      if (t.status !== 'SUCCESS' && t.status !== 'FAILED') return true
+      const ts = t.createdAt ? new Date(t.createdAt).getTime() : 0
+      return ts >= cutoff
+    }).length
+  }, [tasks])
   const user = useAuthStore(state => state.user)
   const logout = useAuthStore(state => state.logout)
   const isAdmin = user?.role === 'admin'
@@ -817,8 +828,42 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
         </div>
 
-        {/* 底部：后台任务中心 + 用户菜单（消息中心/系统设置） + 退出 */}
+        {/* 底部：批量队列 + 后台任务中心 + 用户菜单（消息中心/系统设置） + 退出 */}
         <div className={`mt-2 flex flex-col gap-1 border-t border-border pt-2 ${navCollapsed ? 'w-full items-center px-0' : 'px-2.5'}`}>
+          <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
+            {navCollapsed ? (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('bilinote-open-queue-panel'))}
+                className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                title="批量生成队列（视频与课件 Wiki 分页签）"
+              >
+                <ListChecks className="h-[18px] w-[18px] text-slate-500" />
+                {queueBadgeCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-slate-200 px-1 py-0 text-[9px] leading-4 font-medium text-slate-700">
+                    {queueBadgeCount > 99 ? '99+' : queueBadgeCount}
+                  </span>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('bilinote-open-queue-panel'))}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                title="随时调出批量生成队列面板（视频与课件 Wiki 分页签查看）"
+              >
+                <span className="flex items-center gap-2">
+                  <ListChecks className="h-4 w-4 text-slate-500" />
+                  <span>批量生成队列</span>
+                </span>
+                {queueBadgeCount > 0 && (
+                  <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                    {queueBadgeCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
           <div className={navCollapsed ? 'flex justify-center' : 'w-full'}>
             <BackgroundTaskCenterButton collapsed={navCollapsed} />
           </div>

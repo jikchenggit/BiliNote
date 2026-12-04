@@ -16,6 +16,7 @@ import {
   Trash2,
   BookOpen,
   Ban,
+  X,
 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import Error from '@/components/Lottie/error.tsx'
@@ -431,6 +432,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [wikiTasks, setWikiTasks] = useState<CenterTaskItem[]>([])
   const [historyBusy, setHistoryBusy] = useState(false)
+  // 独立入口：侧边栏按钮可随时调出批量队列抽屉（不限生成中状态）
+  const [queueDrawerOpen, setQueueDrawerOpen] = useState(false)
+  // 面板内视频 / 课件 Wiki 分页签展示，两类任务不混排
+  const [queueTab, setQueueTab] = useState<'video' | 'wiki'>('video')
   // 确保baseURL没有尾部斜杠
   const baseURL = (String(import.meta.env.VITE_API_BASE_URL || '').replace('/api','') || '').replace(/\/$/, '')
   const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
@@ -459,11 +464,16 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }
   }
 
-  const handlePauseAllTasks = async () => {
-    const runningIds = tasks
-      .filter(t => t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED')
-      .map(t => t.id)
-    const wikiTargets = wikiTasks.filter(t => t.status === 'running' || t.status === 'queued')
+  // 一键暂停/继续按页签口径作用：视频页签只动视频，课件页签只动 Wiki
+  const handlePauseAllTasks = async (kind: 'video' | 'wiki') => {
+    const runningIds =
+      kind === 'video'
+        ? tasks
+            .filter(t => t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED')
+            .map(t => t.id)
+        : []
+    const wikiTargets =
+      kind === 'wiki' ? wikiTasks.filter(t => t.status === 'running' || t.status === 'queued') : []
     try {
       if (runningIds.length) {
         await pause_all_tasks(runningIds)
@@ -473,8 +483,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       const wikiOk = wikiResults.filter(r => r.status === 'fulfilled').length
       const wikiFail = wikiTargets.length - wikiOk
       toast.success(
-        `已一键暂停全部任务（视频 ${runningIds.length} 个、课件 ${wikiOk} 个）` +
-          (wikiFail > 0 ? `，${wikiFail} 个课件暂停失败` : ''),
+        kind === 'video'
+          ? `已一键暂停全部视频任务（${runningIds.length} 个）`
+          : `已一键暂停全部课件任务（${wikiOk} 个）` +
+            (wikiFail > 0 ? `，${wikiFail} 个课件暂停失败` : ''),
       )
       window.dispatchEvent(new Event('bilinote-refresh-task-center'))
     } catch {
@@ -482,9 +494,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }
   }
 
-  const handleResumeAllTasks = async () => {
-    const pausedIds = tasks.filter(t => t.status === 'PAUSED').map(t => t.id)
-    const wikiTargets = wikiTasks.filter(t => t.status === 'paused')
+  const handleResumeAllTasks = async (kind: 'video' | 'wiki') => {
+    const pausedIds = kind === 'video' ? tasks.filter(t => t.status === 'PAUSED').map(t => t.id) : []
+    const wikiTargets = kind === 'wiki' ? wikiTasks.filter(t => t.status === 'paused') : []
     try {
       if (pausedIds.length) {
         await resume_all_tasks(pausedIds)
@@ -494,8 +506,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       const wikiOk = wikiResults.filter(r => r.status === 'fulfilled').length
       const wikiFail = wikiTargets.length - wikiOk
       toast.success(
-        `已一键恢复全部任务（视频 ${pausedIds.length} 个、课件 ${wikiOk} 个）` +
-          (wikiFail > 0 ? `，${wikiFail} 个课件恢复失败` : ''),
+        kind === 'video'
+          ? `已一键恢复全部视频任务（${pausedIds.length} 个）`
+          : `已一键恢复全部课件任务（${wikiOk} 个）` +
+            (wikiFail > 0 ? `，${wikiFail} 个课件恢复失败` : ''),
       )
       window.dispatchEvent(new Event('bilinote-refresh-task-center'))
     } catch {
@@ -539,7 +553,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   // 只取课件摄入类任务（「视频笔记-」入库任务仍归任务中心视频页签），
   // 并按 (课程, 文件名) 去重取最新，与任务中心展示口径一致。
   useEffect(() => {
-    if (status !== 'loading') return
+    if (status !== 'loading' && !queueDrawerOpen) return
     let cancelled = false
     const fetchWikiTasks = async () => {
       try {
@@ -581,7 +595,21 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [status, apiBase])
+  }, [status, queueDrawerOpen, apiBase])
+
+  // 侧边栏「批量生成队列」入口：任意状态调出抽屉；
+  // 生成中多任务已内嵌展示面板时不重复打开，仅提示。
+  useEffect(() => {
+    const onOpenQueue = () => {
+      if (status === 'loading' && batchQueueTasks.length + wikiTasks.length > 1) {
+        toast('批量队列已在当前视图展示')
+        return
+      }
+      setQueueDrawerOpen(true)
+    }
+    window.addEventListener('bilinote-open-queue-panel', onOpenQueue)
+    return () => window.removeEventListener('bilinote-open-queue-panel', onOpenQueue)
+  }, [status, batchQueueTasks.length, wikiTasks.length])
 
   // 可清理的历史终态任务：视频 SUCCESS/FAILED + 课件 done/failed/cancelled
   const terminalVideoTasks = useMemo(
@@ -592,10 +620,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     () => wikiTasks.filter(t => t.status === 'done' || t.status === 'failed' || t.status === 'cancelled'),
     [wikiTasks],
   )
-  const clearableIds = useMemo(
-    () => [...terminalVideoTasks.map(t => t.id), ...terminalWikiTasks.map(t => t.id)],
-    [terminalVideoTasks, terminalWikiTasks],
-  )
+  // 清理勾选/全选/一键清理的作用范围 = 当前页签的终态任务，跨页签不串选
+  const videoClearableIds = useMemo(() => terminalVideoTasks.map(t => t.id), [terminalVideoTasks])
+  const wikiClearableIds = useMemo(() => terminalWikiTasks.map(t => t.id), [terminalWikiTasks])
+  const clearableIds = queueTab === 'video' ? videoClearableIds : wikiClearableIds
   const selectedClearable = useMemo(
     () => clearableIds.filter(id => selectedIds.has(id)),
     [clearableIds, selectedIds],
@@ -795,156 +823,102 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     document.body.removeChild(link)
   }
 
-  if (status === 'loading') {
-    const showBatchPanel = batchQueueTasks.length + wikiTasks.length > 1
-    if (!showBatchPanel) {
-      const isPausedSingle = taskStatus === 'PAUSED'
-      const singleInfo = videoStageInfo(taskStatus)
-      return (
-        <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
-          <StepBar steps={steps} currentStep={taskStatus} />
-          <div className="w-full max-w-md">
-            <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
-              <span>{singleInfo.label}</span>
-              <span className="font-mono font-semibold text-foreground">{singleInfo.pct}%</span>
-            </div>
-            <div
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={singleInfo.pct}
-              aria-label={singleInfo.label}
-              className="h-2 w-full overflow-hidden rounded-full bg-slate-100"
-            >
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${singleInfo.barColor}`}
-                style={{ width: `${singleInfo.pct}%` }}
-              />
-            </div>
-          </div>
-          {!isPausedSingle && <Loading className="h-5 w-5" />}
-          <div className="text-center text-sm">
-            <p className="text-lg font-bold text-slate-800">
-              {isPausedSingle ? '任务已暂停：' : '正在生成笔记：'}
-              {getTaskDisplayName(currentTask)}
-            </p>
-            <p className="mt-2 text-xs text-neutral-500">
-              {isPausedSingle
-                ? '点击下方按钮可随时恢复生成'
-                : '这可能需要几秒钟时间，取决于视频长度'}
-            </p>
-          </div>
-          {currentTask && (
-            <button
-              type="button"
-              onClick={() => handleTogglePauseTask(currentTask.id, taskStatus)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                isPausedSingle
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-              }`}
-            >
-              {isPausedSingle ? (
-                <>
-                  <Play className="h-3.5 w-3.5" />
-                  <span>继续生成</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="h-3.5 w-3.5" />
-                  <span>暂停任务</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
-      )
-    }
-
-    // 统计与总进度覆盖视频 + 课件 Wiki 两类任务；顶部 StepBar 仍聚焦当前视频
-    const wikiDone = wikiTasks.filter(t => t.status === 'done').length
-    const wikiFailed = wikiTasks.filter(t => t.status === 'failed').length
-    const wikiPaused = wikiTasks.filter(t => t.status === 'paused').length
-    const wikiCancelled = wikiTasks.filter(t => t.status === 'cancelled').length
-    const wikiRunning = wikiTasks.length - wikiDone - wikiFailed - wikiPaused - wikiCancelled
-    const doneCount = batchQueueTasks.filter(t => t.status === 'SUCCESS').length + wikiDone
-    const failCount = batchQueueTasks.filter(t => t.status === 'FAILED').length + wikiFailed
-    const pausedCount = batchQueueTasks.filter(t => t.status === 'PAUSED').length + wikiPaused
-    const runningCount =
-      batchQueueTasks.filter(
-        t => t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED',
-      ).length + wikiRunning
-    const totalCount = batchQueueTasks.length + wikiTasks.length
-    const totalPct = Math.round(
-      (batchQueueTasks.reduce((acc, t) => {
-        const info = videoStageInfo(t.status)
-        return acc + (t.status === 'FAILED' ? 100 : info.pct)
-      }, 0) +
-        wikiTasks.reduce(
-          (acc, t) =>
-            acc +
-            (t.status === 'failed' || t.status === 'cancelled'
-              ? 100
-              : Math.max(0, Math.min(100, t.progress || 0))),
-          0,
-        )) /
-        Math.max(totalCount, 1),
+  // 面板主体（生成中内嵌 / 侧边栏抽屉共用）：
+  // 统计、工具条与列表均按当前页签口径，视频与课件 Wiki 不混排
+  const renderQueuePanel = (inDrawer: boolean) => {
+    const tabVideo = queueTab === 'video'
+    const tabRunning = tabVideo
+      ? batchQueueTasks.filter(
+          t => t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED',
+        ).length
+      : wikiTasks.filter(t => t.status === 'running' || t.status === 'queued').length
+    const tabPaused = tabVideo
+      ? batchQueueTasks.filter(t => t.status === 'PAUSED').length
+      : wikiTasks.filter(t => t.status === 'paused').length
+    const tabDone = tabVideo
+      ? batchQueueTasks.filter(t => t.status === 'SUCCESS').length
+      : wikiTasks.filter(t => t.status === 'done').length
+    const tabFailed = tabVideo
+      ? batchQueueTasks.filter(t => t.status === 'FAILED').length
+      : wikiTasks.filter(t => t.status === 'failed').length
+    const tabCount = tabVideo ? batchQueueTasks.length : wikiTasks.length
+    const tabPct = Math.round(
+      (tabVideo
+        ? batchQueueTasks.reduce(
+            (acc, t) => acc + (t.status === 'FAILED' ? 100 : videoStageInfo(t.status).pct),
+            0,
+          )
+        : wikiTasks.reduce(
+            (acc, t) =>
+              acc +
+              (t.status === 'failed' || t.status === 'cancelled'
+                ? 100
+                : Math.max(0, Math.min(100, t.progress || 0))),
+            0,
+          )) /
+        Math.max(tabCount, 1),
     )
 
     return (
-      <div className="flex h-screen w-full flex-col overflow-hidden bg-slate-50/60">
+      <div className={`flex w-full flex-col overflow-hidden bg-slate-50/60 ${inDrawer ? 'h-full' : 'h-screen'}`}>
         {/* 当前聚焦任务的步骤条 */}
         <div className="shrink-0 border-b border-slate-200 bg-white px-6 pt-5 pb-4">
           <div className="mx-auto max-w-4xl">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  批量生成队列（视频 + 课件 Wiki）
+                  批量生成队列
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  当前聚焦：{getTaskDisplayName(currentTask)}（每 3 秒自动刷新进度）
+                  {inDrawer
+                    ? '视频与课件 Wiki 分页签查看（每 3 秒自动刷新进度）'
+                    : `当前聚焦：${getTaskDisplayName(currentTask)}（每 3 秒自动刷新进度）`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                {inDrawer && (
+                  <button
+                    type="button"
+                    onClick={() => setQueueDrawerOpen(false)}
+                    title="关闭批量队列"
+                    className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
                 <span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700">
-                  进行中 {runningCount}
+                  进行中 {tabRunning}
                 </span>
-                {pausedCount > 0 && (
+                {tabPaused > 0 && (
                   <span className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-700">
-                    已暂停 {pausedCount}
+                    已暂停 {tabPaused}
                   </span>
                 )}
                 <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">
-                  已完成 {doneCount}
+                  已完成 {tabDone}
                 </span>
-                {failCount > 0 && (
+                {tabFailed > 0 && (
                   <span className="rounded-full bg-red-50 px-2.5 py-1 font-medium text-red-700">
-                    失败 {failCount}
-                  </span>
-                )}
-                {wikiTasks.length > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 font-medium text-teal-700">
-                    <BookOpen className="h-3 w-3" />
-                    课件 Wiki {wikiTasks.length}
+                    失败 {tabFailed}
                   </span>
                 )}
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
-                  总进度 {totalPct}%
+                  总进度 {tabPct}%
                 </span>
-                {runningCount > 0 && (
+                {tabRunning > 0 && (
                   <button
                     type="button"
-                    onClick={handlePauseAllTasks}
+                    onClick={() => handlePauseAllTasks(queueTab)}
                     className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100"
                   >
                     <Pause className="h-3.5 w-3.5" />
                     <span>一键暂停全部</span>
                   </button>
                 )}
-                {pausedCount > 0 && (
+                {tabPaused > 0 && (
                   <button
                     type="button"
-                    onClick={handleResumeAllTasks}
+                    onClick={() => handleResumeAllTasks(queueTab)}
                     className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-700"
                   >
                     <Play className="h-3.5 w-3.5" />
@@ -984,22 +958,49 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               </div>
             </div>
 
-            {/* 总进度条 */}
+            {/* 页签：视频与课件 Wiki 分开查看，不混排 */}
+            <div className="mb-3 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setQueueTab('video')}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  tabVideo
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                视频任务 ({batchQueueTasks.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setQueueTab('wiki')}
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  !tabVideo
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <BookOpen className="h-3 w-3" />
+                课件 Wiki ({wikiTasks.length})
+              </button>
+            </div>
+
+            {/* 总进度条（当前页签口径） */}
             <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-slate-100">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 transition-all duration-500"
-                style={{ width: `${totalPct}%` }}
+                style={{ width: `${tabPct}%` }}
               />
             </div>
 
-            <StepBar steps={steps} currentStep={taskStatus} />
+            {tabVideo && <StepBar steps={steps} currentStep={taskStatus} />}
           </div>
         </div>
 
         {/* 多任务独立进度条列表 */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
           <div className="mx-auto max-w-4xl space-y-2.5">
-            {batchQueueTasks.map((t, idx) => {
+            {tabVideo && batchQueueTasks.map((t, idx) => {
               const info = videoStageInfo(t.status)
               const isFocused = t.id === currentTask?.id
               const isActive = t.status !== 'SUCCESS' && t.status !== 'FAILED' && t.status !== 'PAUSED'
@@ -1144,15 +1145,22 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 </div>
               )
             })}
+            {tabVideo && batchQueueTasks.length === 0 && (
+              <div className="flex h-40 flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                <Clock className="h-8 w-8 text-slate-300" />
+                <p>队列中暂无视频任务</p>
+              </div>
+            )}
 
-            {/* 课件 Wiki 摄入任务：与视频队列同屏展示，点击行跳转任务中心精确定位 */}
-            {wikiTasks.length > 0 && (
-              <div className="pt-3">
-                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                  <BookOpen className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>课件 Wiki 摄入 ({wikiTasks.length})</span>
-                </div>
-                <div className="space-y-2.5">
+            {/* 课件 Wiki 摄入任务：独立页签展示，点击行跳转任务中心精确定位 */}
+            {!tabVideo && wikiTasks.length === 0 && (
+              <div className="flex h-40 flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                <BookOpen className="h-8 w-8 text-slate-300" />
+                <p>暂无课件 Wiki 任务</p>
+              </div>
+            )}
+            {!tabVideo && wikiTasks.length > 0 && (
+              <div className="space-y-2.5">
                   {wikiTasks.map(t => {
                     const meta = WIKI_STATUS_META[t.status] || WIKI_STATUS_META.running
                     const pct = Math.max(0, Math.min(100, Math.round(t.progress || 0)))
@@ -1326,7 +1334,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       </div>
                     )
                   })}
-                </div>
               </div>
             )}
           </div>
@@ -1335,7 +1342,75 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     )
   }
 
-  if (status === 'idle') {
+  const renderMainView = () => {
+    if (status === 'loading') {
+      const showBatchPanel = batchQueueTasks.length + wikiTasks.length > 1
+      if (!showBatchPanel) {
+        const isPausedSingle = taskStatus === 'PAUSED'
+        const singleInfo = videoStageInfo(taskStatus)
+        return (
+          <div className="flex h-screen w-full flex-col items-center justify-center space-y-4 text-neutral-500">
+            <StepBar steps={steps} currentStep={taskStatus} />
+            <div className="w-full max-w-md">
+              <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+                <span>{singleInfo.label}</span>
+                <span className="font-mono font-semibold text-foreground">{singleInfo.pct}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={singleInfo.pct}
+                aria-label={singleInfo.label}
+                className="h-2 w-full overflow-hidden rounded-full bg-slate-100"
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${singleInfo.barColor}`}
+                  style={{ width: `${singleInfo.pct}%` }}
+                />
+              </div>
+            </div>
+            {!isPausedSingle && <Loading className="h-5 w-5" />}
+            <div className="text-center text-sm">
+              <p className="text-lg font-bold text-slate-800">
+                {isPausedSingle ? '任务已暂停：' : '正在生成笔记：'}
+                {getTaskDisplayName(currentTask)}
+              </p>
+              <p className="mt-2 text-xs text-neutral-500">
+                {isPausedSingle
+                  ? '点击下方按钮可随时恢复生成'
+                  : '这可能需要几秒钟时间，取决于视频长度'}
+              </p>
+            </div>
+            {currentTask && (
+              <button
+                type="button"
+                onClick={() => handleTogglePauseTask(currentTask.id, taskStatus)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                  isPausedSingle
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                {isPausedSingle ? (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    <span>继续生成</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5" />
+                    <span>暂停任务</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        )
+      }
+      return renderQueuePanel(false)
+    }
+    if (status === 'idle') {
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center space-y-3 text-neutral-500">
         <Idle />
@@ -1575,6 +1650,22 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         </div>
       )}
     </div>
+  )
+  }
+
+  return (
+    <>
+      {renderMainView()}
+      {/* 独立入口抽屉：与生成中内嵌面板共用同一主体 */}
+      {queueDrawerOpen && (
+        <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
+          <div className="flex-1" onClick={() => setQueueDrawerOpen(false)} />
+          <div className="h-full w-full max-w-3xl border-l border-slate-200 bg-white shadow-lg">
+            {renderQueuePanel(true)}
+          </div>
+        </div>
+      )}
+    </>
   )
 })
 

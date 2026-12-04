@@ -385,20 +385,40 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     () => filteredTasks.filter(t => t.status === 'failed'),
     [filteredTasks],
   )
+  // 清理范围：终态行（done/failed/cancelled）支持多选清理；
+  // 与可暂停任务共用 selectedIds：暂停/恢复只认可暂停子集，清理只认终态子集
+  const finishedRows = useMemo(
+    () =>
+      pipelineRows.filter(
+        r => r.status === 'done' || r.status === 'failed' || r.status === 'cancelled',
+      ),
+    [pipelineRows],
+  )
+  const selectableIds = useMemo(
+    () => [
+      ...pausableTasks.map(t => t.id),
+      ...finishedRows.flatMap(r => r.segments.map(s => s.id)),
+    ],
+    [pausableTasks, finishedRows],
+  )
+  const selectedTerminalRows = useMemo(
+    () => finishedRows.filter(r => r.segments.every(s => selectedIds.has(s.id))),
+    [finishedRows, selectedIds],
+  )
   const selectedTargets = useMemo(
     () => pausableTasks.filter(t => selectedIds.has(t.id)),
     [pausableTasks, selectedIds],
   )
-  const allSelected = pausableTasks.length > 0 && selectedTargets.length === pausableTasks.length
-  const someSelected = selectedTargets.length > 0 && !allSelected
+  const allSelected = selectableIds.length > 0 && selectableIds.every(id => selectedIds.has(id))
+  const someSelected = selectableIds.some(id => selectedIds.has(id)) && !allSelected
 
   const toggleAll = () =>
     setSelectedIds(prev => {
       const next = new Set(prev)
-      if (pausableTasks.every(t => prev.has(t.id))) {
-        pausableTasks.forEach(t => next.delete(t.id))
+      if (selectableIds.every(id => prev.has(id))) {
+        selectableIds.forEach(id => next.delete(id))
       } else {
-        pausableTasks.forEach(t => next.add(t.id))
+        selectableIds.forEach(id => next.add(id))
       }
       return next
     })
@@ -472,6 +492,48 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       if (okCount > 0) toast.success(`已清除 ${okCount} 条失败记录`)
       if (failed > 0) toast.error(`${failed} 条清除失败，请重试`)
       fetchCenterTasks()
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  // 终态行多选清理：dismiss 后端已落盘，清理后重启不复活；
+  // 本机视频任务同步打队列清理标记（与批量面板同口径），笔记与课件全部保留。
+  const handleClearHistoryRows = async (rows: typeof finishedRows) => {
+    if (!rows.length || bulkBusy) return
+    const ids = rows.flatMap(r => r.segments.map(s => s.id))
+    const ok = window.confirm(
+      `确认清除 ${rows.length} 条已完成/失败的历史任务记录？\n仅移除任务中心与批量队列记录，不会删除已生成的笔记与课件。`,
+    )
+    if (!ok) return
+    setBulkBusy(true)
+    try {
+      const localVideoIds = ids.filter(id =>
+        useTaskStore
+          .getState()
+          .tasks.some(t => t.id === id && (t.status === 'SUCCESS' || t.status === 'FAILED')),
+      )
+      if (localVideoIds.length) useTaskStore.getState().markTasksQueueCleared(localVideoIds)
+      const results = await Promise.allSettled(
+        ids.map(async id => {
+          const res = await fetch(
+            `${apiBase}/api/tasks/center/${encodeURIComponent(id)}/dismiss`,
+            { method: 'POST', headers: useAuthStore.getState().getAuthHeaders() },
+          )
+          if (!res.ok) throw new Error('dismiss failed')
+        }),
+      )
+      const failed = results.filter(r => r.status === 'rejected').length
+      const okCount = ids.length - failed
+      if (okCount > 0) toast.success(`已清除 ${okCount} 条历史记录（笔记与课件已保留）`)
+      if (failed > 0) toast.error(`${failed} 条清除失败，请重试`)
+      const idSet = new Set(ids)
+      setTasks(prev => prev.filter(t => !idSet.has(t.id)))
+      setSelectedIds(prev => {
+        const next = new Set(prev)
+        ids.forEach(id => next.delete(id))
+        return next
+      })
     } finally {
       setBulkBusy(false)
     }
@@ -762,9 +824,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             </div>
 
             {/* 批量控制：多选 + 一键暂停/恢复，避免计费窗口内烧完模型额度 */}
-            {isAdmin && (pausableTasks.length > 0 || failedTasks.length > 0) && (
+            {isAdmin && (pausableTasks.length > 0 || failedTasks.length > 0 || finishedRows.length > 0) && (
               <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-2">
-                {pausableTasks.length > 0 && (
+                {selectableIds.length > 0 && (
                   <>
                     <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-slate-600">
                       <input
@@ -821,6 +883,24 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     清理失败 ({failedTasks.length})
                   </button>
                 )}
+                {finishedRows.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() =>
+                      handleClearHistoryRows(
+                        selectedTerminalRows.length ? selectedTerminalRows : finishedRows,
+                      )
+                    }
+                    title="仅移除任务中心与批量队列记录，不会删除已生成的笔记与课件；清理后重启不再复活"
+                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {selectedTerminalRows.length
+                      ? `清理勾选 (${selectedTerminalRows.length})`
+                      : `清理已完成 (${finishedRows.length})`}
+                  </button>
+                )}
                 <span className="ml-auto text-[10px] text-slate-400">暂停即停额度消耗，可随时恢复</span>
               </div>
             )}
@@ -846,8 +926,13 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     const statusMeta = STATUS_META[row.status] || STATUS_META.running
                     const pct = Math.max(0, Math.min(100, Math.round(row.progress || 0)))
                     const pausableSegs = row.segments.filter(isPausable)
+                    const rowFinished =
+                      row.status === 'done' || row.status === 'failed' || row.status === 'cancelled'
+                    const selectableSegs = rowFinished
+                      ? [...pausableSegs, ...row.segments]
+                      : pausableSegs
                     const rowSelected =
-                      pausableSegs.length > 0 && pausableSegs.every(s => selectedIds.has(s.id))
+                      selectableSegs.length > 0 && selectableSegs.every(s => selectedIds.has(s.id))
                     const activeSeg = row.segments.find(
                       s => s.status === 'running' || s.status === 'queued' || s.status === 'paused',
                     )
@@ -899,14 +984,14 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         }${focusRowKey === row.key ? ' ring-2 ring-primary/60' : ''}`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          {pausableSegs.length > 0 && (
+                          {selectableSegs.length > 0 && (
                             <input
                               type="checkbox"
                               checked={rowSelected}
                               onChange={() =>
                                 setSelectedIds(prev => {
                                   const next = new Set(prev)
-                                  pausableSegs.forEach(s =>
+                                  selectableSegs.forEach(s =>
                                     rowSelected ? next.delete(s.id) : next.add(s.id),
                                   )
                                   return next
