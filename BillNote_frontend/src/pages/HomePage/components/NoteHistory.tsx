@@ -220,6 +220,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
       if (!file) return
       try {
         const res: any = await replaceVideoApi(task.id, file)
+        if (res?.skipped) {
+          toast('视频内容与原文件相同，已跳过替换')
+          return
+        }
         const newTitle = res?.display_name || task.audioMeta?.title
         updateTaskContent(task.id, {
           formData: { ...task.formData, video_url: res?.video_url || task.formData?.video_url },
@@ -266,6 +270,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId }) => {
         // 必须传 name（与其余摄入入口一致），传 id 会落到错误课程目录。
         const courseKey = activeCourse.name || 'kcsm'
         const preview: any = await replacePdfApi(task.id, file, { course: courseKey, confirm: false })
+        if (preview?.skipped) {
+          toast('课件内容与原文件相同，已跳过替换')
+          return
+        }
         const lines = [
           `新课件：${preview?.new_name || file.name}`,
           preview?.old_raw ? `旧课件：${preview.old_raw}` : '旧课件：（无绑定）',

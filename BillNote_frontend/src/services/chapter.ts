@@ -74,3 +74,21 @@ export const replacePdfApi = (
     headers: { 'Content-Type': 'multipart/form-data' },
   })
 }
+
+// 资产级替换课件（看板课件节点入口）：同哈希跳过；异内容迁移全部绑定 + 后台摄入 + 旧资产安全清理
+export const replacePdfAssetApi = (
+  old_filename: string,
+  file: File,
+  course?: string,
+  opts: { provider_id?: string; model_name?: string } = {},
+) => {
+  const formData = new FormData()
+  formData.append('old_filename', old_filename)
+  formData.append('file', file)
+  formData.append('course', course || 'kcsm')
+  if (opts.provider_id) formData.append('provider_id', opts.provider_id)
+  if (opts.model_name) formData.append('model_name', opts.model_name)
+  return request.post('/chapter/replace-pdf-asset', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}

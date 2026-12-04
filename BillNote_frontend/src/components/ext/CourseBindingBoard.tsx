@@ -13,13 +13,15 @@ import {
   Pencil,
   Link2,
   RotateCcw,
+  Search,
+  Upload,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { useTaskStore } from '@/store/taskStore'
 import { wikiStageLabel, videoStageInfo } from '@/utils/taskProgress'
 import toast from 'react-hot-toast'
-import { bindChapterPdfApi, unbindChapterPdfApi } from '@/services/chapter.ts'
+import { bindChapterPdfApi, unbindChapterPdfApi, replaceVideoApi, replacePdfAssetApi } from '@/services/chapter.ts'
 
 /**
  * 视频（章节）↔ 课件（PDF）N:M 关联看板。
@@ -211,6 +213,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   // 任务中心首轮拉取成功后才判定「记录已被清理」，避免加载期误报
   const [centerLoaded, setCenterLoaded] = useState(false)
   const [resubmitBusy, setResubmitBusy] = useState(false)
+  const [replaceBusy, setReplaceBusy] = useState(false)
+  // ── 搜索定位 + 状态过滤（仅视图态，不持久化）──
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'isolated' | 'failed' | 'active' | 'replaced'>('all')
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const panRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null)
@@ -588,6 +594,71 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     return v?.state === 'ingest_failed' || p?.state === 'failed'
   }
 
+  // ── 搜索 + 状态过滤：未命中节点淡出（两条件 AND）──
+  const isActiveNode = (n: BoardNode) =>
+    n.side === 'pdf'
+      ? n.state === 'ingesting'
+      : centerTasks.some(
+          c => c.kind === 'video' && c.id === n.id && (c.status === 'running' || c.status === 'paused' || c.status === 'queued'),
+        )
+
+  const filterCounts = useMemo(
+    () => ({
+      isolated: nodes.filter(n => n.orphan).length,
+      failed: nodes.filter(n => n.state === 'ingest_failed' || n.state === 'failed').length,
+      active: nodes.filter(isActiveNode).length,
+      replaced: nodes.filter(n => n.state === 'video_replaced').length,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nodes, centerTasks],
+  )
+
+  const dimmedIds = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const pass = (n: BoardNode) => {
+      if (q && !n.label.toLowerCase().includes(q)) return false
+      switch (statusFilter) {
+        case 'isolated':
+          return n.orphan
+        case 'failed':
+          return n.state === 'ingest_failed' || n.state === 'failed'
+        case 'active':
+          return isActiveNode(n)
+        case 'replaced':
+          return n.state === 'video_replaced'
+        default:
+          return true
+      }
+    }
+    return new Set(nodes.filter(n => !pass(n)).map(n => n.id))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodes, query, statusFilter, centerTasks])
+
+  const matchCount = nodes.length - dimmedIds.size
+
+  /** 节点中心对齐容器中心（沿用当前缩放） */
+  const centerOnNode = (id: string) => {
+    const el = containerRef.current
+    const p = layout.pos.get(id)
+    if (!el || !p) return
+    const v = viewRef.current
+    setView({
+      ...v,
+      x: el.clientWidth / 2 - (p.x + NODE_W / 2) * v.k,
+      y: el.clientHeight / 2 - (p.y + NODE_H / 2) * v.k,
+    })
+  }
+
+  const locateFirstMatch = () => {
+    const hit = nodes.find(n => !dimmedIds.has(n.id))
+    if (!hit) {
+      toast('无命中节点：请调整关键词或过滤条件')
+      return
+    }
+    centerOnNode(hit.id)
+    setSelectedId(hit.id)
+  }
+
   // 已清理任务兜底：台账终态但任务中心无记录 → 看板内直接重新提交
   const selectedCleaned = useMemo(() => {
     if (!selected || !isAdmin || !centerLoaded) return false
@@ -662,6 +733,113 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     } finally {
       setResubmitBusy(false)
     }
+  }
+
+  // Delete 直接解绑选中连线 / Esc 取消选中（输入框与输入法组合期间忽略）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (
+        t &&
+        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      )
+        return
+      if (e.isComposing) return
+      if (e.key === 'Escape') {
+        setSelectedEdge(null)
+        setConfirmUnbind(false)
+        setSelectedId(null)
+        return
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && editMode && isAdmin && selectedEdge) {
+        e.preventDefault()
+        const edge = selectedEdge
+        setSelectedEdge(null)
+        setConfirmUnbind(false)
+        void doUnbind(edge.videoId, edge.pdfId)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editMode, isAdmin, selectedEdge, doUnbind])
+
+  // ── 替换入口：内容哈希相同直接跳过，不同才走替换流程 ──
+  const pickFile = (accept: string, onPick: (file: File) => void) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = accept
+    input.onchange = () => {
+      const file = input.files?.[0]
+      input.value = ''
+      if (file) onPick(file)
+    }
+    input.click()
+  }
+
+  const handleReplaceVideo = () => {
+    if (!selected || selected.side !== 'video' || replaceBusy) return
+    const taskId = selected.id
+    pickFile('video/*', async file => {
+      setReplaceBusy(true)
+      try {
+        const res: any = await replaceVideoApi(taskId, file)
+        if (res?.skipped) {
+          toast('视频内容与原文件相同，已跳过替换')
+          return
+        }
+        const t = useTaskStore.getState().tasks.find(x => x.id === taskId)
+        useTaskStore.getState().updateTaskContent(taskId, {
+          formData: { ...t?.formData, video_url: res?.video_url || t?.formData?.video_url },
+          audioMeta: {
+            ...t?.audioMeta,
+            title: res?.display_name || t?.audioMeta?.title,
+            video_id: res?.display_name || t?.audioMeta?.video_id,
+          },
+        } as any)
+        useTaskStore.getState().markVideoReplaced(taskId, res?.video_replaced_at)
+        toast.success('视频已替换，笔记待重新生成')
+        void fetchAll(true)
+      } catch (e: any) {
+        toast.error(e?.detail || e?.msg || '替换视频失败')
+      } finally {
+        setReplaceBusy(false)
+      }
+    })
+  }
+
+  const handleReplacePdf = () => {
+    if (!selected || selected.side !== 'pdf' || replaceBusy) return
+    const oldName = selected.id
+    const item = ledger.find(i => i.kind === 'courseware' && i.name === oldName)
+    const targetCourse = course === ALL_COURSES ? item?.course || 'kcsm' : course
+    pickFile('.pdf,.pptx,.md,.txt', async file => {
+      setReplaceBusy(true)
+      try {
+        const res: any = await replacePdfAssetApi(oldName, file, targetCourse)
+        if (res?.skipped) {
+          toast('课件内容与原文件相同，已跳过替换')
+          return
+        }
+        const saved = res?.pdf_filename || oldName
+        if (saved !== oldName) {
+          // 资产级替换：DB 绑定后端已 remap，本地全部绑定跟随迁移
+          const tids = new Set([...Object.keys(chapterPdfsMap), ...Object.keys(chapterPdfMap)])
+          for (const tid of tids) {
+            if (pdfsOf(tid).includes(oldName)) {
+              unbindChapterPdf(tid, oldName)
+              bindChapterPdf(tid, saved)
+            }
+          }
+          if (selectedId === oldName) setSelectedId(saved)
+        }
+        toast.success(`课件已替换为《${saved}》，正在后台摄入`)
+        void fetchAll(true)
+      } catch (e: any) {
+        toast.error(e?.detail || e?.msg || '替换课件失败')
+      } finally {
+        setReplaceBusy(false)
+      }
+    })
   }
 
   return (
@@ -771,12 +949,71 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
           </div>
         </div>
 
+        {/* 搜索定位 + 状态过滤：未命中节点淡出，Enter/定位按钮居中首个命中 */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/60 px-4 py-1.5">
+          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1">
+            <Search className="h-3 w-3 text-slate-400" />
+            <input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') locateFirstMatch()
+              }}
+              placeholder="搜索节点，Enter 定位"
+              className="w-40 bg-transparent text-[11px] text-slate-700 outline-none placeholder:text-slate-400"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="text-slate-400 hover:text-slate-600"
+                title="清除关键词"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          {(
+            [
+              ['all', '全部', nodes.length],
+              ['isolated', '孤立', filterCounts.isolated],
+              ['failed', '失败', filterCounts.failed],
+              ['active', '进行中', filterCounts.active],
+              ['replaced', '已替换', filterCounts.replaced],
+            ] as const
+          ).map(([k, label, count]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setStatusFilter(k)}
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                statusFilter === k
+                  ? 'border-violet-600 bg-violet-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {label} {count}
+            </button>
+          ))}
+          {(query || statusFilter !== 'all') && (
+            <span className="text-[10px] text-slate-500">{matchCount} 命中</span>
+          )}
+          <button
+            type="button"
+            onClick={locateFirstMatch}
+            title="居中并选中首个命中节点"
+            className="ml-auto rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+          >
+            定位
+          </button>
+        </div>
+
         {/* 编辑态视觉提示：与只读态明确区分 */}
         {editMode && isAdmin && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-violet-200 bg-violet-50 px-4 py-1.5 text-[11px] text-violet-700">
             <Pencil className="h-3 w-3 shrink-0" />
             <span>
-              编辑关联模式：节点可自由拖拽布局；从节点边缘连接点拖到对侧节点建立绑定；点击连线选中后可解除；详情面板支持勾选多选。
+              编辑关联模式：节点可自由拖拽布局；从节点边缘连接点拖到对侧节点建立绑定；点击连线选中后可解除（Delete 快捷解绑 · Esc 取消）；详情面板支持勾选多选。
             </span>
             <button
               type="button"
@@ -799,6 +1036,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             ref={containerRef}
             className="relative min-w-0 flex-1 cursor-grab touch-none overflow-hidden bg-slate-50 active:cursor-grabbing"
             onPointerDown={e => {
+              // 确认条按钮等交互元素：不平移不捕获，否则 click 被指针捕获吞掉
+              if ((e.target as Element).closest('button, input, select, a')) return
               panRef.current = {
                 startX: e.clientX,
                 startY: e.clientY,
@@ -924,7 +1163,13 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                                   : '#c4b5fd'
                           }
                           strokeWidth={isSelectedEdge ? 3 : highlighted ? 2.5 : 1.5}
-                          opacity={selectedId && !highlighted && !isSelectedEdge ? 0.3 : 0.9}
+                          opacity={
+                            dimmedIds.has(e.videoId) || dimmedIds.has(e.pdfId)
+                              ? 0.15
+                              : selectedId && !highlighted && !isSelectedEdge
+                                ? 0.3
+                                : 0.9
+                          }
                         />
                         {/* 编辑态加宽透明热区：点击连线选中（与节点/平移手势隔离） */}
                         {editMode && (
@@ -957,6 +1202,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       <g
                         key={`${n.side}:${n.id}`}
                         transform={`translate(${p.x},${p.y})`}
+                        opacity={dimmedIds.has(n.id) ? 0.25 : 1}
                         className="cursor-move"
                         onPointerDown={e => {
                           e.stopPropagation()
@@ -1121,7 +1367,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             )}
             <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/85 px-2 py-1 text-[10px] text-slate-400">
               {editMode
-                ? '编辑态：拖节点自由布局 · 连接点拖到对侧节点建绑定 · 点击连线解除 · 空白处拖拽平移'
+                ? '编辑态：拖节点自由布局 · 连接点拖到对侧节点建绑定 · 点击连线解除（Delete 快捷解绑 · Esc 取消） · 空白处拖拽平移'
                 : '拖节点自由布局 · 空白处拖拽平移 · 滚轮缩放 · 点击节点查看详情'}
             </div>
           </div>
@@ -1273,6 +1519,22 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               </div>
 
               <div className="flex flex-col gap-1.5">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={replaceBusy}
+                    onClick={selected.side === 'video' ? handleReplaceVideo : handleReplacePdf}
+                    title={
+                      selected.side === 'video'
+                        ? '上传新视频：内容相同跳过，不同则替换并打待重生成标记'
+                        : '上传新课件：内容相同跳过，不同则迁移全部绑定并重摄入'
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-1.5 text-[11px] font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-50"
+                  >
+                    <Upload className="h-3 w-3" />
+                    {selected.side === 'video' ? '替换视频' : '替换课件'}
+                  </button>
+                )}
                 {selected.side === 'video' && selected.state === 'video_replaced' && isAdmin && (
                   <button
                     type="button"

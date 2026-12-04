@@ -7,6 +7,7 @@
 import os
 import re
 import shutil
+import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -62,6 +63,21 @@ def _safe_filename(name: str) -> str:
 # 避免章节管理链路触发转写器模块的重型导入。
 def _note_output_dir() -> Path:
     return Path(os.getenv("NOTE_OUTPUT_DIR", "note_results"))
+
+
+def _find_video_file(rec: dict) -> Optional[Path]:
+    """定位当前视频磁盘文件：display_name/video_id 候选 × 常见扩展名（与 rename 同口径）。"""
+    uploads_dir = _uploads_dir()
+    candidates = []
+    for cand in (rec.get("display_name") or "", rec.get("video_id") or ""):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+    for cand in candidates:
+        for ext in (".mp4", ".webm", ".ogg", ".mov", ".mkv"):
+            p = uploads_dir / f"{cand}{ext}"
+            if p.exists():
+                return p
+    return None
 
 
 _TERMINAL_TASK_STATUSES = {"SUCCESS", "FAILED", "FAILD"}
@@ -266,6 +282,21 @@ def replace_video(
             raise HTTPException(status_code=404, detail="任务不存在")
         _ensure_not_in_flight(task_id)
 
+        # 内容相同直接跳过：与磁盘当前视频比 sha256，相同不动任何资产
+        data = file.file.read()
+        current = _find_video_file(rec)
+        if (
+            current is not None
+            and hashlib.sha256(current.read_bytes()).hexdigest() == hashlib.sha256(data).hexdigest()
+        ):
+            return R.success({
+                "skipped": True,
+                "identical": True,
+                "task_id": task_id,
+                "display_name": rec.get("display_name") or "",
+            })
+        file.file.seek(0)
+
         safe_name = _safe_filename(file.filename or "")
         uploads_dir = _uploads_dir()
         uploads_dir.mkdir(parents=True, exist_ok=True)
@@ -452,6 +483,20 @@ def replace_pdf(
     old_raw = rec.get("pdf_filename") or ""
     data = file.file.read()
 
+    # 内容相同直接跳过（两阶段同口径）：不替换不重摄入
+    old_path = (paths.raw_dir / old_raw).resolve() if old_raw else None
+    if (
+        old_path is not None
+        and old_path.exists()
+        and hashlib.sha256(old_path.read_bytes()).hexdigest() == hashlib.sha256(data).hexdigest()
+    ):
+        return R.success({
+            "skipped": True,
+            "identical": True,
+            "dry_run": not confirm,
+            "pdf_filename": old_raw,
+        })
+
     with wiki_ext._wiki_queue_lock:
         queue_items = wiki_ext._load_wiki_queue()
 
@@ -552,6 +597,112 @@ def replace_pdf(
         "pdf_filename": saved,
         "job_id": job_id,
         "course": course,
+        "replace_cleanup": cleanup,
+    })
+
+
+# ── 接口 3.6：资产级替换课件（看板课件节点：全部绑定迁移）─────────────
+
+
+@router.post("/replace-pdf-asset")
+def replace_pdf_asset(
+    bg: BackgroundTasks,
+    old_filename: str = Form(...),
+    file: UploadFile = File(...),
+    course: str = Form(default="kcsm"),
+    provider_id: Optional[str] = Form(default=None),
+    model_name: Optional[str] = Form(default=None),
+    _user: dict = Depends(require_admin_dep),
+):
+    """资产级替换课件：同哈希跳过；异内容迁移全部章节绑定 + 后台摄入。
+
+    与 replace-pdf（单章节）的差异：课件是课程级资产（N:M），替换后所有
+    绑定旧课件的章节跟随新文件；旧资产清理复用 replace_cleanup 收尾
+    （标 superseded → 复查引用 → 无引用才删旧 raw），提交失败回滚绑定。
+    """
+    from app.routers import wiki_ext
+
+    old = Path(old_filename).name
+    name = Path(file.filename or "").name
+    if not name or Path(name).suffix.lower() not in {".pptx", ".pdf", ".md", ".txt"}:
+        raise HTTPException(status_code=400, detail=f"仅支持 .pptx/.pdf/.md/.txt 课件: {name}")
+    paths = wiki_ext._wiki_paths(course)
+    old_path = (paths.raw_dir / old).resolve()
+    if not old or not old_path.exists():
+        raise HTTPException(status_code=404, detail=f"旧课件不存在: {old}")
+    data = file.file.read()
+    if hashlib.sha256(old_path.read_bytes()).hexdigest() == hashlib.sha256(data).hexdigest():
+        return R.success({"skipped": True, "identical": True, "pdf_filename": old})
+
+    with wiki_ext._wiki_queue_lock:
+        queue_items = wiki_ext._load_wiki_queue()
+    busy = [
+        x for x in queue_items
+        if (Path(str(x.get("raw_path") or "")).name == old or x.get("filename") == old)
+        and str(x.get("stage") or "") != "failed"
+    ]
+    if busy:
+        raise HTTPException(status_code=409, detail="旧课件存在在途摄入任务，请先等待完成或取消")
+    for tid in [tid for tid, pdf in (list_pdf_bindings() or {}).items() if pdf == old]:
+        _ensure_not_in_flight(tid)
+    # 先验证模型可用再动任何资产，避免绑定改了却提交不了
+    wiki_ext.resolve_llm(provider_id, model_name, role="compile")
+
+    file.file.seek(0)
+    saved = wiki_ext._save_raw_file(paths.raw_dir, name, file.file, course)
+    dest = (paths.raw_dir / saved).resolve()
+    cleanup = None
+    if saved != old:
+        cleanup = {"old_raw": old, "new_raw": saved, "task_id": None, "course": course}
+    # 同名异内容覆盖（课程模式）无旧资产可清，force 重摄入刷新词条
+    force = cleanup is None
+    migrated = remap_pdf_filenames({old: saved}) if cleanup else 0
+    try:
+        job_id = wiki_ext._create_job(course, saved)
+        wiki_ext._update_job(
+            job_id, stage="queued", progress=10,
+            message=f"替换课件《{saved}》已加入摄入队列...",
+        )
+        item = {
+            "id": job_id,
+            "filename": saved,
+            "text": "",
+            "provider_id": provider_id,
+            "model_name": model_name,
+            "video_context": "",
+            "course": course,
+            "source_tags": ["courseware"],
+            "force": force,
+            "raw_path": str(dest),
+            "stage": "queued",
+        }
+        if cleanup:
+            # 随队列落盘：重启续跑后 done 收尾仍能拿到清理参数
+            item["replace_cleanup"] = cleanup
+        wiki_ext._persist_wiki_queue_item(item)
+        bg.add_task(
+            wiki_ext._dispatch_wiki_ingest_batch,
+            [((saved, "", provider_id, model_name, "", course, job_id,
+               ("courseware",), force), {"raw_path": dest})],
+        )
+    except HTTPException:
+        if cleanup:
+            remap_pdf_filenames({saved: old})
+        raise
+    except Exception as e:
+        # 提交失败回滚绑定；旧 raw/旧来源页未动，失败路径旧资产无损
+        if cleanup:
+            remap_pdf_filenames({saved: old})
+        logger.error(f"replace-pdf-asset 提交失败已回滚绑定: old={old} {e}")
+        raise HTTPException(status_code=500, detail=f"替换摄入提交失败，绑定已回滚：{e}")
+
+    logger.info(f"资产级替换课件: {old} -> {saved} migrated={migrated} job={job_id}")
+    return R.success({
+        "skipped": False,
+        "old_raw": old,
+        "pdf_filename": saved,
+        "job_id": job_id,
+        "migrated_bindings": migrated,
         "replace_cleanup": cleanup,
     })
 
