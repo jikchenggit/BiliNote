@@ -9,6 +9,16 @@ import { stripThinking } from '@/utils/thinking'
 const AUTO_INGESTED_KEY = 'bilinote-auto-ingested-tasks'
 const TRANSCRIPT_REFRESH_KEY = 'bilinote-transcript-refresh-v1'
 
+// 在途去重：改为「提交成功才标记」后，重叠的两轮轮询可能同时看到 SUCCESS
+// 各自提交；模块级 Set 挡住重复提交（localStorage 标记只在 r.ok 后写）。
+const inflightAutoIngest = new Set<string>()
+// 补触发对账每会话只跑一次；拉取失败时复位，下次加载再试
+let autoIngestReconciled = false
+
+function normWs(s: string): string {
+  return s.replace(/\s+/g, ' ').trim()
+}
+
 function hasBeenAutoIngested(taskId: string): boolean {
   try {
     const raw = localStorage.getItem(AUTO_INGESTED_KEY)
@@ -32,6 +42,68 @@ function markAutoIngested(taskId: string): void {
   } catch {
     // ignore
   }
+}
+
+function unmarkAutoIngested(taskId: string): void {
+  try {
+    const raw = localStorage.getItem(AUTO_INGESTED_KEY)
+    if (!raw) return
+    const arr: string[] = JSON.parse(raw)
+    localStorage.setItem(AUTO_INGESTED_KEY, JSON.stringify(arr.filter(id => id !== taskId)))
+  } catch {
+    // ignore
+  }
+}
+
+interface AutoIngestPayload {
+  taskId: string
+  title: string
+  markdown: string
+  courseName: string
+  providerId?: string
+  modelName?: string
+}
+
+/**
+ * 提交视频笔记自动入库。只有后端真正受理（r.ok）才写 localStorage 标记；
+ * 失败/拒绝不标记，留给台账对账补触发重试（旧版先标记后提交，
+ * 请求失败会把笔记永久挡在 Wiki 外）。
+ */
+function submitAutoIngest(p: AutoIngestPayload, opts?: { force?: boolean }): void {
+  if (inflightAutoIngest.has(p.taskId)) return
+  if (!opts?.force && hasBeenAutoIngested(p.taskId)) return
+  inflightAutoIngest.add(p.taskId)
+  fetch('/api/ext/wiki/ingest-note', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...useAuthStore.getState().getAuthHeaders(),
+    },
+    body: JSON.stringify({
+      title: p.title,
+      content: p.markdown,
+      course: p.courseName,
+      provider_id: p.providerId || undefined,
+      model_name: p.modelName || undefined,
+    }),
+  })
+    .then(r => {
+      if (r.ok) {
+        markAutoIngested(p.taskId)
+        useNotificationStore.getState().addNotification({
+          kind: 'wiki',
+          title: `已提交自动入库「${p.courseName}」Wiki：${p.title}`,
+          detail: '视频笔记已加入课件 Wiki 后台编译队列',
+          course: p.courseName,
+          taskId: p.taskId,
+          dedupeKey: `wiki-auto:${p.taskId}`,
+        })
+      } else {
+        console.warn(`⚠️ 自动入库 Wiki 被拒绝（HTTP ${r.status}），不标记，等待补触发：`, p.taskId)
+      }
+    })
+    .catch(err => console.warn('自动入库 Wiki 失败（不标记，下次加载对账补提交）：', err))
+    .finally(() => inflightAutoIngest.delete(p.taskId))
 }
 
 export const useTaskPolling = (interval = 3000) => {
@@ -81,6 +153,78 @@ export const useTaskPolling = (interval = 3000) => {
     })()
   }, [tasks])
 
+  // 台账对账补触发（每会话一次）：已 SUCCESS 但台账里没有任何入库记录的笔记
+  // （旧版 mark-before-fetch 失败残留 / 提交前页面关闭）清除陈旧标记并补提交。
+  // 台账已有记录（含 failed/cancelled）的不自动重提，由用户在任务中心显式重试。
+  const reconcileStartedRef = useRef(false)
+  useEffect(() => {
+    if (autoIngestReconciled || reconcileStartedRef.current) return
+    const courseState = useCourseStore.getState()
+    if (!courseState.autoIngestToWiki) return
+    if (useAuthStore.getState().user?.role !== 'admin') return
+    const candidates = tasks.filter(
+      t => t.status === 'SUCCESS' && typeof t.markdown === 'string' && t.markdown.trim().length >= 10,
+    )
+    if (candidates.length === 0) return
+    const courseNameOf = (t: (typeof candidates)[number]) => {
+      const cid = courseState.taskCourseMap[t.id] || courseState.activeCourseId
+      return (
+        courseState.courses.find(c => c.id === cid)?.name ||
+        courseState.courses[0]?.name ||
+        'KCSM'
+      )
+    }
+    reconcileStartedRef.current = true
+    ;(async () => {
+      try {
+        // global 模式台账一次返回全部课程；course 模式按候选任务所属课程逐库拉取
+        let isGlobal = false
+        try {
+          const scopeRes = await fetch('/api/ext/wiki/scope')
+          if (scopeRes.ok) isGlobal = (await scopeRes.json())?.wiki_scope === 'global'
+        } catch {
+          // 范围拉取失败按 course 模式处理
+        }
+        const courseNames = isGlobal
+          ? ['kcsm']
+          : Array.from(new Set(candidates.map(courseNameOf)))
+        const covered = new Set<string>()
+        for (const cn of courseNames) {
+          const res = await fetch(`/api/ext/wiki/ingest-ledger?course=${encodeURIComponent(cn)}`)
+          if (!res.ok) throw new Error(`ingest-ledger HTTP ${res.status}`)
+          const d = await res.json()
+          for (const it of Array.isArray(d.items) ? d.items : []) {
+            if (it.kind === 'video-note' && it.match_key) covered.add(normWs(String(it.match_key)))
+          }
+        }
+        autoIngestReconciled = true
+        for (const t of candidates) {
+          const title = t.audioMeta?.title || '视频笔记'
+          const keys = [
+            normWs(`视频笔记-${title}`),
+            normWs(`视频笔记-${extractChapterName(t) || ''}`),
+          ]
+          if (keys.some(k => covered.has(k))) continue
+          unmarkAutoIngested(t.id)
+          submitAutoIngest(
+            {
+              taskId: t.id,
+              title,
+              markdown: (t.markdown || '').trim(),
+              courseName: courseNameOf(t),
+              providerId: t.formData?.provider_id,
+              modelName: t.formData?.model_name,
+            },
+            { force: true },
+          )
+        }
+      } catch (e) {
+        reconcileStartedRef.current = false
+        console.warn('⚠️ 自动入库对账补触发失败，下次加载重试：', e)
+      }
+    })()
+  }, [tasks])
+
   useEffect(() => {
     const timer = setInterval(async () => {
       const pendingTasks = tasksRef.current.filter(
@@ -126,41 +270,17 @@ export const useTaskPolling = (interval = 3000) => {
                   audioMeta: audio_meta,
                 })
 
-                // 视频笔记生成完成后自动入库到所属课程的演进 Wiki
+                // 视频笔记生成完成后自动入库到所属课程的演进 Wiki（提交成功才标记）
                 const mdText = typeof markdown === 'string' ? markdown.trim() : ''
-                if (
-                  courseState.autoIngestToWiki &&
-                  mdText.length >= 10 &&
-                  !hasBeenAutoIngested(task.id)
-                ) {
-                  markAutoIngested(task.id)
-                  fetch('/api/ext/wiki/ingest-note', {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      ...useAuthStore.getState().getAuthHeaders(),
-                    },
-                    body: JSON.stringify({
-                      title: audio_meta?.title || '视频笔记',
-                      content: mdText,
-                      course: courseName,
-                      provider_id: task.formData?.provider_id || undefined,
-                      model_name: task.formData?.model_name || undefined,
-                    }),
+                if (courseState.autoIngestToWiki && mdText.length >= 10) {
+                  submitAutoIngest({
+                    taskId: task.id,
+                    title: audio_meta?.title || '视频笔记',
+                    markdown: mdText,
+                    courseName,
+                    providerId: task.formData?.provider_id,
+                    modelName: task.formData?.model_name,
                   })
-                    .then(r => {
-                      if (r.ok) {
-                        useNotificationStore.getState().addNotification({
-                          kind: 'wiki',
-                          title: `已提交自动入库「${courseName}」Wiki：${videoTitle}`,
-                          detail: '视频笔记已加入课件 Wiki 后台编译队列',
-                          course: courseName,
-                          taskId: task.id,
-                          dedupeKey: `wiki-auto:${task.id}`,
-                        })
-                      }
-                    })
-                    .catch(err => console.warn('自动入库 Wiki 失败：', err))
                 }
               } else if (status === 'FAILED') {
                 updateTaskContent(task.id, { status })
