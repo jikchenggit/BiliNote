@@ -13,9 +13,11 @@ import toast from 'react-hot-toast'
 
 interface ModelSelectorProps {
   providerId: string
+  /** 保存成功后回调（父组件重拉「已启用模型」列表，免刷新即时上屏） */
+  onSaved?: () => void
 }
 
-export function ModelSelector({ providerId }: ModelSelectorProps) {
+export function ModelSelector({ providerId, onSaved }: ModelSelectorProps) {
   const { models, loading, selectedModel, loadModels, setSelectedModel, addNewModel } =
     useModelStore()
   const [search, setSearch] = useState('')
@@ -42,6 +44,7 @@ export function ModelSelector({ providerId }: ModelSelectorProps) {
       setSubmitting(true)
       await addNewModel(providerId, selectedModel)
       toast.success('保存模型成功 🎉')
+      onSaved?.()
     } catch {
       // 响应拦截器已 toast 后端真实错误（如「模型已存在」），这里不再叠加提示
     } finally {

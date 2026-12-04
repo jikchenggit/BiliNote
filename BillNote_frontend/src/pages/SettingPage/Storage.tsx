@@ -204,10 +204,6 @@ const SectionHelp = ({ items }: { items: { term: string; desc: string }[] }) => 
 /** 知识库管理区帮助文案 */
 const KB_HELP_ITEMS = [
   {
-    term: '清空课程 Wiki',
-    desc: '仅删除所选课程的 wiki/ 词条、索引与日志并重建空目录；勾选「同时清空原始课件」才会连 raw/ 一起删。不影响视频、笔记与其他课程，操作不可撤销，建议先导出备份。',
-  },
-  {
     term: '导出单课程 / 导出全部课程',
     desc: '后台任务把课件、词条、笔记与视频打包为 .zip，完成后在进度条上点「下载压缩包」。可用于跨机迁移，或作为清空前的保底备份。',
   },
@@ -287,7 +283,6 @@ export default function StorageSettings() {
   const defaultCourseName =
     courses.find(c => c.id === activeCourseId)?.name || courses[0]?.name || 'KCSM'
   const [targetCourseName, setTargetCourseName] = useState(defaultCourseName)
-  const [clearIncludeRaw, setClearIncludeRaw] = useState(false)
   const [showClearAllKbConfirm, setShowClearAllKbConfirm] = useState(false)
   const [clearAllKbInput, setClearAllKbInput] = useState('')
   const [clearingAllKb, setClearingAllKb] = useState(false)
@@ -611,44 +606,6 @@ export default function StorageSettings() {
       /* 拦截器已 toast */
     } finally {
       setMergingCourses(false)
-    }
-  }
-
-  const handleClearCourseWiki = async () => {
-    if (!targetCourseName) return
-    const ok = window.confirm(
-      `确认清空课程「${targetCourseName}」的 Wiki 知识库${clearIncludeRaw ? '（含原始课件 raw/）' : ''}？此操作不可撤销。`,
-    )
-    if (!ok) return
-
-    try {
-      const res = await fetch(`${apiBase}/api/admin/wiki/clear`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...useAuthStore.getState().getAuthHeaders(),
-        },
-        body: JSON.stringify({
-          course: targetCourseName,
-          include_raw: clearIncludeRaw,
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(data?.detail || data?.msg || '清空课程 Wiki 失败')
-        return
-      }
-      if (data?.job_id) {
-        await pollCenterJob(data.job_id, `清空「${targetCourseName}」Wiki`, setKbJob, () => {
-          toast.success(`已清空课程「${targetCourseName}」Wiki`)
-          fetchAll()
-        })
-      } else {
-        toast.success(`已清空课程「${targetCourseName}」Wiki`)
-        fetchAll()
-      }
-    } catch {
-      toast.error('网络错误，清空课程 Wiki 失败')
     }
   }
 
@@ -1299,54 +1256,6 @@ export default function StorageSettings() {
             </div>
           ) : (
             <div className="space-y-3 rounded-xl border border-border bg-muted/40 p-4">
-              {/* 清空当前课程 Wiki */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-foreground">清空指定课程 Wiki</p>
-                  <p className="text-xs text-muted-foreground">
-                    删除磁盘上的词条、索引与日志并重新初始化空目录，可选择是否同时清理原始课件。
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <select
-                      value={targetCourseName}
-                      onChange={e => setTargetCourseName(e.target.value)}
-                      className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-                    >
-                      {courses.map(c => (
-                        <option key={c.id} value={c.name}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
-                      <input
-                        type="checkbox"
-                        checked={clearIncludeRaw}
-                        onChange={e => setClearIncludeRaw(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-slate-300"
-                      />
-                      <span>同时清空原始课件 (raw/)</span>
-                    </label>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleClearCourseWiki}
-                  disabled={kbJob?.status === 'running' || status?.wiki_scope === 'global'}
-                  className="border-amber-300 text-amber-700 hover:bg-amber-50"
-                  title={
-                    status?.wiki_scope === 'global'
-                      ? '全局共享模式不支持按课程清空，请使用全量清理'
-                      : '删除所选课程的词条、索引与日志；勾选后连原始课件一并清理，不可撤销'
-                  }
-                >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  清空课程 Wiki
-                </Button>
-              </div>
-
               {/* 导出 / 导入知识库 (.zip) */}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-3">
@@ -1356,7 +1265,19 @@ export default function StorageSettings() {
                       打包导出全部课程 Wiki、笔记与上传视频，或仅导出当前所选课程。
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={targetCourseName}
+                      onChange={e => setTargetCourseName(e.target.value)}
+                      className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                      title="选择要单独导出的课程"
+                    >
+                      {courses.map(c => (
+                        <option key={c.id} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
                     <Button
                       type="button"
                       size="sm"

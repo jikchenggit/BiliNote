@@ -27,7 +27,15 @@ import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { pause_task, resume_task } from '@/services/note.ts'
 import { restartBackendService } from '@/services/system'
 import TaskStageBar from '@/components/ext/TaskStageBar'
-import { videoStageInfo } from '@/utils/taskProgress'
+import {
+  videoStageInfo,
+  wikiStageLabel,
+  wikiIngestStageKey,
+  WIKI_INGEST_STEPS,
+  lintStageLabel,
+  lintStageKey,
+  LINT_STEPS,
+} from '@/utils/taskProgress'
 import {
   buildPipelineRows,
   isVideoNoteWikiTask,
@@ -56,6 +64,20 @@ const FILTER_TABS: { key: FilterKey; label: string }[] = [
   { key: 'kb', label: '知识库' },
   { key: 'backup', label: '备份还原' },
 ]
+
+// 状态筛选：每个分类页签通用，按聚合行整体状态过滤（不拆流水线段）。
+// 口径：进行中=running/queued/paused；已完成=done+cancelled（终态）；已失败=failed。
+type StatusFilter = 'all' | 'active' | 'done' | 'failed'
+
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: 'all', label: '全部状态' },
+  { key: 'active', label: '进行中' },
+  { key: 'done', label: '已完成' },
+  { key: 'failed', label: '已失败' },
+]
+
+const statusBucket = (s: CenterTaskStatus): Exclude<StatusFilter, 'all'> =>
+  s === 'failed' ? 'failed' : s === 'done' || s === 'cancelled' ? 'done' : 'active'
 
 const KIND_META: Record<
   CenterTaskKind,
@@ -125,6 +147,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
   const [tasks, setTasks] = useState<CenterTaskItem[]>([])
   const [activeCount, setActiveCount] = useState(0)
   const [filter, setFilter] = useState<FilterKey>('all')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [loading, setLoading] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -396,6 +419,21 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
     return rows.sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status])
   }, [filteredTasks, chapterTitleById, courseNameOf])
 
+  // 状态筛选作用于聚合后的行：视频+入库流水线保持完整不拆段；
+  // 徽标计数与批量操作范围仍按分类全量（tabStats/pausableTasks 不变）。
+  const statusCounts = useMemo(() => {
+    const c: Record<StatusFilter, number> = { all: pipelineRows.length, active: 0, done: 0, failed: 0 }
+    for (const r of pipelineRows) c[statusBucket(r.status)] += 1
+    return c
+  }, [pipelineRows])
+  const visibleRows = useMemo(
+    () =>
+      statusFilter === 'all'
+        ? pipelineRows
+        : pipelineRows.filter(r => statusBucket(r.status) === statusFilter),
+    [pipelineRows, statusFilter],
+  )
+
   // 精确跳转定位：等首轮拉取完成后解析目标 → 切到所属页签（「视频笔记-」
   // 入库任务归视频页签，与 filteredTasks 既有约定一致）→ 滚动到行并高亮。
   // 目标不在列表（被 dismiss / 已清理）时明确提示，不静默无反应。
@@ -425,6 +463,11 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       setFilter(desired)
       return
     }
+    // 状态筛选可能把目标行藏掉，定位前重置为全部状态
+    if (statusFilter !== 'all') {
+      setStatusFilter('all')
+      return
+    }
     const row = pipelineRows.find(r => r.segments.some(s => s.id === found.id))
     if (!row) {
       focusRequestRef.current = null
@@ -450,7 +493,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       focusScrolledRef.current = false
       focusTimerRef.current = null
     }, 2600)
-  }, [open, loading, mergedTasks, filter, pipelineRows, focusRowKey])
+  }, [open, loading, mergedTasks, filter, statusFilter, pipelineRows, focusRowKey])
 
   // 卸载时清理高亮计时器
   useEffect(
@@ -555,38 +598,6 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       }
       if (failed > 0) toast.error(`${failed} 个任务操作失败，请刷新后重试`)
       setSelectedIds(new Set())
-      fetchCenterTasks()
-    } finally {
-      setBulkBusy(false)
-    }
-  }
-
-  // 一键清理当前分类的失败记录（源文件已删除等历史残留）。
-  // dismiss 后端已落盘，清理后重启服务不会复活。
-  const handleClearFailed = async () => {
-    if (!failedTasks.length || bulkBusy) return
-    const ok = window.confirm(
-      `确认清除当前分类 ${failedTasks.length} 条失败记录？\n仅移除任务中心记录，不会删除已生成的笔记与课件。`,
-    )
-    if (!ok) return
-    setBulkBusy(true)
-    try {
-      const results = await Promise.allSettled(
-        failedTasks.map(async t => {
-          const res = await fetch(
-            `${apiBase}/api/tasks/center/${encodeURIComponent(t.id)}/dismiss`,
-            { method: 'POST', headers: useAuthStore.getState().getAuthHeaders() },
-          )
-          if (!res.ok) throw new Error('dismiss failed')
-        }),
-      )
-      const failed = results.filter(r => r.status === 'rejected').length
-      const okCount = failedTasks.length - failed
-      if (okCount > 0) toast.success(`已清除 ${okCount} 条失败记录`)
-      if (failed > 0) toast.error(`${failed} 条清除失败，请重试`)
-      // 本地视频失败记录同步打队列清理标记，避免合成行复活
-      const localVideoIds = failedTasks.filter(t => t.kind === 'video').map(t => t.id)
-      if (localVideoIds.length) useTaskStore.getState().markTasksQueueCleared(localVideoIds)
       fetchCenterTasks()
     } finally {
       setBulkBusy(false)
@@ -930,6 +941,27 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
               })}
             </div>
 
+            {/* 状态筛选：分类页签通用，按聚合行整体状态过滤 */}
+            <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-100 bg-white px-3 py-1.5">
+              {STATUS_FILTERS.map(sf => {
+                const active = statusFilter === sf.key
+                return (
+                  <button
+                    key={sf.key}
+                    type="button"
+                    onClick={() => setStatusFilter(sf.key)}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      active
+                        ? 'bg-slate-800 text-white'
+                        : 'bg-slate-50 text-slate-500 ring-1 ring-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {sf.label} {statusCounts[sf.key]}
+                  </button>
+                )
+              })}
+            </div>
+
             {/* 当前页签汇总：计数 + 总进度（原批量队列头部能力并入唯一面板） */}
             {tabStats.total > 0 && (
               <div className="shrink-0 border-b border-slate-100 bg-white px-3 py-2">
@@ -1011,18 +1043,6 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     )}
                   </>
                 )}
-                {failedTasks.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={bulkBusy}
-                    onClick={handleClearFailed}
-                    title="清除当前分类全部失败记录（源文件已删除等历史残留），清理后重启不再复活"
-                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    清理失败 ({failedTasks.length})
-                  </button>
-                )}
                 {finishedRows.length > 0 && (
                   <button
                     type="button"
@@ -1047,14 +1067,14 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
             {/* Task list */}
             <div className="flex-1 overflow-y-auto p-3">
-              {pipelineRows.length === 0 ? (
+              {visibleRows.length === 0 ? (
                 <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-xs text-slate-400">
                   <Activity className="h-8 w-8 text-slate-300" />
-                  <p>当前分类下暂无后台任务</p>
+                  <p>{pipelineRows.length === 0 ? '当前分类下暂无后台任务' : '当前分类下暂无该状态任务'}</p>
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {pipelineRows.map(row => {
+                  {visibleRows.map(row => {
                     const primary = row.primary
                     const isPipeline = row.segments.length > 1
                     const kindMeta =
@@ -1202,6 +1222,30 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         {primary.kind === 'video' && !rowFinished && (
                           <div className="mt-2">
                             <TaskStageBar status={primary.stage} />
+                          </div>
+                        )}
+
+                        {/* 课件 Wiki / 笔记入库单段行：与视频同款摄入步进器 */}
+                        {primary.kind === 'wiki' && !rowFinished && !isPipeline && (
+                          <div className="mt-2">
+                            <TaskStageBar
+                              status={primary.stage}
+                              stages={WIKI_INGEST_STEPS}
+                              normalize={wikiIngestStageKey}
+                              badgeLabel={wikiStageLabel}
+                            />
+                          </div>
+                        )}
+
+                        {/* 一致性巡检行：因果序阶段步进器 */}
+                        {primary.kind === 'kb' && primary.title === 'Wiki 一致性巡检' && !rowFinished && (
+                          <div className="mt-2">
+                            <TaskStageBar
+                              status={primary.stage}
+                              stages={LINT_STEPS}
+                              normalize={lintStageKey}
+                              badgeLabel={lintStageLabel}
+                            />
                           </div>
                         )}
 

@@ -11,9 +11,9 @@ interface WikiKnowledgePanelProps {
 }
 
 /**
- * 顶部导航「知识库」全屏独立面板。
+ * 顶部导航「知识库」独立面板（右侧宽抽屉，不全屏覆盖）。
  *
- * 与消息中心/任务中心同一 z-50 覆盖层 precedent：HomePage 保持挂载，
+ * 与任务中心同交互：遮罩点击/Esc 关闭，HomePage 保持挂载，
  * 视频播放与后台任务不中断；内核复用 KarpathyWikiTab 的 manage 全能力模式。
  * 服务器 wiki_scope=global 时显示「全局知识库」徽章并锁定课程切换（服务端忽略 course）。
  */
@@ -50,60 +50,63 @@ export const WikiKnowledgePanel: React.FC<WikiKnowledgePanelProps> = ({
   const isGlobal = scope === 'global'
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-white">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4">
-        <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-          <BookOpen className="h-4 w-4 text-violet-600" />
-          知识库
-        </span>
-
-        {isGlobal ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-medium text-violet-700">
-            <Globe className="h-3 w-3" />
-            全局知识库 · 全课程共享
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
+      <div className="flex-1" onClick={onClose} />
+      <div className="flex h-full w-full max-w-5xl flex-col border-l border-slate-200 bg-white shadow-lg">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4">
+          <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+            <BookOpen className="h-4 w-4 text-violet-600" />
+            知识库
           </span>
-        ) : (
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            课程
-            <select
-              value={courseName}
-              onChange={e => setCourseName(e.target.value)}
-              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20"
-            >
-              {courses.map(c => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-              {!courses.some(c => c.name === courseName) && (
-                <option value={courseName}>{courseName}</option>
-              )}
-            </select>
-          </label>
-        )}
 
-        <span className="hidden text-[11px] text-slate-400 sm:inline">
-          全屏独立面板 · 不中断视频播放与后台任务
-        </span>
+          {isGlobal ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-medium text-violet-700">
+              <Globe className="h-3 w-3" />
+              全局知识库 · 全课程共享
+            </span>
+          ) : (
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              课程
+              <select
+                value={courseName}
+                onChange={e => setCourseName(e.target.value)}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20"
+              >
+                {courses.map(c => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+                {!courses.some(c => c.name === courseName) && (
+                  <option value={courseName}>{courseName}</option>
+                )}
+              </select>
+            </label>
+          )}
 
-        <button
-          type="button"
-          onClick={onClose}
-          title="关闭知识库面板（Esc）"
-          className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </header>
+          <span className="hidden text-[11px] text-slate-400 sm:inline">
+            独立面板 · 不中断视频播放与后台任务
+          </span>
 
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <KarpathyWikiTab
-          key={courseName}
-          courseName={courseName}
-          mode="manage"
-          isFull
-          onScopeChange={setScope}
-        />
+          <button
+            type="button"
+            onClick={onClose}
+            title="关闭知识库面板（Esc）"
+            className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <KarpathyWikiTab
+            key={courseName}
+            courseName={courseName}
+            mode="manage"
+            isFull
+            onScopeChange={setScope}
+          />
+        </div>
       </div>
     </div>
   )

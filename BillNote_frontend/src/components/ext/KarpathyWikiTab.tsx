@@ -7,7 +7,8 @@ import { autoBindCoursePdfs } from '@/utils/chapterBinding.ts'
 import { WikiMarkdown } from '@/components/markdown/WikiMarkdown'
 import { CourseBindingBoard } from '@/components/ext/CourseBindingBoard'
 import { ContradictionResolvePanel } from '@/components/ext/ContradictionResolvePanel'
-import { wikiStageLabel, lintStageLabel, LINT_STAGE_ORDER } from '@/utils/taskProgress'
+import { wikiStageLabel, lintStageLabel, lintStageKey, LINT_STEPS, WIKI_INGEST_STEPS, wikiIngestStageKey } from '@/utils/taskProgress'
+import TaskStageBar from '@/components/ext/TaskStageBar'
 import type { Transcript } from '@/store/taskStore'
 import {
   ArrowLeft,
@@ -1250,6 +1251,48 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lintJob?.id, lintJob?.status])
 
+  // 刷新/重新打开面板时恢复在途巡检：lint job 活在任务中心（kind=kb，
+  // 后端 _lint_running 防重入保证全局至多一个），挂载时水合回本地 lintJob，
+  // 上面的 1.5s 轮询 effect 自然接管后续进度与完成/失败收尾。
+  useEffect(() => {
+    if (!isManage) return
+    let cancelled = false
+    const hydrateLintJob = async () => {
+      try {
+        const res = await fetch('/api/tasks/center', { headers: getAuthHeaders() })
+        if (!res.ok) return
+        const d = await res.json()
+        const list = Array.isArray(d.tasks)
+          ? d.tasks
+          : Array.isArray(d.data?.tasks)
+            ? d.data.tasks
+            : []
+        const job = list.find(
+          (t: { kind?: string; title?: string; status?: string }) =>
+            t.kind === 'kb' &&
+            t.title === 'Wiki 一致性巡检' &&
+            (t.status === 'running' || t.status === 'queued'),
+        )
+        if (!cancelled && job) {
+          setLintJob({
+            id: String(job.id),
+            stage: String(job.stage || 'queued'),
+            progress: Number(job.progress) || 0,
+            message: String(job.message || ''),
+            status: String(job.status || 'running'),
+          })
+        }
+      } catch {
+        // 静默忽略水合网络抖动
+      }
+    }
+    void hydrateLintJob()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isManage, courseName])
+
   // Wiki 页只负责知识库浏览；问答已收口到右侧「AI 对话」。
   // 这里保留 qa 分支仅为兼容历史记录（不再产生新的 qa 视图）。
   const rawDisplayMd = useMemo(() => {
@@ -1803,34 +1846,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                 style={{ width: `${Math.max(2, lintJob.progress)}%` }}
               />
             </div>
-            <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-              {LINT_STAGE_ORDER.map((stage, idx) => {
-                const curIdx = LINT_STAGE_ORDER.indexOf(lintJob.stage)
-                const state =
-                  curIdx < 0 ? 'pending' : idx < curIdx ? 'done' : idx === curIdx ? 'current' : 'pending'
-                return (
-                  <span
-                    key={stage}
-                    className={`inline-flex items-center gap-1 ${
-                      state === 'done'
-                        ? 'text-emerald-600'
-                        : state === 'current'
-                          ? 'font-semibold text-amber-800'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    {state === 'done' ? (
-                      <CheckCircle2 className="h-3 w-3" />
-                    ) : state === 'current' ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-300" />
-                    )}
-                    {lintStageLabel(stage)}
-                  </span>
-                )
-              })}
-            </div>
+            {/* 与视频笔记同款步进器：因果序阶段链，当前节点高亮、已过节点打勾 */}
+            <TaskStageBar
+              status={lintJob.stage}
+              stages={LINT_STEPS}
+              normalize={lintStageKey}
+              badgeLabel={lintStageLabel}
+              className="mb-1.5"
+            />
             <div className="text-[11px] leading-4 text-amber-800/80">{lintJob.message}</div>
           </div>
         )}
@@ -2100,6 +2123,14 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
                     style={{ width: `${job.progress}%` }}
                   />
                 </div>
+                {/* 与视频笔记同款步进器：解析课件→分析知识点→写入词条→整理目录→摄入完成 */}
+                <TaskStageBar
+                  status={job.stage}
+                  stages={WIKI_INGEST_STEPS}
+                  normalize={wikiIngestStageKey}
+                  badgeLabel={wikiStageLabel}
+                  className="mt-2"
+                />
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
                   <span className="truncate" title={job.message}>{job.message}</span>
                   {job.touched_pages.length > 0 && (

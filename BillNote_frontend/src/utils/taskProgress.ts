@@ -92,6 +92,37 @@ export function wikiStageLabel(stage?: string): string {
   return WIKI_STAGE_LABELS[String(stage || '')] || String(stage || '')
 }
 
+// 课件摄入步进器链（与视频 TaskStageBar 同款展示）：节点口径对齐
+// wiki_ext.py / ingest.py 实际阶段序列：compiling（LLM 抽取）归入「分析知识点」，
+// source（来源摘要页）归入「整理目录」；queued/paused/failed/cancelled 为横切态不占节点。
+export const WIKI_INGEST_STAGE_ORDER: string[] = [
+  'parsing',
+  'analyzing',
+  'writing',
+  'organizing',
+  'done',
+]
+
+export const WIKI_INGEST_STAGE_LABELS: Record<string, string> = {
+  parsing: '解析课件',
+  analyzing: '分析知识点',
+  writing: '写入词条',
+  organizing: '整理目录',
+  done: '摄入完成',
+}
+
+export function wikiIngestStageKey(stage?: string): string {
+  const s = String(stage || '').toLowerCase()
+  if (s === 'compiling') return 'analyzing'
+  if (s === 'source') return 'organizing'
+  return s
+}
+
+export const WIKI_INGEST_STEPS = WIKI_INGEST_STAGE_ORDER.map(key => ({
+  key,
+  label: WIKI_INGEST_STAGE_LABELS[key] || key,
+}))
+
 // Wiki 一致性巡检（POST /api/ext/wiki/lint 后台 job）的阶段标签。
 // stage 序列与后端 wiki_ext._run_lint_job / _LINT_PHASE_PROGRESS 保持一致，改动需同步两处。
 export const LINT_STAGE_LABELS: Record<string, string> = {
@@ -126,6 +157,19 @@ export const LINT_STAGE_ORDER: string[] = [
 export function lintStageLabel(stage?: string): string {
   return LINT_STAGE_LABELS[String(stage || '')] || String(stage || '')
 }
+
+// 巡检步进器链：因果序九节点 + 完成节点；fix 是 Phase 间隙的通用修复态，
+// 归入首个修复节点 phase0 避免步进器整条置灰。
+export function lintStageKey(stage?: string): string {
+  const s = String(stage || '').toLowerCase()
+  if (s === 'fix') return 'phase0'
+  return s
+}
+
+export const LINT_STEPS = [...LINT_STAGE_ORDER, 'done'].map(key => ({
+  key,
+  label: LINT_STAGE_LABELS[key] || key,
+}))
 
 // 任务中心时间戳存在两种历史格式：全日期 "%Y-%m-%d %H:%M:%S"（视频 mtime、
 // 新版 Wiki 记录）与仅时间 "%H:%M:%S"（旧版 Wiki 记录）。直接按字符串比较

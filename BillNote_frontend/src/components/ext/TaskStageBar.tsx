@@ -17,20 +17,35 @@ const STAGES = [
 ]
 
 interface TaskStageBarProps {
-  /** 视频任务状态（大写归一前亦可），如 TRANSCRIBING / PAUSED / SUCCESS */
+  /** 任务状态（视频大写归一前亦可），如 TRANSCRIBING / PAUSED / SUCCESS / analyzing */
   status?: string
   /** large=主视图大尺寸（h-8 圆圈），默认紧凑行内尺寸（h-4 圆点） */
   large?: boolean
   className?: string
+  /** 自定义阶段链（课件摄入/巡检复用同款步进器），缺省为视频 7 阶段 */
+  stages?: { key: string; label: string }[]
+  /** 把后端 stage 归一化到链上节点 key（如 compiling→analyzing），缺省转大写（视频口径） */
+  normalize?: (stage: string) => string
+  /** 暂停/失败横切徽标文案解析，缺省走 videoStageInfo */
+  badgeLabel?: (stage: string) => string
 }
 
-const TaskStageBar: FC<TaskStageBarProps> = ({ status, large = false, className = '' }) => {
-  const st = String(status || '').toUpperCase()
-  const idx = STAGES.findIndex(s => s.key === st)
-  const paused = st === 'PAUSED'
+const TaskStageBar: FC<TaskStageBarProps> = ({
+  status,
+  large = false,
+  className = '',
+  stages = STAGES,
+  normalize,
+  badgeLabel,
+}) => {
+  const raw = String(status || '')
+  const st = normalize ? normalize(raw) : raw.toUpperCase()
+  const idx = stages.findIndex(s => s.key === st)
+  const lower = raw.toLowerCase()
+  const paused = lower === 'paused'
   // 历史状态字符串含遗留拼写 FAILD，按两种写法都认
-  const failed = st === 'FAILED' || st === 'FAILD'
-  const info = videoStageInfo(st)
+  const failed = lower === 'failed' || lower === 'faild'
+  const crossLabel = badgeLabel ? badgeLabel(raw) : videoStageInfo(st).label
   const circleCls = large ? 'h-8 w-8 text-xs' : 'h-4 w-4 text-[9px]'
   const lineTop = large ? 'top-4' : 'top-2'
   const labelCls = large ? 'mt-2.5 text-xs' : 'mt-1 text-[10px]'
@@ -38,7 +53,7 @@ const TaskStageBar: FC<TaskStageBarProps> = ({ status, large = false, className 
 
   return (
     <div className={`flex w-full items-start ${className}`}>
-      {STAGES.map((step, i) => {
+      {stages.map((step, i) => {
         const isDone = idx >= 0 && i < idx
         const isCurrent = i === idx
         const isActive = idx >= 0 && i <= idx
@@ -77,17 +92,17 @@ const TaskStageBar: FC<TaskStageBarProps> = ({ status, large = false, className 
           </div>
         )
       })}
-      {/* 横切态徽标：暂停/失败不在阶段链上，行内以徽标明示（文案走 videoStageInfo） */}
+      {/* 横切态徽标：暂停/失败不在阶段链上，行内以徽标明示（文案走 badgeLabel/videoStageInfo） */}
       {!large && paused && (
         <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
           <Pause className="h-2.5 w-2.5" />
-          {info.label}
+          {crossLabel}
         </span>
       )}
       {!large && failed && (
         <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
           <XCircle className="h-2.5 w-2.5" />
-          {info.label}
+          {crossLabel}
         </span>
       )}
     </div>

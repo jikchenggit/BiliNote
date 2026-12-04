@@ -68,7 +68,16 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
   const [isBuiltIn, setIsBuiltIn] = useState(false)
   const loadModelsById= useModelStore(state => state.loadModelsById)
   const [modelOptions, setModelOptions] = useState<IModel[]>([]) // ⚡新增，保存模型列表
-  const [models, setModels]= useState([])
+  const [models, setModels] = useState<{ id: string; model_name: string }[]>([])
+
+  // 保存/删除模型后重拉「已启用模型」，否则本地 state 停在进页时的快照，必须刷新才上屏
+  const refreshModels = async () => {
+    if (!id) return
+    const list = await loadModelsById(id)
+    setModels(list || [])
+    // 同步全局已启用模型列表（ChatPanel 设置弹层等消费方）
+    void useModelStore.getState().loadEnabledModels()
+  }
   const [modelLoading, setModelLoading] = useState(false)
   const randomColor = ()=>{
     return '#' + Math.floor(Math.random() * 16777215).toString(16)
@@ -132,7 +141,7 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
       console.log('🔧 删除结果:', res)
 
       toast.success('删除成功')
-
+      await refreshModels()
     } catch (e) {
       toast.error('删除异常')
     }
@@ -295,7 +304,7 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
             <h2 className={'text-sm font-semibold'}>注意!</h2>
             <span className="text-xs">请确保已经保存供应商信息,以及通过测试连通性.</span>
           </div>
-          <ModelSelector providerId={id!} />
+          <ModelSelector providerId={id!} onSaved={refreshModels} />
 
           {/*<datalist id="model-options">*/}
           {/*  {modelOptions.map(model => (*/}
