@@ -126,6 +126,12 @@ function truncateLabel(s: string, max = 18): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
+// 上传文件名可能带尾空格/多空格（如「V0.46 .mp4」），章节标题与台账 match_key
+// 两侧空白不一致会把「已入库」误判成「已生成未入库」，比较前统一归一化
+function normWs(s: string): string {
+  return s.replace(/\s+/g, ' ').trim()
+}
+
 interface CourseBindingBoardProps {
   courseName: string
   onClose: () => void
@@ -146,7 +152,6 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
   const [course, setCourse] = useState(courseName || courses[0]?.name || 'KCSM')
   const [wikiScope, setWikiScope] = useState<'course' | 'global'>('course')
-  const scopeInitRef = useRef(false)
   const [ledger, setLedger] = useState<LedgerItem[]>([])
   const [centerTasks, setCenterTasks] = useState<CenterTask[]>([])
   const [loading, setLoading] = useState(false)
@@ -179,17 +184,12 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
   const fetchAll = useCallback(
     async (showSpinner = false) => {
       if (showSpinner) setLoading(true)
-      // 先拉知识库范围：global 首次打开默认选中「全部课程」呈现绑定全貌
+      // 先拉知识库范围（仅决定全貌视图的课件过滤口径）；默认始终展示当前课程的关联
       try {
         const res = await fetch('/api/ext/wiki/scope')
         if (res.ok) {
           const d = await res.json()
-          const scope = d?.wiki_scope === 'global' ? 'global' : 'course'
-          setWikiScope(scope)
-          if (!scopeInitRef.current) {
-            scopeInitRef.current = true
-            if (scope === 'global') setCourse(ALL_COURSES)
-          }
+          setWikiScope(d?.wiki_scope === 'global' ? 'global' : 'course')
         }
       } catch {
         // 静默：范围拉取失败时保持 course 模式旧行为
@@ -310,13 +310,15 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
     for (const t of chapters) {
       const title = extractChapterName(t) || t.id
-      const matchKey = `视频笔记-${title}`
+      const matchKey = normWs(`视频笔记-${title}`)
       const cid = taskCourseMap[t.id]
       const resolvedCid = cid && courses.some(c => c.id === cid) ? cid : defaultCourseId
       const taskCourseName = courses.find(c => c.id === resolvedCid)?.name || ''
       const cv = centerTasks.find(c => c.kind === 'video' && c.id === t.id)
       const noteCandidates = ledger.filter(
-        i => i.kind === 'video-note' && ((i.match_key || '').trim() === matchKey || i.name === title),
+        i =>
+          i.kind === 'video-note' &&
+          (normWs(i.match_key || '') === matchKey || normWs(i.name || '') === normWs(title)),
       )
       // 跨课程同名章节 match_key 歧义：先按课程归属匹配（归一化比较），无 course 条目回退旧行为
       const noteItem =

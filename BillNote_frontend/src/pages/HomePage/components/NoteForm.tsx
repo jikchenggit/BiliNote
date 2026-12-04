@@ -673,8 +673,8 @@ const NoteForm = () => {
       setTimeout(() => setGenProgress(null), 1200)
       toast.success(
         skipped > 0
-          ? `已提交 ${vids.length} 节视频（${skipped} 节已存在成功笔记，跳过生成）`
-          : `已提交 ${vids.length} 节视频生成任务`,
+          ? `课程「${activeCourseName}」：已提交 ${vids.length} 节视频（${skipped} 节已存在成功笔记，跳过生成）`
+          : `课程「${activeCourseName}」：已提交 ${vids.length} 节视频生成任务`,
       )
       window.dispatchEvent(new CustomEvent('bilinote-open-task-center'))
     } catch (e) {
@@ -755,7 +755,7 @@ const NoteForm = () => {
       // 4. 清空当前课程暂存缓存并通知后台任务中心
       clearCourseStaging(activeCourseId)
       toast.success(
-        `已生成课程任务：${createdVideos.length} 节视频${pdfs.length ? `、${pdfs.length} 份课件` : ''}${
+        `课程「${activeCourseName}」已生成：${createdVideos.length} 节视频${pdfs.length ? `、${pdfs.length} 份课件` : ''}${
           skippedVideos > 0 ? `（${skippedVideos} 节视频已存在，跳过生成）` : ''
         }`,
       )
