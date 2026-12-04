@@ -1185,7 +1185,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               </button>
                             )}
 
-                            {isFinished && (
+                            {isAdmin && isFinished && (
                               <button
                                 type="button"
                                 onClick={() => row.segments.forEach(s => handleDismiss(s.id))}
