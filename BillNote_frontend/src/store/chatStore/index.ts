@@ -26,6 +26,11 @@ export interface ChatSession {
   updatedAt: number
   pinned?: boolean
   messages: ChatMessage[]
+  /** 用户自定义补充指令（随 /wiki/query 的 system_prompt 发送；空=不追加） */
+  systemPrompt?: string
+  /** 显式选择的供应商/模型（两者都有值时请求带 model_override=true；空=跟随角色分工） */
+  providerId?: string
+  modelName?: string
 }
 
 interface ChatState {
@@ -47,6 +52,10 @@ interface ChatState {
   ) => string
   markSaved: (sessionId: string, messageId: string) => void
   setFeedback: (sessionId: string, messageId: string, feedback?: ChatFeedback) => void
+  updateSessionSettings: (
+    sessionId: string,
+    patch: { systemPrompt?: string; providerId?: string; modelName?: string },
+  ) => void
 }
 
 const DEFAULT_TITLE = '新对话'
@@ -138,6 +147,35 @@ export function migrateChatStateV2ToV3(persisted: any): Pick<
       sessions[id] = {
         ...s,
         pinned: Boolean(s.pinned),
+      }
+    }
+  }
+  const activeSessionByTask: Record<string, string> =
+    persisted?.activeSessionByTask && typeof persisted.activeSessionByTask === 'object'
+      ? { ...persisted.activeSessionByTask }
+      : {}
+  return { sessions, activeSessionByTask }
+}
+
+/**
+ * v3 → v4 迁移：为已有会话补齐可选的问答设置字段
+ * （systemPrompt / providerId / modelName，旧会话默认空=跟随角色分工），
+ * 完整保留所有历史会话与消息。导出为纯函数，不读 store、不产生副作用。
+ */
+export function migrateChatStateV3ToV4(persisted: any): Pick<
+  ChatState,
+  'sessions' | 'activeSessionByTask'
+> {
+  const rawSessions = persisted?.sessions
+  const sessions: Record<string, ChatSession> = {}
+  if (rawSessions && typeof rawSessions === 'object') {
+    for (const [id, s] of Object.entries<any>(rawSessions)) {
+      if (!s || typeof s !== 'object') continue
+      sessions[id] = {
+        ...s,
+        systemPrompt: typeof s.systemPrompt === 'string' ? s.systemPrompt : '',
+        providerId: typeof s.providerId === 'string' ? s.providerId : '',
+        modelName: typeof s.modelName === 'string' ? s.modelName : '',
       }
     }
   }
@@ -318,18 +356,34 @@ export const useChatStore = create<ChatState>()(
             },
           }
         }),
+
+      updateSessionSettings: (sessionId, patch) =>
+        set(state => {
+          const session = state.sessions[sessionId]
+          if (!session) return state
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: { ...session, ...patch },
+            },
+          }
+        }),
     }),
     {
       name: 'bilinote-chat-storage',
-      version: 3,
+      version: 4,
       migrate: (persisted: any, version: number): ChatState => {
-        // v1 = 单章节一个数组（chatHistory）；v2 = 多会话；v3 = 会话置顶（pinned）
+        // v1 = 单章节一个数组（chatHistory）；v2 = 多会话；v3 = 会话置顶（pinned）；
+        // v4 = 问答设置（systemPrompt / providerId / modelName）
         let state = persisted
         if (!version || version < 2) {
           state = migrateChatStateV1(state)
         }
         if (!version || version < 3) {
           state = migrateChatStateV2ToV3(state)
+        }
+        if (!version || version < 4) {
+          state = migrateChatStateV3ToV4(state)
         }
         return state as ChatState
       },

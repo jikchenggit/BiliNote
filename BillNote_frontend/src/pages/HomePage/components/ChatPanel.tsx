@@ -21,11 +21,14 @@ import {
   MessagesSquare,
   ListOrdered,
   Check,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
+import { useProviderStore } from '@/store/providerStore'
+import { useModelStore } from '@/store/modelStore'
 import { useTypewriter } from '@/hooks/useTypewriter'
 import { ChatMarkdown } from '@/components/markdown/ChatMarkdown'
 
@@ -214,6 +217,13 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   const [activeTurn, setActiveTurn] = useState(0)
   const [tocOpen, setTocOpen] = useState(false)
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null)
+  // 问答设置弹层（模型级联 + 系统提示词，按会话持久化在 chatStore）
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [draftProviderId, setDraftProviderId] = useState('')
+  const [draftModelName, setDraftModelName] = useState('')
+  const [draftPrompt, setDraftPrompt] = useState('')
+  // 最近一次响应实际使用的模型（后端回传 model 字段）
+  const [effectiveModel, setEffectiveModel] = useState('')
   const tocCloseTimerRef = useRef<number | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
 
@@ -229,6 +239,12 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   const addMessage = useChatStore(state => state.addMessage)
   const markSaved = useChatStore(state => state.markSaved)
   const setFeedback = useChatStore(state => state.setFeedback)
+  const updateSessionSettings = useChatStore(state => state.updateSessionSettings)
+
+  const providers = useProviderStore(state => state.provider)
+  const fetchProviderList = useProviderStore(state => state.fetchProviderList)
+  const modelList = useModelStore(state => state.modelList)
+  const loadEnabledModels = useModelStore(state => state.loadEnabledModels)
 
   // 滚动容器 + 「是否跟随底部」：用户主动上滚后不再打断阅读
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -431,8 +447,10 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       const question = value.trim()
       if (!question || loading) return
 
-      const providerId = currentTask?.formData?.provider_id
-      const modelName = currentTask?.formData?.model_name
+      // 会话显式选了模型 → 优先于任务表单/角色分工（model_override=true）
+      const providerId = session?.providerId || currentTask?.formData?.provider_id
+      const modelName = session?.modelName || currentTask?.formData?.model_name
+      const modelOverride = Boolean(session?.providerId && session?.modelName)
 
       addMessage(taskId, { role: 'user', content: question })
       setInput('')
@@ -450,6 +468,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             note_context: noteContext,
             course: courseName,
             include_citations: false,
+            system_prompt: session?.systemPrompt || '',
+            model_override: modelOverride,
           }),
         })
         const data = await res.json()
@@ -457,6 +477,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           toast.error(data.detail || 'Wiki 问答请求失败')
           return
         }
+        setEffectiveModel(typeof data.model === 'string' ? data.model : '')
         addMessage(taskId, {
           role: 'assistant',
           content: stripCitations(data.answer || '未返回有效内容'),
@@ -467,8 +488,30 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         setLoading(false)
       }
     },
-    [loading, taskId, currentTask, noteContext, addMessage, courseName],
+    [loading, taskId, currentTask, noteContext, addMessage, courseName, session],
   )
+
+  // ── 问答设置弹层 ───────────────────────────────────────────────────────
+  const openSettings = useCallback(() => {
+    setDraftProviderId(session?.providerId || '')
+    setDraftModelName(session?.modelName || '')
+    setDraftPrompt(session?.systemPrompt || '')
+    setSettingsOpen(true)
+    void fetchProviderList()
+    void loadEnabledModels()
+  }, [session, fetchProviderList, loadEnabledModels])
+
+  const handleSaveSettings = useCallback(() => {
+    if (!session) return
+    const explicit = Boolean(draftProviderId && draftModelName)
+    updateSessionSettings(session.id, {
+      systemPrompt: draftPrompt.trim(),
+      providerId: explicit ? draftProviderId : '',
+      modelName: explicit ? draftModelName : '',
+    })
+    setSettingsOpen(false)
+    toast.success(explicit ? `已指定模型：${draftModelName}` : '已恢复跟随角色分工')
+  }, [session, draftProviderId, draftModelName, draftPrompt, updateSessionSettings])
 
   const questionBefore = useCallback(
     (index: number) => {
@@ -608,8 +651,25 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       {/* 头部 */}
       <div className="relative border-b">
         <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-sm font-medium">AI 问答（LLM Wiki）</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-sm font-medium">AI 问答（LLM Wiki）</span>
+            <span
+              className="truncate rounded-full bg-violet-50 px-2 py-0.5 text-[10px] text-violet-600"
+              title="当前生效模型（回答后按后端响应更新）"
+            >
+              {session?.modelName || effectiveModel || '跟随角色分工'}
+            </span>
+          </div>
           <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-neutral-400 hover:text-neutral-600"
+              onClick={openSettings}
+              title="问答设置（模型 / 系统提示词）"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </Button>
             <Button
               variant="ghost"
               size="sm"
@@ -636,6 +696,65 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             )}
           </div>
         </div>
+
+        {/* 问答设置弹层：模型级联（默认跟随角色分工）+ 系统提示词，按会话保存 */}
+        {settingsOpen && (
+          <>
+            <div className="fixed inset-0 z-20" onClick={() => setSettingsOpen(false)} />
+            <div className="absolute right-2 top-full z-30 mt-1 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+              <div className="mb-2 text-xs font-semibold text-slate-700">问答设置（当前会话）</div>
+              <label className="mb-1 block text-[11px] text-slate-500">回答模型</label>
+              <select
+                value={draftProviderId}
+                onChange={e => {
+                  setDraftProviderId(e.target.value)
+                  setDraftModelName('')
+                }}
+                className="mb-2 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs"
+              >
+                <option value="">跟随角色分工（默认）</option>
+                {providers.filter(p => p.enabled).map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              {draftProviderId && (
+                <select
+                  value={draftModelName}
+                  onChange={e => setDraftModelName(e.target.value)}
+                  className="mb-2 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                >
+                  <option value="">选择模型…</option>
+                  {modelList.filter(m => m.provider_id === draftProviderId).map(m => (
+                    <option key={m.id} value={m.model_name}>{m.model_name}</option>
+                  ))}
+                </select>
+              )}
+              <label className="mb-1 block text-[11px] text-slate-500">
+                系统提示词（补充指令，追加在内置提示词之后）
+              </label>
+              <textarea
+                value={draftPrompt}
+                onChange={e => setDraftPrompt(e.target.value)}
+                rows={4}
+                placeholder="例如：回答一律以「同学你好」开头；尽量用表格对比。"
+                className="mb-2 w-full resize-y rounded-md border border-slate-200 px-2 py-1.5 text-xs"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] leading-tight text-slate-400">
+                  选了模型 → 优先于角色分工；留空 → 跟随 chat 角色
+                </span>
+                <Button
+                  size="sm"
+                  className="h-7 shrink-0 px-3 text-xs"
+                  onClick={handleSaveSettings}
+                  disabled={Boolean(draftProviderId) && !draftModelName}
+                >
+                  保存
+                </Button>
+              </div>
+            </div>
+          </>
+        )}
 
         {/* 第二行：会话切换 + 轮次导航 */}
         <div className="flex items-center justify-between gap-1 border-t border-neutral-100 px-2 py-1 text-[11px]">
