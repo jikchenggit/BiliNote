@@ -44,7 +44,6 @@ import {
   X,
   Crosshair,
   Video,
-  Network,
 } from 'lucide-react'
 
 interface KarpathyWikiTabProps {
@@ -1713,22 +1712,6 @@ export const KarpathyWikiTab: React.FC<KarpathyWikiTabProps> = ({
               >
                 <ClipboardList className="h-3.5 w-3.5" />
                 <span>摄入台账</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  window.dispatchEvent(
-                    new CustomEvent('bilinote-open-binding-board', {
-                      detail: { course: courseName },
-                    }),
-                  )
-                }
-                title="一屏查看视频（章节）与课件（PDF）的 N:M 绑定全貌与摄入状态，孤立/失败节点一目了然"
-                className="flex items-center gap-1 rounded px-2 py-1 text-slate-600 hover:bg-slate-200/70"
-              >
-                <Network className="h-3.5 w-3.5" />
-                <span>关联看板</span>
               </button>
             </>
           )}

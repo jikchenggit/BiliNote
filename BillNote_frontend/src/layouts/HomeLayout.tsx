@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Bell,
   ChevronUp,
+  Network,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -872,6 +873,35 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">知识库独立面板（全屏，不中断视频播放）</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+
+          {/* 关联看板：独立画布弹层入口（自 Wiki 工具栏迁至导航，不必先开知识库） */}
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleNavItemClick('board', () => {
+                      const active = courses.find(c => c.id === activeCourseId)?.name
+                      setBoardCourse(active || courses[0]?.name || 'kcsm')
+                    })
+                  }
+                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                    boardCourse !== null
+                      ? 'bg-primary-light text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  {boardCourse !== null && (
+                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
+                  )}
+                  <Network className="h-[18px] w-[18px] shrink-0" />
+                  <span className={navCollapsed ? 'hidden' : ''}>关联看板</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">关联看板：视频与课件绑定全貌与摄入状态（独立画布）</TooltipContent>
             </Tooltip>
           </TooltipProvider>
 
