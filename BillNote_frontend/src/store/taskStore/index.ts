@@ -46,6 +46,8 @@ export interface Task {
   status: TaskStatus
   audioMeta: AudioMeta
   createdAt: string
+  // 队列清理标记：仅表示「已移出批量队列视图」，笔记/章节数据不动；重试时清除
+  queueClearedAt?: string
   formData: {
     video_url: string
     link: undefined | boolean
@@ -63,6 +65,7 @@ interface TaskStore {
   addPendingTask: (taskId: string, platform: string) => void
   updateTaskContent: (id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) => void
   removeTask: (id: string) => void
+  markTasksQueueCleared: (ids: string[]) => void
   clearTasks: () => void
   setCurrentTask: (taskId: string | null) => void
   getCurrentTask: () => Task | null
@@ -203,6 +206,7 @@ export const useTaskStore = create<TaskStore>()(
                     ...t,
                     formData: newFormData, // ✅ 显式更新 formData
                     status: 'PENDING',
+                    queueClearedAt: undefined, // 重试后重新回到批量队列视图
                   }
                   : t
           ),
@@ -227,6 +231,22 @@ export const useTaskStore = create<TaskStore>()(
         })
       },
 
+      // 仅对终态任务打队列清理标记（隐藏于批量队列视图），
+      // 不调 delete_task、不动笔记与章节数据
+      markTasksQueueCleared: ids =>
+        set(state => {
+          const idSet = new Set(ids)
+          const now = new Date().toISOString()
+          return {
+            tasks: state.tasks.map(t =>
+              // 历史状态字符串含 FAILED（TaskStatus 联合类型有遗留拼写 FAILD），按字符串比较
+              idSet.has(t.id) && (String(t.status) === 'SUCCESS' || String(t.status) === 'FAILED')
+                ? { ...t, queueClearedAt: now }
+                : t,
+            ),
+          }
+        }),
+
       clearTasks: () => set({ tasks: [], currentTaskId: null }),
 
       setCurrentTask: taskId => set({ currentTaskId: taskId }),
@@ -240,9 +260,10 @@ export const useTaskStore = create<TaskStore>()(
     }),
     {
       name: 'task-storage',
-      version: 1,
+      version: 2,
       // v0→v1：剥离缓存笔记里混入的思考块（think）。服务器磁盘清理后
       // 浏览器旧副本仍会渲染 think 前缀，必须在 rehydrate 时同步清洗。
+      // v1→v2：新增可选字段 queueClearedAt（队列清理标记），旧数据无需转换。
       migrate: (persisted: any, version: number) => {
         if (version < 1 && persisted && Array.isArray(persisted.tasks)) {
           persisted.tasks = persisted.tasks.map((t: any) =>
