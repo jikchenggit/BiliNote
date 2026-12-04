@@ -12,6 +12,7 @@ from .routers import (
     chapter_manage,
     tasks_center,
     backup,
+    client_state,
 )
 
 
@@ -29,5 +30,6 @@ def create_app(lifespan) -> FastAPI:
     app.include_router(chapter_manage.router)
     app.include_router(tasks_center.router)
     app.include_router(backup.router)
+    app.include_router(client_state.router)
 
     return app

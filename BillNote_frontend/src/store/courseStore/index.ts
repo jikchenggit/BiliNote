@@ -199,6 +199,8 @@ interface CourseState {
   resetAllCourseData: () => void
   /** Restore courses & bindings from backup client_state snapshot */
   restoreClientCourseState: (snapshot: Partial<CourseState>) => void
+  /** 云同步水合：整体替换课程域字段（含暂存/排序/自动入库开关） */
+  hydrateFromServer: (snapshot: any) => void
 }
 
 const DEFAULT_COURSE: CourseItem = { id: 'kcsm', name: 'KCSM', createdAt: 1 }
@@ -560,6 +562,39 @@ export const useCourseStore = create<CourseState>()(
           stagedCourseware: {},
           pdfUnbindTombstones: snapshot.pdfUnbindTombstones || {},
           manualChapterOrder: snapshot.manualChapterOrder || {},
+        })
+      },
+
+      hydrateFromServer: (snapshot: any) => {
+        if (!snapshot || typeof snapshot !== 'object') return
+        const nextPdfsMap = normalizeChapterPdfsMap(
+          snapshot.chapterPdfsMap,
+          snapshot.chapterPdfMap,
+        )
+        const nextCourses =
+          Array.isArray(snapshot.courses) && snapshot.courses.length > 0
+            ? snapshot.courses
+            : [DEFAULT_COURSE]
+        const nextActive =
+          snapshot.activeCourseId && nextCourses.some(c => c.id === snapshot.activeCourseId)
+            ? snapshot.activeCourseId
+            : nextCourses[0].id
+        set({
+          courses: nextCourses,
+          activeCourseId: nextActive,
+          taskCourseMap: snapshot.taskCourseMap || {},
+          chapterPdfsMap: nextPdfsMap,
+          chapterPdfMap: buildLegacyPdfMap(nextPdfsMap),
+          pdfUnbindTombstones: snapshot.pdfUnbindTombstones || {},
+          manualChapterOrder: snapshot.manualChapterOrder || {},
+          courseSortMode: snapshot.courseSortMode || get().courseSortMode,
+          chapterSortMode: snapshot.chapterSortMode || get().chapterSortMode,
+          autoIngestToWiki:
+            typeof snapshot.autoIngestToWiki === 'boolean'
+              ? snapshot.autoIngestToWiki
+              : get().autoIngestToWiki,
+          stagedVideos: snapshot.stagedVideos || {},
+          stagedCourseware: snapshot.stagedCourseware || {},
         })
       },
     }),

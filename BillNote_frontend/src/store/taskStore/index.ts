@@ -74,6 +74,10 @@ interface TaskStore {
   getCurrentTask: () => Task | null
   retryTask: (id: string) => void
   refreshTaskTranscript: (id: string, transcript: Transcript) => void
+  /** 云同步水合：按 id 并集合并章节元数据（本地正文/转写优先保留） */
+  hydrateTasksMeta: (metaTasks: any[], currentTaskId: string | null) => void
+  /** 按需回源：直接写服务器笔记正文/转写，不追加版本 */
+  setTaskResultFromServer: (id: string, result: any) => void
 }
 
 export const useTaskStore = create<TaskStore>()(
@@ -273,6 +277,72 @@ export const useTaskStore = create<TaskStore>()(
       refreshTaskTranscript: (id, transcript) =>
         set(state => ({
           tasks: state.tasks.map(t => (t.id === id ? { ...t, transcript } : t)),
+        })),
+
+      hydrateTasksMeta: (metaTasks: any[], currentTaskId: string | null) =>
+        set(state => {
+          const localById = new Map(state.tasks.map(t => [t.id, t]))
+          const seen = new Set<string>()
+          const merged: Task[] = []
+          for (const m of Array.isArray(metaTasks) ? metaTasks : []) {
+            if (!m || typeof m.id !== 'string') continue
+            seen.add(m.id)
+            const local = localById.get(m.id)
+            if (local) {
+              // 双方都有：本地 markdown/transcript 优先保留，status/标记以服务器为准
+              merged.push({
+                ...local,
+                status: m.status ?? local.status,
+                queueClearedAt: m.queueClearedAt ?? local.queueClearedAt,
+                videoReplacedAt: m.videoReplacedAt ?? local.videoReplacedAt,
+              })
+            } else {
+              // 服务器独有：元数据加入，正文留空待 task_status 回源
+              merged.push({
+                id: m.id,
+                markdown: '',
+                transcript: { full_text: '', language: '', raw: null, segments: [] },
+                status: m.status || 'PENDING',
+                audioMeta: m.audioMeta || {
+                  cover_url: '',
+                  duration: 0,
+                  file_path: '',
+                  platform: '',
+                  raw_info: null,
+                  title: '',
+                  video_id: '',
+                },
+                createdAt: m.createdAt || new Date().toISOString(),
+                queueClearedAt: m.queueClearedAt,
+                videoReplacedAt: m.videoReplacedAt,
+                formData: m.formData || {
+                  video_url: '',
+                  link: undefined,
+                  screenshot: undefined,
+                  platform: m.platform || 'local',
+                  quality: '',
+                  model_name: '',
+                  provider_id: '',
+                },
+              } as Task)
+            }
+          }
+          // 本地独有（尚未推送）保留
+          for (const t of state.tasks) if (!seen.has(t.id)) merged.push(t)
+          return { tasks: merged, currentTaskId: state.currentTaskId || currentTaskId || null }
+        }),
+
+      setTaskResultFromServer: (id, result) =>
+        set(state => ({
+          tasks: state.tasks.map(t =>
+            t.id === id
+              ? {
+                  ...t,
+                  markdown: result?.markdown ?? t.markdown,
+                  transcript: result?.transcript ?? t.transcript,
+                }
+              : t,
+          ),
         })),
     }),
     {

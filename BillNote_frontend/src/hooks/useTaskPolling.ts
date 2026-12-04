@@ -119,6 +119,34 @@ export const useTaskPolling = (interval = 3000) => {
     tasksRef.current = tasks
   }, [tasks])
 
+  // 云同步水合后的 SUCCESS 章节正文为空：按需经 task_status 回源填充（不追加版本）。
+  // 独立于转写繁→简回源门控；每个任务本轮只尝试一次，失败保留空态不刷屏。
+  const markdownFilledRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const missing = tasks.filter(
+      t =>
+        t.status === 'SUCCESS' &&
+        (!t.markdown || (Array.isArray(t.markdown) && t.markdown.length === 0)) &&
+        !markdownFilledRef.current.has(t.id),
+    )
+    if (missing.length === 0) return
+    missing.forEach(t => markdownFilledRef.current.add(t.id))
+    ;(async () => {
+      await Promise.allSettled(
+        missing.map(async t => {
+          try {
+            const res = await get_task_status(t.id)
+            if (res?.status === 'SUCCESS' && res.result) {
+              useTaskStore.getState().setTaskResultFromServer(t.id, res.result)
+            }
+          } catch {
+            // 回源失败保留空态，下次加载再试
+          }
+        }),
+      )
+    })()
+  }, [tasks])
+
   // 一次性回源：服务器磁盘转写统一繁→简后，浏览器旧缓存里的繁体副本
   // 按 SUCCESS 任务回源替换一次（think 已由 taskStore migrate 清洗）
   const transcriptRefreshedRef = useRef(false)
