@@ -15,6 +15,7 @@
 
 ### Added
 
+- **备份列表内容分类徽章**（后端/前端）：每条历史备份显示「配置/课程/Wiki/笔记/上传文件」徽章，从 zip 中央目录只读派生（不解压，旧前缀包兼容）；坏包按范围推断兜底并标记 contents_inferred；(mtime_ns,size) 进程内缓存，删除/外部清理自动逐出；备份创建/还原/下载/删除路径零改动。
 - **自定义个人资料**：登录用户可改用户名、选 12 个内置预设头像或上传自定义头像（≤2MB，png/jpeg/webp，客户端压缩 256px WebP）；`PATCH /api/auth/profile`、`POST /api/auth/avatar`、`GET /api/auth/profile`；头像内容哈希文件名 + immutable 缓存。
 
 ## [3.0.0] - 2026-12-04

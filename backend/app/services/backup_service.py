@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -651,6 +652,67 @@ def run_system_init(job_id: str, scope: str = "all") -> None:
         task_center.update_job(job_id, stage="failed", status="failed", progress=100, message=f"初始化失败: {exc}")
 
 
+# ==================== 备份内容分类（列表徽章用，只读派生，不碰写路径） ====================
+
+# zip 条目前缀 -> 内容类别；截图是笔记产物，归入 notes
+_CONTENT_PREFIXES: list[tuple[str, str]] = [
+    ("config/", "config"),
+    ("db/config_db.json", "config"),
+    ("db/courses_db.json", "courses"),
+    ("db/knote.db", "courses"),
+    ("files/wiki_store/", "wiki"),
+    ("files/note_results/", "notes"),
+    ("files/screenshots/", "notes"),
+    ("files/uploads/", "uploads"),
+]
+_CONTENT_ORDER = ["config", "courses", "wiki", "notes", "uploads"]
+
+# 进程内缓存：键=绝对路径，值=(mtime_ns, size, contents, inferred)。
+# 备份文件不可变，mtime_ns+size 即失效信号；不落盘、不做 TTL。
+_contents_cache: dict[str, tuple[int, int, list[str], bool]] = {}
+_contents_cache_lock = threading.Lock()
+
+
+def _infer_contents_from_scope(scope: str) -> list[str]:
+    if scope == "config":
+        return ["config"]
+    if scope == "courses":
+        return ["courses", "wiki", "notes", "uploads"]
+    return list(_CONTENT_ORDER)
+
+
+def _classify_backup_contents(path: Path, stat: os.stat_result, scope: str) -> tuple[list[str], bool]:
+    """从 zip 中央目录只读派生内容类别（成本∝条目数，与体积无关）；
+    坏包/空包回退按 scope 推断，绝不抛异常拖垮列表。"""
+    key = str(path.resolve())
+    with _contents_cache_lock:
+        hit = _contents_cache.get(key)
+        if hit and hit[0] == stat.st_mtime_ns and hit[1] == stat.st_size:
+            return hit[2], hit[3]
+    contents: list[str] = []
+    inferred = False
+    try:
+        with zipfile.ZipFile(path) as zf:
+            found: set[str] = set()
+            for name in zf.namelist():
+                norm = name.replace("\\", "/")
+                if norm.endswith("/"):
+                    continue
+                for prefix, cat in _CONTENT_PREFIXES:
+                    if norm.startswith(prefix):
+                        found.add(cat)
+                        break
+        contents = [c for c in _CONTENT_ORDER if c in found]
+    except Exception:
+        contents = []
+    if not contents:
+        contents = _infer_contents_from_scope(scope)
+        inferred = True
+    with _contents_cache_lock:
+        _contents_cache[key] = (stat.st_mtime_ns, stat.st_size, contents, inferred)
+    return contents, inferred
+
+
 def list_saved_backups() -> list[dict[str, Any]]:
     bdir = _backups_dir()
     items: list[dict[str, Any]] = []
@@ -665,6 +727,7 @@ def list_saved_backups() -> list[dict[str, Any]]:
         if len(parts) >= 7 and parts[-2] == "tc":
             job_id = f"tc_{parts[-1]}"
         stat = f.stat()
+        contents, contents_inferred = _classify_backup_contents(f, stat, scope)
         items.append(
             {
                 "filename": f.name,
@@ -673,8 +736,14 @@ def list_saved_backups() -> list[dict[str, Any]]:
                 "size_bytes": stat.st_size,
                 "created_at": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
                 "download_url": f"/api/admin/backup/download/{job_id}",
+                "contents": contents,
+                "contents_inferred": contents_inferred,
             }
         )
+    # 顺手剔除已不存在文件的缓存项（删除/外部清理后防泄漏）
+    with _contents_cache_lock:
+        for key in [k for k in _contents_cache if not Path(k).is_file()]:
+            _contents_cache.pop(key, None)
     return items
 
 
@@ -697,6 +766,8 @@ def delete_saved_backup(filename: str) -> dict[str, Any]:
         raise FileNotFoundError(name)
     size = target.stat().st_size
     target.unlink()
+    with _contents_cache_lock:
+        _contents_cache.pop(str(target), None)
     logger.info(f"[backup] 已删除系统备份: {name} ({size} bytes)")
     return {"filename": name, "size_bytes": size}
 

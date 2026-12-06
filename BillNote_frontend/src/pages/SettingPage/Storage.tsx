@@ -87,6 +87,24 @@ interface BackupListItem {
   size_bytes?: number
   created_at?: string
   download_url?: string
+  contents?: string[]
+  contents_inferred?: boolean
+}
+
+// 备份内容徽章：后端从 zip 条目只读派生；旧后端无 contents 字段时不渲染
+const CONTENT_LABELS: Record<string, string> = {
+  config: '配置',
+  courses: '课程',
+  wiki: 'Wiki',
+  notes: '笔记',
+  uploads: '上传文件',
+}
+const CONTENT_BADGE_CLASS: Record<string, string> = {
+  config: 'bg-slate-100 text-slate-600',
+  courses: 'bg-blue-50 text-blue-600',
+  wiki: 'bg-purple-50 text-purple-600',
+  notes: 'bg-green-50 text-green-600',
+  uploads: 'bg-orange-50 text-orange-600',
 }
 
 const ITEMS: Array<{
@@ -1685,8 +1703,17 @@ export default function StorageSettings() {
                             >
                               {item.filename}
                             </p>
-                            <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
                               {item.scope && <span>范围: {item.scope}</span>}
+                              {item.contents?.map(cat => (
+                                <span
+                                  key={cat}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${CONTENT_BADGE_CLASS[cat] || 'bg-slate-100 text-slate-600'}`}
+                                  title={item.contents_inferred ? '按备份范围推断，包内实际内容可能有出入' : undefined}
+                                >
+                                  {CONTENT_LABELS[cat] || cat}
+                                </span>
+                              ))}
                               {sizeText && <span>{sizeText}</span>}
                               {item.created_at && <span>{item.created_at}</span>}
                             </div>
