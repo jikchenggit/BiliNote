@@ -65,6 +65,7 @@ code, pre, kbd, .font-mono {
 }
 
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
   /* 视觉升级：主背景带冷灰蓝调，让纯白卡片与面板更有层次（克制高级风） */
   --background: oklch(0.973 0.004 260);
@@ -101,9 +102,41 @@ code, pre, kbd, .font-mono {
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* 特殊渲染面（思维导图/看板）：浅色逐字取现 hex，.dark 块覆写为令牌/暗值（CSS 变量单源、零 JS 订阅） */
+  --canvas-bg: #f8fafc;
+  --canvas-dot: #cbd5e1;
+  --mm-node-text: #1e293b;
+  --mm-strong-text: #0f172a;
+  --mm-node-bg: #ffffff;
+  --mm-node-border: #cbd5e1;
+  --mm-code-bg: #e2e8f0;
+  --mm-code-text: #0f172a;
+  --mm-active-bg: #dbeafe;
+  --mm-active-text: #1d4ed8;
+  --board-neutral-fill: #f8fafc;
+  --board-neutral-stroke: #cbd5e1;
+  --board-neutral-text: #64748b;
+  --board-warning-fill: #fffbeb;
+  --board-warning-stroke: #fcd34d;
+  --board-warning-text: #b45309;
+  --board-success-fill: #ecfdf5;
+  --board-success-stroke: #6ee7b7;
+  --board-success-text: #047857;
+  --board-danger-fill: #fef2f2;
+  --board-danger-stroke: #f87171;
+  --board-danger-text: #b91c1c;
+  --board-replaced-fill: #fff7ed;
+  --board-replaced-stroke: #fdba74;
+  --board-replaced-text: #c2410c;
+  --board-violet-fill: #f5f3ff;
+  --board-violet-stroke: #c4b5fd;
+  --board-violet-text: #6d28d9;
+  --board-select-stroke: #7c3aed;
+  --board-node-title: #1e293b;
 }
 
 .dark {
+  color-scheme: dark;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -111,8 +144,9 @@ code, pre, kbd, .font-mono {
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
   --primary: #3c77fb;
-  --primary-light: #e0eeff;
-  --primary-foreground: oklch(0.205 0 0);
+  /* 暗色下导航选中态/主按钮文字修正：浅白蓝底变暗蓝调、深字改近白保证对比 */
+  --primary-light: color-mix(in oklab, #3c77fb 22%, transparent);
+  --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -139,6 +173,37 @@ code, pre, kbd, .font-mono {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  /* 特殊渲染面暗色值：表面/文字/边框归口本项目令牌，状态色取同色相低明度 oklch */
+  --canvas-bg: var(--background);
+  --canvas-dot: color-mix(in oklab, var(--foreground) 25%, transparent);
+  --mm-node-text: var(--foreground);
+  --mm-strong-text: var(--foreground);
+  --mm-node-bg: var(--card);
+  --mm-node-border: var(--border);
+  --mm-code-bg: var(--muted);
+  --mm-code-text: var(--foreground);
+  --mm-active-bg: color-mix(in oklab, #3c77fb 30%, transparent);
+  --mm-active-text: oklch(0.8 0.1 260);
+  --board-neutral-fill: color-mix(in oklab, var(--foreground) 6%, var(--card));
+  --board-neutral-stroke: var(--border);
+  --board-neutral-text: var(--muted-foreground);
+  --board-warning-fill: color-mix(in oklab, oklch(0.45 0.12 85) 12%, var(--card));
+  --board-warning-stroke: oklch(0.45 0.12 85);
+  --board-warning-text: oklch(0.75 0.12 85);
+  --board-success-fill: color-mix(in oklab, oklch(0.45 0.12 160) 12%, var(--card));
+  --board-success-stroke: oklch(0.45 0.12 160);
+  --board-success-text: oklch(0.75 0.12 160);
+  --board-danger-fill: color-mix(in oklab, oklch(0.45 0.15 25) 12%, var(--card));
+  --board-danger-stroke: oklch(0.45 0.15 25);
+  --board-danger-text: oklch(0.75 0.15 25);
+  --board-replaced-fill: color-mix(in oklab, oklch(0.45 0.13 55) 12%, var(--card));
+  --board-replaced-stroke: oklch(0.45 0.13 55);
+  --board-replaced-text: oklch(0.75 0.13 55);
+  --board-violet-fill: color-mix(in oklab, oklch(0.45 0.15 300) 12%, var(--card));
+  --board-violet-stroke: oklch(0.45 0.15 300);
+  --board-violet-text: oklch(0.75 0.15 300);
+  --board-select-stroke: oklch(0.65 0.2 300);
+  --board-node-title: var(--foreground);
 }
 
 @theme inline {

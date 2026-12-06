@@ -42,6 +42,7 @@ import logo from '@/assets/icon.svg'
 import { APP_NAME } from '@/config/brand'
 import UserAvatar from '@/components/avatar/UserAvatar'
 import ProfileSettingsDialog from '@/components/avatar/ProfileSettingsDialog'
+import ThemeSegment from '@/components/ext/ThemeSegment'
 
 const COURSE_BADGE_STYLES = [
   'bg-blue-600 text-white shadow-blue-200',
@@ -937,7 +938,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     <span className="block truncate text-[12px] font-medium text-foreground" title={user?.name}>{user?.name}</span>
                     <span className="block text-[10px] text-muted-foreground">{isAdmin ? '管理员' : '学员'}</span>
                   </span>
-                  <ChevronUp className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${userMenuOpen ? '' : 'rotate-180'}`} />
+                  <ChevronUp className={`h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-muted-foreground transition-transform ${userMenuOpen ? '' : 'rotate-180'}`} />
                 </>
               )}
               {navCollapsed && unreadCount > 0 && (
@@ -951,18 +952,21 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             <div
               ref={userMenuRef}
               style={{ left: menuPos.left, bottom: menuPos.bottom }}
-              className="fixed z-50 w-48 rounded-lg border border-border bg-white p-1 shadow-lg"
+              className="fixed z-50 w-56 rounded-lg border border-border bg-white dark:bg-popover p-1 shadow-lg"
             >
+              {/* 主题三档分段控件（跟随系统/浅色/深色），置顶对齐参照设计 */}
+              <ThemeSegment />
+              <div className="my-1 border-t border-border" />
               <button
                 type="button"
                 onClick={() => {
                   setUserMenuOpen(false)
                   setNotifOpen(true)
                 }}
-                className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100"
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent"
               >
                 <span className="flex items-center gap-2">
-                  <Bell className={`h-4 w-4 ${unreadCount > 0 ? 'text-blue-600' : 'text-slate-500'}`} />
+                  <Bell className={`h-4 w-4 ${unreadCount > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-muted-foreground'}`} />
                   消息中心
                 </span>
                 {unreadCount > 0 && (
@@ -978,9 +982,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                     setUserMenuOpen(false)
                     navigate('/settings')
                   }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100"
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent"
                 >
-                  <SlidersHorizontal className="h-4 w-4 text-slate-500" />
+                  <SlidersHorizontal className="h-4 w-4 text-slate-500 dark:text-muted-foreground" />
                   系统设置
                 </button>
               )}
@@ -991,9 +995,9 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   setUserMenuOpen(false)
                   window.dispatchEvent(new CustomEvent('knote-open-profile'))
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent"
               >
-                <User className="h-4 w-4 text-slate-500" />
+                <User className="h-4 w-4 text-slate-500 dark:text-muted-foreground" />
                 个人资料
               </button>
               {/* 退出登录并入用户菜单：与用户名集成，不再单独占一行 */}
@@ -1004,7 +1008,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   setUserMenuOpen(false)
                   logout()
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-red-600 transition-colors hover:bg-red-50"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10"
               >
                 <LogOut className="h-4 w-4" />
                 退出登录

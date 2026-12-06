@@ -41,6 +41,7 @@ export const BARE_LS_KEYS = [
   'knote-transcript-refresh-v1',
   'knote-noteform-defaults',
   'knote-mindmap-detail-level',
+  'knote-theme',
 ] as const
 
 /** 全部需要迁移的键（persist + 裸键） */

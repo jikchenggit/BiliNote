@@ -5,6 +5,18 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Knote - 强大的AI视频笔记神器</title>
+    <script>
+      // 防首帧闪烁：paint 前按 knote-theme 预置 html.dark（键名与 main.tsx ThemeProvider storageKey 同步义务）。
+      // 存储格式与 next-themes 裸字符串一致；隐私模式 localStorage 抛异常时降级 system。
+      ;(function () {
+        try {
+          var t = localStorage.getItem('knote-theme') || 'system'
+          var d = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', d)
+          document.documentElement.style.colorScheme = d ? 'dark' : 'light'
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
