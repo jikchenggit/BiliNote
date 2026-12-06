@@ -100,11 +100,11 @@ const CONTENT_LABELS: Record<string, string> = {
   uploads: '上传文件',
 }
 const CONTENT_BADGE_CLASS: Record<string, string> = {
-  config: 'bg-slate-100 text-slate-600',
-  courses: 'bg-blue-50 text-blue-600',
-  wiki: 'bg-purple-50 text-purple-600',
-  notes: 'bg-green-50 text-green-600',
-  uploads: 'bg-orange-50 text-orange-600',
+  config: 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-muted-foreground',
+  courses: 'bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  wiki: 'bg-purple-50 dark:bg-purple-500/10 text-purple-600 dark:text-purple-400',
+  notes: 'bg-green-50 dark:bg-green-500/10 text-green-600 dark:text-green-400',
+  uploads: 'bg-orange-50 dark:bg-orange-500/10 text-orange-600 dark:text-orange-400',
 }
 
 const ITEMS: Array<{
@@ -197,7 +197,7 @@ const SectionHelp = ({ items }: { items: { term: string; desc: string }[] }) => 
         type="button"
         onClick={() => setOpen(v => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-muted/60"
+        className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-600 dark:text-muted-foreground transition-colors hover:bg-muted/60"
       >
         <span className="flex items-center gap-1.5">
           <HelpCircle className="h-3.5 w-3.5 text-primary" />
@@ -206,10 +206,10 @@ const SectionHelp = ({ items }: { items: { term: string; desc: string }[] }) => 
         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <dl className="space-y-2.5 border-t border-slate-100 px-3 py-3">
+        <dl className="space-y-2.5 border-t border-slate-100 dark:border-border px-3 py-3">
           {items.map(it => (
             <div key={it.term}>
-              <dt className="text-xs font-semibold text-slate-700">{it.term}</dt>
+              <dt className="text-xs font-semibold text-slate-700 dark:text-foreground">{it.term}</dt>
               <dd className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{it.desc}</dd>
             </div>
           ))}
@@ -979,7 +979,7 @@ export default function StorageSettings() {
         {/* 区块一：多模型角色分工 */}
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-violet-600" />
+            <Cpu className="h-4 w-4 text-violet-600 dark:text-violet-400" />
             <h2 className="text-base font-semibold text-foreground">多模型角色分工（即时生效）</h2>
           </div>
           <div className="grid gap-3">
@@ -988,17 +988,17 @@ export default function StorageSettings() {
               return (
                 <div
                   key={meta.key}
-                  className="rounded-lg border border-border bg-violet-50/30 p-3.5"
+                  className="rounded-lg border border-border bg-violet-50/30 dark:bg-violet-500/10 p-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Icon className="h-4 w-4 text-violet-600" />
+                      <Icon className="h-4 w-4 text-violet-600 dark:text-violet-400" />
                       <span className="text-sm font-semibold text-foreground">{meta.title}</span>
                     </div>
                     <select
                       value={encodeRoleValue(roles[meta.key])}
                       onChange={e => handleRoleChange(meta.key, e.target.value)}
-                      className="min-w-[240px] rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                      className="min-w-[240px] rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
                     >
                       <option value="">跟随当前章节所选模型（默认）</option>
                       {modelList.map(m => (
@@ -1021,10 +1021,10 @@ export default function StorageSettings() {
         {/* 区块一·附：MinerU 文档转换（PDF→Markdown，Wiki 摄入前置步骤；在线 API / 本地自建服务） */}
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-amber-600" />
+            <FileText className="h-4 w-4 text-amber-600 dark:text-amber-400" />
             <h2 className="text-base font-semibold text-foreground">PDF 文档转换（MinerU）</h2>
           </div>
-          <div className="rounded-lg border border-border bg-amber-50/30 p-3.5">
+          <div className="rounded-lg border border-border bg-amber-50/30 dark:bg-amber-500/10 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold text-foreground">启用 MinerU 转换</span>
               <Switch
@@ -1041,7 +1041,7 @@ export default function StorageSettings() {
               <select
                 value={mineru.mode}
                 onChange={e => setMineru(prev => ({ ...prev, mode: e.target.value as 'online' | 'local' }))}
-                className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
               >
                 <option value="online">在线 API（mineru.net）</option>
                 <option value="local">本地自建服务（局域网）</option>
@@ -1069,7 +1069,7 @@ export default function StorageSettings() {
                   <select
                     value={mineru.local_tier}
                     onChange={e => setMineru(prev => ({ ...prev, local_tier: e.target.value }))}
-                    className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                    className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
                   >
                     <option value="standard">standard（VLM 精准，推荐）</option>
                     <option value="advanced">advanced（VLM 增强）</option>
@@ -1085,7 +1085,7 @@ export default function StorageSettings() {
                   <select
                     value={mineru.model_version}
                     onChange={e => setMineru(prev => ({ ...prev, model_version: e.target.value }))}
-                    className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                    className="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
                   >
                     <option value="vlm">vlm（精准解析，推荐）</option>
                     <option value="pipeline">pipeline（传统管线）</option>
@@ -1109,7 +1109,7 @@ export default function StorageSettings() {
                 <Save className="mr-1.5 h-3.5 w-3.5" />
                 {mineruSaving ? '保存中…' : '保存 MinerU 配置'}
               </Button>
-              <span className="text-xs text-slate-400">配置仅存服务器本地配置文件，不进代码仓库</span>
+              <span className="text-xs text-slate-400 dark:text-muted-foreground">配置仅存服务器本地配置文件，不进代码仓库</span>
             </div>
           </div>
         </section>
@@ -1158,16 +1158,16 @@ export default function StorageSettings() {
                   {stat?.resolved && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded border border-border/80 bg-card px-2.5 py-1.5 text-xs">
                       <div
-                        className="min-w-0 truncate font-mono text-slate-600"
+                        className="min-w-0 truncate font-mono text-slate-600 dark:text-muted-foreground"
                         title={stat.resolved}
                       >
-                        <span className="mr-1.5 font-sans text-slate-400">当前实际位置:</span>
+                        <span className="mr-1.5 font-sans text-slate-400 dark:text-muted-foreground">当前实际位置:</span>
                         {stat.resolved}
                       </div>
                       <button
                         type="button"
                         onClick={() => handleCopy(stat.resolved)}
-                        className="flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-muted-foreground hover:bg-slate-100 hover:text-foreground"
+                        className="flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-foreground"
                       >
                         <Copy className="h-3 w-3" />
                         <span>复制</span>
@@ -1191,7 +1191,7 @@ export default function StorageSettings() {
               <select
                 value={form.wiki_scope}
                 onChange={e => setForm(prev => ({ ...prev, wiki_scope: e.target.value as 'course' | 'global' }))}
-                className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 dark:text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
               >
                 <option value="course">按课程隔离</option>
                 <option value="global">全局共享</option>
@@ -1222,8 +1222,8 @@ export default function StorageSettings() {
         </section>
 
         {status && (
-          <div className="rounded-lg border border-border bg-muted/60 p-4 text-xs text-slate-600">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-700">
+          <div className="rounded-lg border border-border bg-muted/60 p-4 text-xs text-slate-600 dark:text-muted-foreground">
+            <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-700 dark:text-foreground">
               <Database className="h-4 w-4 text-muted-foreground" />
               <span>数据库与后端运行目录（只读）</span>
             </div>
@@ -1256,13 +1256,13 @@ export default function StorageSettings() {
         <section className="space-y-3 border-t border-border pt-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-emerald-600" />
+              <BookOpen className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <h2 className="text-base font-semibold text-foreground">
                 知识库管理（Wiki 与课程文件清理 / 导入导出）
               </h2>
             </div>
             {!isAdmin && (
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-muted-foreground">
+              <span className="rounded-full bg-slate-100 dark:bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                 仅管理员可操作
               </span>
             )}
@@ -1287,7 +1287,7 @@ export default function StorageSettings() {
                     <select
                       value={targetCourseName}
                       onChange={e => setTargetCourseName(e.target.value)}
-                      className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                      className="rounded-md border border-input bg-card px-2.5 py-1 text-xs text-slate-700 dark:text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
                       title="选择要单独导出的课程"
                     >
                       {courses.map(c => (
@@ -1355,14 +1355,14 @@ export default function StorageSettings() {
               </div>
 
               {/* 一键清空整个知识库（高危二次确认） */}
-              <div className="rounded-lg border border-red-200 bg-red-50/40 p-3">
+              <div className="rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50/40 dark:bg-red-500/10 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="flex items-center gap-1.5 text-sm font-semibold text-red-700">
+                    <p className="flex items-center gap-1.5 text-sm font-semibold text-red-700 dark:text-red-400">
                       <AlertTriangle className="h-4 w-4" />
                       <span>一键清空整个知识库</span>
                     </p>
-                    <p className="mt-0.5 text-xs text-red-600/80">
+                    <p className="mt-0.5 text-xs text-red-600/80 dark:text-red-400">
                       彻底删除磁盘上所有课程 Wiki、上传视频、笔记结果与截图，并清空任务列表（保留系统模型与账号配置）。
                     </p>
                   </div>
@@ -1380,8 +1380,8 @@ export default function StorageSettings() {
                 </div>
 
                 {showClearAllKbConfirm && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-red-200 pt-3">
-                    <span className="text-xs text-red-700">
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-red-200 dark:border-red-500/30 pt-3">
+                    <span className="text-xs text-red-700 dark:text-red-400">
                       请输入 <code className="rounded bg-card px-1.5 py-0.5 font-mono font-bold">CLEAR_ALL_KB</code> 确认：
                     </span>
                     <Input
@@ -1425,13 +1425,13 @@ export default function StorageSettings() {
         <section className="space-y-3 border-t border-border pt-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Archive className="h-4 w-4 text-indigo-600" />
+              <Archive className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
               <h2 className="text-base font-semibold text-foreground">
                 应用备份、还原与系统初始化
               </h2>
             </div>
             {!isAdmin && (
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-muted-foreground">
+              <span className="rounded-full bg-slate-100 dark:bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                 仅管理员可操作
               </span>
             )}
@@ -1445,7 +1445,7 @@ export default function StorageSettings() {
             <div className="space-y-4 rounded-xl border border-border bg-muted/40 p-4">
               {/* 3 档范围选择器 */}
               <div>
-                <p className="mb-2 text-xs font-semibold text-slate-700">选择操作数据范围：</p>
+                <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-foreground">选择操作数据范围：</p>
                 <div className="grid gap-2 sm:grid-cols-3">
                   {SCOPE_OPTIONS.map(opt => {
                     const selected = scope === opt.value
@@ -1457,13 +1457,13 @@ export default function StorageSettings() {
                         className={`rounded-lg border p-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                           selected
                             ? 'border-primary bg-primary-light/70 ring-1 ring-primary/20'
-                            : 'border-border bg-card hover:border-slate-300'
+                            : 'border-border bg-card hover:border-slate-300 dark:hover:border-border'
                         }`}
                       >
                         <div className="flex items-center gap-2">
                           <span
                             className={`h-3 w-3 rounded-full border-2 ${
-                              selected ? 'border-primary bg-primary' : 'border-slate-300'
+                              selected ? 'border-primary bg-primary' : 'border-slate-300 dark:border-border'
                             }`}
                           />
                           <span className="text-xs font-semibold text-foreground">{opt.label}</span>
@@ -1480,7 +1480,7 @@ export default function StorageSettings() {
                 <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-card p-3">
                   <div>
                     <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                      <Archive className="h-4 w-4 text-indigo-600" />
+                      <Archive className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                       创建应用备份
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1533,13 +1533,13 @@ export default function StorageSettings() {
                   </Button>
                 </div>
 
-                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-red-200 bg-red-50/30 p-3">
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50/30 dark:bg-red-500/10 p-3">
                   <div>
-                    <p className="flex items-center gap-1.5 text-sm font-medium text-red-700">
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-red-700 dark:text-red-400">
                       <RotateCcw className="h-4 w-4" />
                       系统初始化
                     </p>
-                    <p className="mt-0.5 text-xs text-red-600/80">
+                    <p className="mt-0.5 text-xs text-red-600/80 dark:text-red-400">
                       将所选范围重置为出厂状态，并重写默认管理员与内置供应商配置；需输入确认词 INIT_SYSTEM。
                     </p>
                   </div>
@@ -1549,7 +1549,7 @@ export default function StorageSettings() {
                     variant="outline"
                     onClick={() => setShowInitConfirm(v => !v)}
                     disabled={backupJob?.status === 'running'}
-                    className="border-red-200 bg-card text-red-600 hover:bg-red-50 hover:text-red-700"
+                    className="border-red-200 dark:border-red-500/30 bg-card text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-400"
                     title="高危：按范围恢复出厂设置，二次确认后执行"
                   >
                     <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
@@ -1557,13 +1557,13 @@ export default function StorageSettings() {
                   </Button>
                 </div>
 
-                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-amber-200 bg-amber-50/30 p-3">
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/30 dark:bg-amber-500/10 p-3">
                   <div>
-                    <p className="flex items-center gap-1.5 text-sm font-medium text-amber-800">
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-amber-800 dark:text-amber-400">
                       <RefreshCw className="h-4 w-4" />
                       重启服务（前后端）
                     </p>
-                    <p className="mt-0.5 text-xs text-amber-700/80">
+                    <p className="mt-0.5 text-xs text-amber-700/80 dark:text-amber-400">
                       先落盘进行中与排队中任务的断点，再同时重启后端与前端服务，启动后自动续跑未完成任务，不丢进度。
                     </p>
                   </div>
@@ -1601,7 +1601,7 @@ export default function StorageSettings() {
                         setRestartingService(false)
                       }
                     }}
-                    className="border-amber-300 bg-card text-amber-700 hover:bg-amber-50"
+                    className="border-amber-300 dark:border-amber-500/30 bg-card text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10"
                     title="保存断点后重启前后端进程，未完成任务自动恢复"
                   >
                     <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${restartingService ? 'animate-spin' : ''}`} />
@@ -1612,14 +1612,14 @@ export default function StorageSettings() {
 
               {/* 系统初始化二次确认 */}
               {showInitConfirm && (
-                <div className="rounded-lg border border-red-200 bg-red-50/50 p-3 text-xs">
-                  <p className="flex items-center gap-1.5 font-semibold text-red-700">
+                <div className="rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50/50 dark:bg-red-500/10 p-3 text-xs">
+                  <p className="flex items-center gap-1.5 font-semibold text-red-700 dark:text-red-400">
                     <ShieldAlert className="h-4 w-4" />
                     <span>
                       即将按范围「{SCOPE_OPTIONS.find(o => o.value === scope)?.label}」恢复出厂设置
                     </span>
                   </p>
-                  <p className="mt-1 text-red-600/80">
+                  <p className="mt-1 text-red-600/80 dark:text-red-400">
                     初始化后将重置所选范围的数据并重新写入默认管理员与内置供应商配置。请输入{' '}
                     <code className="rounded bg-card px-1.5 py-0.5 font-mono font-bold">
                       INIT_SYSTEM
@@ -1664,7 +1664,7 @@ export default function StorageSettings() {
               {/* 历史备份列表 */}
               <div className="rounded-lg border border-border bg-card p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">服务器已保存的历史备份</span>
+                  <span className="text-xs font-semibold text-slate-700 dark:text-foreground">服务器已保存的历史备份</span>
                   <button
                     type="button"
                     onClick={fetchBackups}
@@ -1676,7 +1676,7 @@ export default function StorageSettings() {
                   </button>
                 </div>
                 {backupList.length === 0 ? (
-                  <p className="py-3 text-center text-xs text-slate-400">暂无历史备份文件</p>
+                  <p className="py-3 text-center text-xs text-slate-400 dark:text-muted-foreground">暂无历史备份文件</p>
                 ) : (
                   <div className="space-y-1.5">
                     {backupList.map((item, idx) => {
@@ -1694,7 +1694,7 @@ export default function StorageSettings() {
                       return (
                         <div
                           key={`${item.filename}-${idx}`}
-                          className="flex items-center justify-between gap-2 rounded-md border border-slate-100 bg-muted/60 px-2.5 py-1.5 text-xs"
+                          className="flex items-center justify-between gap-2 rounded-md border border-slate-100 dark:border-border bg-muted/60 px-2.5 py-1.5 text-xs"
                         >
                           <div className="min-w-0 flex-1">
                             <p
@@ -1708,7 +1708,7 @@ export default function StorageSettings() {
                               {item.contents?.map(cat => (
                                 <span
                                   key={cat}
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${CONTENT_BADGE_CLASS[cat] || 'bg-slate-100 text-slate-600'}`}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${CONTENT_BADGE_CLASS[cat] || 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-muted-foreground'}`}
                                   title={item.contents_inferred ? '按备份范围推断，包内实际内容可能有出入' : undefined}
                                 >
                                   {CONTENT_LABELS[cat] || cat}
@@ -1722,7 +1722,7 @@ export default function StorageSettings() {
                             <button
                               type="button"
                               onClick={() => handleAuthDownload(dlUrl, item.filename)}
-                              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-primary-light hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-foreground transition-colors hover:bg-primary-light hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                             >
                               <Download className="h-3 w-3" />
                               <span>下载</span>
@@ -1731,7 +1731,7 @@ export default function StorageSettings() {
                               type="button"
                               onClick={() => handleDeleteBackup(item)}
                               disabled={deletingBackup === item.filename}
-                              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-card px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-500/30 bg-card px-2 py-1 text-[11px] font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                               title="删除该备份文件（不可恢复）"
                             >
                               <Trash2 className="h-3 w-3" />

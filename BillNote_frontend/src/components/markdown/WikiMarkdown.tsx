@@ -51,7 +51,7 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
           const exists = linkExists ? linkExists(target) : false
           // 没有提供跳转回调时降级成普通文本，避免出现点了没反应的按钮
           if (!onLinkClick) {
-            return <span className="text-violet-700">{children}</span>
+            return <span className="text-violet-700 dark:text-violet-400">{children}</span>
           }
           return (
             <button
@@ -60,8 +60,8 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
               title={exists ? `跳转到词条：${target}` : `词条尚未创建：${target}`}
               className={
                 exists
-                  ? 'mx-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-violet-700 underline decoration-violet-300 underline-offset-4 transition-colors hover:bg-violet-50 hover:text-violet-900'
-                  : 'mx-0.5 inline-flex items-center rounded px-1 py-0.5 text-slate-400 underline decoration-dashed decoration-slate-300 underline-offset-4 hover:bg-slate-100 hover:text-slate-600'
+                  ? 'mx-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-violet-700 dark:text-violet-400 underline decoration-violet-300 underline-offset-4 transition-colors hover:bg-violet-50 dark:hover:bg-violet-500/10 hover:text-violet-900 dark:hover:text-violet-300'
+                  : 'mx-0.5 inline-flex items-center rounded px-1 py-0.5 text-slate-400 dark:text-muted-foreground underline decoration-dashed decoration-slate-300 underline-offset-4 hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-600 dark:hover:text-muted-foreground'
               }
             >
               {children}
@@ -73,7 +73,7 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-violet-600 underline underline-offset-4 hover:text-violet-800"
+            className="text-violet-600 dark:text-violet-400 underline underline-offset-4 hover:text-violet-800 dark:hover:text-violet-400"
             {...props}
           >
             {children}
@@ -81,23 +81,23 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
         )
       },
       h1: ({ children, ...props }: any) => (
-        <h1 className="mb-3 border-b border-slate-200 pb-2 text-xl font-bold tracking-tight text-slate-900" {...props}>
+        <h1 className="mb-3 border-b border-slate-200 dark:border-border pb-2 text-xl font-bold tracking-tight text-slate-900 dark:text-foreground" {...props}>
           {children}
         </h1>
       ),
       h2: ({ children, ...props }: any) => (
-        <h2 className="mt-5 mb-2.5 flex items-center gap-2 border-b border-slate-100 pb-1 text-base font-semibold text-slate-800" {...props}>
+        <h2 className="mt-5 mb-2.5 flex items-center gap-2 border-b border-slate-100 dark:border-border pb-1 text-base font-semibold text-slate-800 dark:text-foreground" {...props}>
           <span className="h-3.5 w-1 rounded-full bg-violet-500" />
           <span>{children}</span>
         </h2>
       ),
       h3: ({ children, ...props }: any) => (
-        <h3 className="mt-4 mb-1.5 text-sm font-semibold text-slate-800" {...props}>
+        <h3 className="mt-4 mb-1.5 text-sm font-semibold text-slate-800 dark:text-foreground" {...props}>
           {children}
         </h3>
       ),
       p: ({ children, ...props }: any) => (
-        <p className="my-2 leading-7 text-slate-700" {...props}>
+        <p className="my-2 leading-7 text-slate-700 dark:text-foreground" {...props}>
           {children}
         </p>
       ),
@@ -106,7 +106,7 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
         delete props.ordered
         delete props.depth
         return (
-          <ul className="my-2.5 ml-5 list-disc space-y-1.5 text-slate-700" {...props}>
+          <ul className="my-2.5 ml-5 list-disc space-y-1.5 text-slate-700 dark:text-foreground" {...props}>
             {children}
           </ul>
         )
@@ -115,14 +115,14 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
         delete props.ordered
         delete props.depth
         return (
-          <ol className="my-2.5 ml-5 list-decimal space-y-1.5 text-slate-700" {...props}>
+          <ol className="my-2.5 ml-5 list-decimal space-y-1.5 text-slate-700 dark:text-foreground" {...props}>
             {children}
           </ol>
         )
       },
       blockquote: ({ children, ...props }: any) => (
         <blockquote
-          className="my-2.5 rounded-r-md border-l-4 border-violet-400 bg-violet-50/60 px-3 py-2 text-xs text-slate-700"
+          className="my-2.5 rounded-r-md border-l-4 border-violet-400 bg-violet-50/60 dark:bg-violet-500/10 px-3 py-2 text-xs text-slate-700 dark:text-foreground"
           {...props}
         >
           {children}
@@ -130,28 +130,28 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
       ),
       code: ({ inline, children, ...props }: any) =>
         inline ? (
-          <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-violet-700" {...props}>
+          <code className="rounded bg-slate-100 dark:bg-muted px-1.5 py-0.5 font-mono text-xs text-violet-700 dark:text-violet-400" {...props}>
             {children}
           </code>
         ) : (
-          <pre className="my-2.5 overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-6 text-slate-100">
+          <pre className="my-2.5 overflow-x-auto rounded-lg border border-slate-200 dark:border-border bg-slate-900 p-3 font-mono text-xs leading-6 text-slate-100">
             <code {...props}>{children}</code>
           </pre>
         ),
       table: ({ children, ...props }: any) => (
-        <div className="my-3 overflow-x-auto rounded-lg border border-slate-200">
+        <div className="my-3 overflow-x-auto rounded-lg border border-slate-200 dark:border-border">
           <table className="w-full border-collapse text-xs" {...props}>
             {children}
           </table>
         </div>
       ),
       th: ({ children, ...props }: any) => (
-        <th className="border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left font-semibold text-slate-700" {...props}>
+        <th className="border-b border-slate-200 dark:border-border bg-slate-50 dark:bg-background px-2.5 py-1.5 text-left font-semibold text-slate-700 dark:text-foreground" {...props}>
           {children}
         </th>
       ),
       td: ({ children, ...props }: any) => (
-        <td className="border-b border-slate-100 px-2.5 py-1.5 text-slate-700" {...props}>
+        <td className="border-b border-slate-100 dark:border-border px-2.5 py-1.5 text-slate-700 dark:text-foreground" {...props}>
           {children}
         </td>
       ),

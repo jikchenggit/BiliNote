@@ -63,7 +63,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
       <Dialog open={isOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-600">
+            <DialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
               <AlertTriangle className="w-5 h-5" />
               后端启动失败
             </DialogTitle>
@@ -108,7 +108,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
               {isTauri && (
                 <Button size="sm" variant="outline" onClick={handleCopy} className="gap-1.5">
                   {copyResult === 'ok' ? (
-                    <Check className="w-4 h-4 text-emerald-600" />
+                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <Clipboard className="w-4 h-4" />
                   )}
@@ -126,7 +126,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
                 href={`${REPO_URL}/issues`}
                 target="_blank"
                 rel="noreferrer"
-                className="text-blue-600 underline"
+                className="text-blue-600 dark:text-blue-400 underline"
               >
                 GitHub Issues
               </a>

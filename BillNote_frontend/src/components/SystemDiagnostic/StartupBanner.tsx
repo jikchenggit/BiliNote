@@ -96,9 +96,9 @@ const StartupBanner = () => {
   if (!banner) return null
 
   const colorByLevel: Record<Severity, string> = {
-    info: 'bg-blue-50 border-blue-300 text-blue-900',
-    warning: 'bg-amber-50 border-amber-300 text-amber-900',
-    error: 'bg-red-50 border-red-300 text-red-900',
+    info: 'bg-blue-50 dark:bg-blue-500/10 border-blue-300 dark:border-blue-500/30 text-blue-900 dark:text-blue-300',
+    warning: 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300',
+    error: 'bg-red-50 dark:bg-red-500/10 border-red-300 dark:border-red-500/30 text-red-900 dark:text-red-300',
   }
 
   const iconByLevel: Record<Severity, ReactNode> = {

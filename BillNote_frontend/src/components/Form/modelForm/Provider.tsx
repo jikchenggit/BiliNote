@@ -19,7 +19,7 @@ const Provider = () => {
       >
         + 添加模型供应商
       </Button>
-      <div className="px-1 text-[11px] font-semibold tracking-wide text-slate-400">
+      <div className="px-1 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-muted-foreground">
         模型供应商列表（{providers?.length || 0}）
       </div>
       <div className="space-y-1.5">

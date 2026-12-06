@@ -41,7 +41,7 @@ const ProviderCard: FC<IProviderCardProps> = ({
       className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition-all ${
         isActive
           ? 'border-primary/40 bg-primary-light/90 text-primary shadow-2xs ring-1 ring-primary/15'
-          : 'border-border bg-card text-slate-700 hover:border-slate-300 hover:bg-muted/60'
+          : 'border-border bg-card text-slate-700 dark:text-foreground hover:border-slate-300 dark:hover:border-border hover:bg-muted/60'
       }`}
       onClick={() => navigate(`/settings/model/${id}`)}
     >

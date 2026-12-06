@@ -416,7 +416,7 @@ export default function Transcriber() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="text-red-500 hover:text-red-600"
+                        className="text-red-500 hover:text-red-600 dark:hover:text-red-400"
                         onClick={() => handleDeleteCustomModel(name)}
                       >
                         <Trash2 className="h-4 w-4" />

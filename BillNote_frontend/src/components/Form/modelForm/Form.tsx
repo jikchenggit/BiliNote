@@ -300,7 +300,7 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
       <div className="flex max-w-xl flex-col gap-4">
         <div className="flex flex-col gap-2">
           <span className="font-bold">模型列表</span>
-          <div className={'flex flex-col gap-1 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-amber-900'}>
+          <div className={'flex flex-col gap-1 rounded-md border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-2.5 text-amber-900 dark:text-amber-300'}>
             <h2 className={'text-sm font-semibold'}>注意!</h2>
             <span className="text-xs">请确保已经保存供应商信息,以及通过测试连通性.</span>
           </div>
@@ -318,9 +318,9 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
             {
               models && models.map(model => {
                 return (
-                  <span key={model.id} className="inline-flex items-center gap-1 rounded-md bg-blue-100 px-2 py-0.5 text-sm text-blue-700">
+                  <span key={model.id} className="inline-flex items-center gap-1 rounded-md bg-blue-100 dark:bg-blue-500/10 px-2 py-0.5 text-sm text-blue-700 dark:text-blue-400">
                     {model.model_name}
-                    <button type="button" onClick={() => handelDelete(model.id)} className="hover:text-blue-900">
+                    <button type="button" onClick={() => handelDelete(model.id)} className="hover:text-blue-900 dark:hover:text-blue-300">
                       <X className="h-3 w-3" />
                     </button>
                   </span>
