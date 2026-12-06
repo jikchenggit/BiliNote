@@ -1,7 +1,7 @@
 [project]
 name = "knote-backend"
 version = "2.4.4"
-description = "BiliNote backend - AI video note generation (FastAPI)"
+description = "Knote backend - AI video note generation (FastAPI)"
 requires-python = ">=3.10,<3.13"
 dependencies = [
   # ctranslate2 4.6.0 运行时 import pkg_resources；uv 的干净 venv 不自带 setuptools，

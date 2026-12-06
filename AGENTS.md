@@ -96,7 +96,7 @@
 - **分屏拖动与 PDF 适应宽度**：拖动 `ResizableHandle` 时给左右面板加 `pointer-events-none select-none` 防止 PDF `<iframe>` 吞掉鼠标事件；内嵌 PDF 统一附加 `#view=FitH&navpanes=0` 以自适应宽度。
 - **全屏视频叠加层**：不要使用 `controlsList="nofullscreen"`（Chrome 会显示置灰坏按钮）；改用 CSS 隐藏原生全屏图标并通过容器 `requestFullscreen()` 进入全屏，确保悬浮思维导图正常显示。
 - **设置以弹窗呈现**：`Index.tsx` 保持 `HomePage` 挂载，`/settings/*` 以居中弹窗覆盖显示并提供明确返回键，切换设置不打断底层视频播放与后台队列。
-- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节 / 知识库 / 关联看板）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
+- **侧边栏折叠交互**：`HomeLayout.tsx` 里「课程与章节」下方的课程目录可整组折叠，状态存 `knote-nav-course-group-collapsed`，由菜单右侧箭头控制；**双击任意顶级菜单项（学习工作区 / 课程与章节 / 知识库 / 关联看板）把整个左侧导航收成图标栏**（`toggleNav()`），再双击展开。单击/双击用 200ms 定时器区分（`handleNavItemClick(key, action)`，key 防止连点两个菜单被误判成双击），那 200ms 是刻意的手势判定窗口，不要当卡顿删掉。「新建章节」嵌套在每个课程条目下方（`handleCreateChapter(courseId)` 先选中该课程再打开新建表单，保证章节归属），「新建课程」独立一行（管理员快捷操作），不要再把两者并排。
 - **覆盖型浮层必须不透明背景**：叠在阅读区之上的侧栏/浮层（如 `KarpathyWikiTab` 非全屏目录侧栏）用 `bg-muted` / `bg-card` 等实色令牌；`bg-muted/40` 这类半透明色会让底层正文透出形成叠影，除非配套 `backdrop-blur`。
 - **前端「无新增报错」用基线对比**：`pnpm build` 只跑 `vite build`（不含 tsc）；仓库存量 tsc/eslint 错误较多（store/services 层 any/未用变量），验证改动是否引入新错误时用 `git worktree add --detach /tmp/bn_base <父提交>` + 软链 `node_modules`，两边各跑 `pnpm exec tsc -b` 与 `pnpm lint`，去掉行列号归一化后 `comm` 对比错误集合，不要只看绝对数。
 

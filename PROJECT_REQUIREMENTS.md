@@ -37,7 +37,7 @@ Knote 是一款 **AI 视频笔记与课程自演进知识库（LLM Wiki）学习
 | 任务中心移除任务（`dismiss`）、知识库清空/导出/导入、应用备份/还原/系统初始化/重启服务 | ✅ | ❌ (`403`) |
 
 - **鉴权以数据库角色为准**：`get_current_user` 验签后用 token 里的 `uid` 回查 `auth_users` 的 `role`/`enabled`，**不信任 token payload 里的 `role`**（给管理员 uid 签 `role=student` 的 token 依然是管理员）。学员越权测试必须走 `/api/auth/register` 注册真实学员账号。
-- **首次部署管理员**：`admin@bilinote.local`（可由环境变量 `ADMIN_EMAIL` 覆盖；启动时若无 `role='admin'` 账号则自动初始化）。初始密码无内置默认值：未设 `ADMIN_PASSWORD` 时随机生成并仅在后端启动日志打印一次。
+- **首次部署管理员**：`admin@knote.local`（可由环境变量 `ADMIN_EMAIL` 覆盖；启动时若无 `role='admin'` 账号则自动初始化）。初始密码无内置默认值：未设 `ADMIN_PASSWORD` 时随机生成并仅在后端启动日志打印一次。
 - 学员可登录页自助注册（默认 `role='student'`）；管理员可在「设置 → 学员与权限管理」批量邮箱注册、启用/禁用、调整角色、重置密码或删除。
 - **路由层无鉴权 dep 的端点**（`[Public]`）：`/api/ext/wiki/query`、`/api/ext/vlm/ask-frame`、`/api/task_status/{task_id}`、`/api/image_proxy`、`/api/model_list`、`/api/model_list/{provider_id}`、`/api/model_enable/{provider_id}`、`/api/sys_health`、`/api/sys_check`、`/api/deploy_status`，以及全部 Wiki 只读浏览端点（见 §5.3）。
 
@@ -390,7 +390,7 @@ flowchart TB
 
 ### 6.1 整体布局与左侧导航（`src/layouts/HomeLayout.tsx`）
 - **顶级菜单项**（`handleNavItemClick(key, action)`，200ms 定时器区分单/双击，**双击任意顶级菜单把整个左侧导航收成图标栏** `toggleNav()`，再双击展开；200ms 是刻意手势判定窗口）：
-  - `workspace`「学习工作区」、`courses`「课程与章节」（下方嵌套一级课程目录，可整组折叠，状态存 `bilinote-nav-course-group-collapsed`，菜单右侧箭头控制）；
+  - `workspace`「学习工作区」、`courses`「课程与章节」（下方嵌套一级课程目录，可整组折叠，状态存 `knote-nav-course-group-collapsed`，菜单右侧箭头控制）；
   - `wiki`「知识库」→ `WikiKnowledgePanel` 全屏独立面板（`HomePage` 保持挂载）；
   - `board`「关联看板」（位于「知识库」下方）→ `CourseBindingBoard` 独立弹层（`z-[60]`，压在 Wiki `z-50` 之上）；`onClick` 设 `boardCourse = active || courses[0]?.name || 'kcsm'`。
 - 「新建章节」嵌套在每个课程条目下（`handleCreateChapter(courseId)` 先选中课程再开表单，保证归属）；「新建课程」独立一行（管理员快捷操作），两者不并排。

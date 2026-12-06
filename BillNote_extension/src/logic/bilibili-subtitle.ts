@@ -37,7 +37,7 @@ async function jsonGet<T>(url: string): Promise<T | null> {
     return await res.json() as T
   }
   catch (e) {
-    console.warn('[bilinote] B 站 API 请求失败:', url, e)
+    console.warn('[knote] B 站 API 请求失败:', url, e)
     return null
   }
 }
@@ -96,7 +96,7 @@ export async function fetchBilibiliSubtitle(videoUrl: string): Promise<Prefetche
   const subtitles = await listSubtitles(bvid, cid)
   const track = pickSubtitle(subtitles)
   if (!track?.subtitle_url) {
-    console.info(`[bilinote] B 站 ${bvid} 没找到可用字幕轨（可能未登录或视频无字幕）`)
+    console.info(`[knote] B 站 ${bvid} 没找到可用字幕轨（可能未登录或视频无字幕）`)
     return null
   }
 

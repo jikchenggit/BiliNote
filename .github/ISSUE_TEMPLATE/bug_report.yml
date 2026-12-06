@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: 版本
-      description: BiliNote 版本号（README 顶部，例如 v2.1.0）
+      description: Knote 版本号（README 顶部，例如 v2.1.0）
       placeholder: v2.1.0
     validations:
       required: true

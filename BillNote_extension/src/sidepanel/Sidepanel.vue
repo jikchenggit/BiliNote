@@ -79,11 +79,11 @@ async function copyMarkdown() {
 }
 
 function safeFilename(name: string): string {
-  return (name || 'bilinote')
+  return (name || 'knote')
     .replace(/[\\/:*?"<>|]/g, '_')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 120) || 'bilinote'
+    .slice(0, 120) || 'knote'
 }
 
 function downloadMarkdown() {

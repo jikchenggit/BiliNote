@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE_REPO: bilinote
+  IMAGE_REPO: knote
 
 jobs:
   build-and-push:
@@ -82,7 +82,7 @@ jobs:
           echo "    -v bilinote-config:/app/backend/config \\"
           echo "    -v bilinote-static:/app/backend/static \\"
           echo "    -v bilinote-models:/app/backend/models \\"
-          echo "    --name bilinote \\"
+          echo "    --name knote \\"
           echo "    ${DOCKERHUB_USER}/${{ env.IMAGE_REPO }}:latest"
           echo ""
           echo "Access the application at: http://localhost"

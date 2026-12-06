@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* BiliNote 视觉升级：Inter 无衬线 + JetBrains Mono 等宽（对齐 Stitch 设计稿） */
+/* Knote 视觉升级：Inter 无衬线 + JetBrains Mono 等宽（对齐 Stitch 设计稿） */
 html {
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }

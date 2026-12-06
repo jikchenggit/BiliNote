@@ -31,6 +31,10 @@ export const BARE_LS_KEYS = [
   'knote-continuous-play',
   'knote-onboarded',
   'knote-wiki-collapsed-folders',
+  'knote-auto-ingested-tasks',
+  'knote-transcript-refresh-v1',
+  'knote-noteform-defaults',
+  'knote-mindmap-detail-level',
 ] as const
 
 /** 全部需要迁移的键（persist + 裸键） */

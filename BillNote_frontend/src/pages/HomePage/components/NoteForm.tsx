@@ -118,7 +118,7 @@ const CheckboxGroup = ({
   </div>
 )
 
-const FORM_DEFAULTS_KEY = 'bilinote-noteform-defaults'
+const FORM_DEFAULTS_KEY = 'knote-noteform-defaults'
 
 function loadSavedDefaults(): Partial<NoteFormValues> {
   try {

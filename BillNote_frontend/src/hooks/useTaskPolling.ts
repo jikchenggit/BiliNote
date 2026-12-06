@@ -6,8 +6,8 @@ import { useNotificationStore } from '@/store/notificationStore'
 import { get_task_status } from '@/services/note.ts'
 import { stripThinking } from '@/utils/thinking'
 
-const AUTO_INGESTED_KEY = 'bilinote-auto-ingested-tasks'
-const TRANSCRIPT_REFRESH_KEY = 'bilinote-transcript-refresh-v1'
+const AUTO_INGESTED_KEY = 'knote-auto-ingested-tasks'
+const TRANSCRIPT_REFRESH_KEY = 'knote-transcript-refresh-v1'
 
 // 在途去重：改为「提交成功才标记」后，重叠的两轮轮询可能同时看到 SUCCESS
 // 各自提交；模块级 Set 挡住重复提交（localStorage 标记只在 r.ok 后写）。

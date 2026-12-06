@@ -839,7 +839,7 @@ export default function StorageSettings() {
   }
 
   /** 带管理员鉴权 Header 的压缩包下载 */
-  const handleAuthDownload = async (url?: string, fallbackName = 'bilinote_archive.zip') => {
+  const handleAuthDownload = async (url?: string, fallbackName = 'knote_archive.zip') => {
     if (!url) return
     try {
       const res = await fetch(resolveUrl(url), {

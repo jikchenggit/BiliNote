@@ -37,7 +37,7 @@
 
 ## ✨ 项目简介
 
-BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，自动提取字幕/音频转写并生成结构化 Markdown 笔记、交互式思维导图与课程级 Obsidian 风格自演进 LLM Wiki。
+Knote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，自动提取字幕/音频转写并生成结构化 Markdown 笔记、交互式思维导图与课程级 Obsidian 风格自演进 LLM Wiki。
 
 > 📖 **完整安装与生产部署手册（含 Docker / GPU / uv / Linux systemd 一键脚本 / FAQ）**：请直接查看仓库内 **[Knote部署笔记.md](./Knote部署笔记.md)**。
 >
@@ -121,7 +121,7 @@ BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcoo
 - **批量视频队列管理（多任务进度条 + 暂停/恢复）**：
   - 拖拽多视频自动排队上传并展示多任务独立实时进度条；支持单任务暂停/继续、一键暂停/恢复全部任务以及暂停后续上传。
 - **管理者与学员分离鉴权 + 评论 AI 诊断**：
-  - 统一邮箱登录与学员自助注册，管理员后台支持批量邮箱辅助注册与权限管理（首次部署管理员：`admin@bilinote.local`，随机初始密码打印在后端启动日志，可用环境变量 `ADMIN_PASSWORD` 指定，登录后请及时修改）；
+  - 统一邮箱登录与学员自助注册，管理员后台支持批量邮箱辅助注册与权限管理（首次部署管理员：`admin@knote.local`，随机初始密码打印在后端启动日志，可用环境变量 `ADMIN_PASSWORD` 指定，登录后请及时修改）；
   - 学员端聚焦纯净学习视图，支持章节评论反馈；管理员可一键调用 AI 汇总诊断课程与系统改进点。
 - **弹窗式系统设置 + 多模型角色分工 + MiniMax Token Plan**：
   - 系统设置以居中弹窗呈现（不打断底层视频与任务队列）并提供明确返回键；
@@ -231,11 +231,11 @@ docker run -d -p 80:80 \
   -v bilinote-static:/app/backend/static \
   -v bilinote-models:/app/backend/models \
   --restart unless-stopped \
-  --name bilinote \
+  --name knote \
   jikcheng/bilinote:latest
 ```
 
-> 首次部署管理员账号：`admin@bilinote.local`，初始密码随机生成并打印在后端启动日志（`docker logs bilinote` 查看，仅显示一次）；也可在首次启动前用环境变量 `ADMIN_PASSWORD` 指定。登录后请在「设置 → 学员与权限管理」修改密码。
+> 首次部署管理员账号：`admin@knote.local`，初始密码随机生成并打印在后端启动日志（`docker logs knote` 查看，仅显示一次）；也可在首次启动前用环境变量 `ADMIN_PASSWORD` 指定。登录后请在「设置 → 学员与权限管理」修改密码。
 
 上面四个卷分别持久化：`data`（SQLite 数据库、笔记、用户与评论、课程 Wiki）、`config`（LLM 供应商配置 / 存储路径 / 模型角色分工 / Cookie / 转写设置）、`static`（笔记引用的视频截图）、`models`（Whisper 模型缓存，可选，避免每次重新下载）。这样 `docker pull` 升级新镜像、删旧容器重建后，配置和历史都不会丢。
 
@@ -435,7 +435,7 @@ docker run -d -p 80:80 \
   -v bilinote-config:/app/backend/config \
   -v bilinote-static:/app/backend/static \
   -v bilinote-models:/app/backend/models \
-  --name bilinote \
+  --name knote \
   ghcr.io/jefferyhcool/bilinote:latest
 ```
 

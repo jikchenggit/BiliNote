@@ -56,7 +56,7 @@ services:
     mem_limit: 512m
 
   nginx:
-    container_name: bilinote-nginx
+    container_name: knote-nginx
     image: nginx:1.25-alpine
     ports:
       - "${APP_PORT}:80"

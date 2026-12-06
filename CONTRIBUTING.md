@@ -1,6 +1,6 @@
 # 贡献指南
 
-欢迎为 BiliNote 贡献代码。本文档约定分支管理、提交规范、合并流程。新贡献者请通读一遍后再开 PR。
+欢迎为 Knote 贡献代码。本文档约定分支管理、提交规范、合并流程。新贡献者请通读一遍后再开 PR。
 
 > 关联文档
 > - [README.md](./README.md)：项目概览、快速开始
@@ -143,7 +143,7 @@ git push -u origin release/<版本号>
 # 3. 进入冻结期，PR base=master 合并；同时 PR base=develop 回灌
 # 4. master 上打 tag
 git checkout master && git pull
-git tag -a v<版本号> -m "BiliNote v<版本号>" && git push origin v<版本号>
+git tag -a v<版本号> -m "Knote v<版本号>" && git push origin v<版本号>
 
 # 5. release 分支已合入两边，删除
 git push origin --delete release/<版本号>

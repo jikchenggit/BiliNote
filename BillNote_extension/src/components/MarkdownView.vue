@@ -18,7 +18,7 @@ function download() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `${props.title || 'bilinote'}.md`
+  a.download = `${props.title || 'knote'}.md`
   a.click()
   URL.revokeObjectURL(url)
 }

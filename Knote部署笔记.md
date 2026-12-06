@@ -51,7 +51,7 @@ flowchart LR
 
     subgraph Compose["Docker Compose 多容器部署"]
         direction TB
-        C_NGX["bilinote-nginx (:APP_PORT -> 80)"] -->|"/"| C_FE["knote-frontend (:80)"]
+        C_NGX["knote-nginx (:APP_PORT -> 80)"] -->|"/"| C_FE["knote-frontend (:80)"]
         C_NGX -->|"/api /static /uploads"| C_BE["knote-backend (:8483)"]
     end
 ```
@@ -73,7 +73,7 @@ docker run -d -p 80:80 \
   -v bilinote-static:/app/backend/static \
   -v bilinote-models:/app/backend/models \
   --restart unless-stopped \
-  --name bilinote \
+  --name knote \
   jikcheng/bilinote:latest
 ```
 
@@ -86,7 +86,7 @@ docker run -d -p 80:80 \
 > [!tip] 如何升级到新版本
 > ```bash
 > docker pull jikcheng/bilinote:latest
-> docker rm -f bilinote
+> docker rm -f knote
 > # 使用上面相同的 docker run 命令重新启动，数据和配置自动保留
 > ```
 
@@ -309,7 +309,7 @@ uv run --no-sync python -c "import torch; print(torch.__version__, torch.cuda.is
 
 ### 7. Linux 一键源码部署与 systemd 运维（推荐）
 
-仓库内置了面向 Ubuntu / Debian 的一键部署脚本 `scripts/deploy-linux.sh`、systemd 单元模板 `scripts/bilinote-backend.service.template` 与统一运维脚本 `scripts/bilinote-ctl.sh`（默认部署路径 `/home/bilinote/BiliNote`，默认运行用户 `bilinote`）。
+仓库内置了面向 Ubuntu / Debian 的一键部署脚本 `scripts/deploy-linux.sh`、systemd 单元模板 `scripts/knote-backend.service.template` 与统一运维脚本 `scripts/knote-ctl.sh`（默认部署路径 `/home/bilinote/BiliNote`，默认运行用户 `bilinote`）。
 
 #### 方式 A：一键脚本部署（推荐）
 
@@ -450,7 +450,7 @@ sudo nginx -t && sudo systemctl reload nginx
 | `DATABASE_URL` | `sqlite:///knote.db` | 运行时 | SQLite 数据库路径（相对 `backend/` 工作目录） |
 | `UPLOADS_DIR` | `uploads` | 运行时 | 本地视频上传目录（存储配置 `uploads_dir` 的环境变量兜底） |
 | `WIKI_STORE_DIR` | `./data/wiki_store` | 运行时 | Wiki 知识库根目录（存储配置 `wiki_store_dir` 的环境变量兜底；Compose 固定挂 `/app/data/wiki_store`） |
-| `ADMIN_EMAIL` | `admin@bilinote.local` | 首次启动 | 内置管理员账号邮箱（数据库尚无管理员时自动创建） |
+| `ADMIN_EMAIL` | `admin@knote.local` | 首次启动 | 内置管理员账号邮箱（数据库尚无管理员时自动创建） |
 | `ADMIN_PASSWORD` | 随机生成 | 首次启动 | 管理员初始密码；未设置时随机生成并打印在后端启动日志（仅一次） |
 | `AUTH_SECRET` | 自动生成 | 运行时 | JWT 签名密钥；未设置时自动生成并持久化到数据库旁 `auth_secret.key`（权限 0600），换密钥 = 全员重新登录 |
 | `TOKEN_EXPIRE_HOURS` | `168` | 运行时 | 登录 token 有效期（小时，默认 7 天） |
@@ -470,7 +470,7 @@ sudo nginx -t && sudo systemctl reload nginx
 部署跑通后，按以下顺序在 Web 界面完成初始化：
 
 - [ ] 打开 Web 页面（单镜像 `http://localhost`，Compose/源码 `http://localhost:3015`）
-- [ ] **管理员登录并改密**：使用首次部署管理员账号 `admin@bilinote.local` 登录；初始密码随机生成并打印在后端启动日志（Docker 用 `docker logs bilinote` 查看，仅显示一次；也可在首次启动前用环境变量 `ADMIN_PASSWORD` 指定）。登录成功后立即在 **「设置 → 学员与权限管理」** 修改管理员密码
+- [ ] **管理员登录并改密**：使用首次部署管理员账号 `admin@knote.local` 登录；初始密码随机生成并打印在后端启动日志（Docker 用 `docker logs knote` 查看，仅显示一次；也可在首次启动前用环境变量 `ADMIN_PASSWORD` 指定）。登录成功后立即在 **「设置 → 学员与权限管理」** 修改管理员密码
 - [ ] **配置 AI 模型供应商**：进入 **「设置 → AI 模型设置」**（居中弹窗，不打断底层视频与队列），启用至少一个供应商（支持 OpenAI / DeepSeek / Qwen / Claude / Gemini / Groq / Ollama / **MiniMax Token Plan**）并填入 API Key，点击测试连通性并保存模型
   - > MiniMax Token Plan 默认接入国内兼容端点 `https://api.minimaxi.com/v1`；国际版账号可改为 `https://api.minimax.io/v1`
 - [ ] **配置存储目录与多模型分工**：进入 **「设置 → 存储与模型分工」**，核对视频/笔记/Wiki/截图存储路径，并按需为 **VLM 视频框选问答**、**Wiki 课件编译**、**Wiki 课程对话** 分别指定最合适的模型
@@ -487,7 +487,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 | 数据内容 | 单镜像（命名卷） | Docker Compose（宿主机绑挂） |
 | :--- | :--- | :--- |
-| SQLite 数据库（供应商 Key、历史、用户账号与评论） | `bilinote-data` → `/app/backend/data/bili_note.db` | `./backend/bili_note.db` |
+| SQLite 数据库（供应商 Key、历史、用户账号与评论） | `bilinote-data` → `/app/backend/data/knote.db` | `./backend/knote.db`（兼容期自旧名 bili_note.db 硬链接迁移） |
 | 运行时配置（转写器 / 存储路径 / 模型角色分工 / Cookie） | `bilinote-config` → `/app/backend/config` | `./backend/config/*.json` |
 | 笔记视频截图 | `bilinote-static` → `/app/backend/static` | `./backend/static/screenshots/` |
 | Whisper 模型缓存 | `bilinote-models` → `/app/backend/models` | `./backend/models/` |

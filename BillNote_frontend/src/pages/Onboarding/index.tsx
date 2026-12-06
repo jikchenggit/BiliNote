@@ -31,14 +31,14 @@ async function pingBackend(): Promise<boolean> {
   }
 }
 
-// 桌面端首启 4 步引导。完成后写 localStorage('bilinote-onboarded') = '1'，路由守卫不再拦。
+// 桌面端首启 4 步引导。完成后写 localStorage('knote-onboarded') = '1'，路由守卫不再拦。
 //
 // 1. 后端连通性自检
 // 2. LLM 供应商 + 模型（最简：只引导填一个 OpenAI-兼容供应商 + 一个 model 名）
 // 3. 转写引擎选择（推荐 Groq 在线，避开本地模型下载坑）
 // 4. （可选）Cookie 同步说明（仅当用户关注 B 站等需要登录态的平台时）
 
-const ONBOARD_KEY = 'bilinote-onboarded'
+const ONBOARD_KEY = 'knote-onboarded'
 
 export function isOnboarded(): boolean {
   return localStorage.getItem(ONBOARD_KEY) === '1'

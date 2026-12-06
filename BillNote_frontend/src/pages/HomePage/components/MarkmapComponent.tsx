@@ -105,7 +105,7 @@ function stripMindmapImages(markdown: string) {
 
 type MindmapDetailLevel = 'compact' | 'medium' | 'detailed'
 
-const MINDMAP_LEVEL_KEY = 'bilinote-mindmap-detail-level'
+const MINDMAP_LEVEL_KEY = 'knote-mindmap-detail-level'
 
 function loadMindmapLevel(): MindmapDetailLevel {
   try {

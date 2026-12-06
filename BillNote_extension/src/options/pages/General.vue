@@ -95,7 +95,7 @@ onMounted(async () => {
         {{ status.text }}
       </div>
       <p class="text-xs text-gray-500">
-        默认 http://localhost:8483 — 需要在该地址先跑起 BiliNote 后端
+        默认 http://localhost:8483 — 需要在该地址先跑起 Knote 后端
       </p>
       <label class="flex flex-col gap-1 text-sm">
         <span class="text-gray-600">管理员 Token（管理接口已强制鉴权）</span>
