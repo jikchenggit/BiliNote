@@ -1,6 +1,7 @@
 import gzip
 import io
 import os
+from app.brand import env as brand_env
 import sys
 import threading
 import time
@@ -31,7 +32,7 @@ def _ensure_live_stdio() -> None:
             dead.append(name)
     if not dead:
         return
-    log_dir = os.getenv("BILINOTE_LOG_DIR", "logs")
+    log_dir = brand_env("LOG_DIR", "logs")
     try:
         os.makedirs(log_dir, exist_ok=True)
         target = open(os.path.join(log_dir, "server.out"), "a", encoding="utf-8", buffering=1)
@@ -119,7 +120,7 @@ async def lifespan(app: FastAPI):
             logger.info(f"           已应用全局代理到环境变量: {_proxy}")
 
         # 崩溃/Ctrl-C 后启动自动断点恢复
-        if os.getenv("BILINOTE_DISABLE_AUTO_RECOVERY") != "1":
+        if brand_env("DISABLE_AUTO_RECOVERY") != "1":
             try:
                 from app.routers.note import recover_unfinished_video_tasks
                 from app.routers.wiki_ext import recover_unfinished_wiki_jobs
@@ -176,7 +177,7 @@ def _shutdown_gracefully() -> None:
         logger.warning(f"[shutdown] 关闭后台线程池失败: {ex_exc}")
 
     try:
-        grace = float(str(os.getenv("BILINOTE_SHUTDOWN_GRACE_SECONDS", "3")).split("#", 1)[0].strip() or 3)
+        grace = float(str(brand_env("SHUTDOWN_GRACE_SECONDS", "3")).split("#", 1)[0].strip() or 3)
     except ValueError:
         grace = 3.0
 
@@ -343,3 +344,11 @@ if __name__ == "__main__":
     host = str(os.getenv("BACKEND_HOST", "0.0.0.0")).split("#", 1)[0].strip() or "0.0.0.0"
     logger.info(f"Starting server on {host}:{port}")
     uvicorn.run(app, host=host, port=port, reload=False)
+
+# 头像内容哈希文件名 -> immutable 缓存；仅 avatars 子路径，勿全局加（破坏视频 Range）
+@app.middleware("http")
+async def _avatar_immutable_cache(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/uploads/avatars/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response

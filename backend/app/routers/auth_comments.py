@@ -1,5 +1,5 @@
 """
-BiliNote 鉴权与学员评论模块：
+Knote 鉴权与学员评论模块：
 1. 管理者 (admin) 与学员 (student) 分权鉴权（邮箱 + 密码，PBKDF2-SHA256 + HMAC-SHA256 Token）
 2. 管理员批量辅助注册学员（支持邮箱列表一键批量生成初始密码）
 3. 学员评论（带视频时间戳与分类标签）+ 管理员一键 AI 总结课程与系统问题报告
@@ -28,8 +28,11 @@ router = APIRouter(prefix="/api", tags=["Auth-And-Comments"])
 TOKEN_EXPIRE_HOURS = int(os.getenv("TOKEN_EXPIRE_HOURS", "168"))  # 默认 7 天
 
 
+from app.brand import default_database_url
+
+
 def _db_path() -> Path:
-    db_url = os.getenv("DATABASE_URL", "sqlite:///bili_note.db")
+    db_url = os.getenv("DATABASE_URL") or default_database_url()
     raw = db_url.replace("sqlite:///", "")
     p = Path(raw)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -152,7 +155,7 @@ def init_auth_and_comments_db() -> None:
         # 若尚无管理员，自动初始化默认管理员账号
         row = conn.execute("SELECT id FROM auth_users WHERE role = 'admin' LIMIT 1").fetchone()
         if not row:
-            admin_email = os.getenv("ADMIN_EMAIL", "admin@bilinote.local").strip().lower()
+            admin_email = os.getenv("ADMIN_EMAIL", "admin@knote.local").strip().lower()
             admin_pwd = os.getenv("ADMIN_PASSWORD", "").strip()
             generated_pwd = not admin_pwd
             if generated_pwd:
@@ -592,3 +595,91 @@ def get_all_study_progress(_admin: dict = Depends(require_admin)):
         ).fetchall()
     return {"records": [dict(r) for r in rows]}
 
+
+
+# ---------- 自助个人资料与头像（登录即可，不需要管理员） ----------
+import hashlib
+import re as _re
+
+from fastapi import UploadFile, File
+from pydantic import BaseModel, Field
+
+
+def ensure_avatar_column() -> None:
+    """幂等 ALTER：旧库升级补 avatar 列。"""
+    conn = sqlite3.connect(str(_db_path()))
+    try:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(auth_users)")]
+        if "avatar" not in cols:
+            conn.execute("ALTER TABLE auth_users ADD COLUMN avatar TEXT DEFAULT ''")
+            conn.commit()
+    finally:
+        conn.close()
+
+
+ensure_avatar_column()
+
+
+class ProfilePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=30)
+    avatar: str | None = None
+
+
+_AVATAR_URL_RE = _re.compile(r"^/uploads/avatars/[A-Za-z0-9_\-]+\.(webp|png|jpg|jpeg)$")
+
+
+def _valid_avatar(v: str) -> bool:
+    return v.startswith("preset:") or bool(_AVATAR_URL_RE.match(v))
+
+
+@router.get("/auth/profile")
+def get_profile(user=Depends(get_current_user)):
+    conn = sqlite3.connect(str(_db_path()))
+    try:
+        row = conn.execute("SELECT id, email, name, role, avatar FROM auth_users WHERE id=?", (user["id"],)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    return {"code": 0, "msg": "success", "data": {"id": row[0], "email": row[1], "name": row[2], "role": row[3], "avatar": row[4] or ""}}
+
+
+@router.patch("/auth/profile")
+def patch_profile(body: ProfilePatch, user=Depends(get_current_user)):
+    if body.avatar is not None and body.avatar != "" and not _valid_avatar(body.avatar):
+        raise HTTPException(status_code=422, detail="avatar 仅支持 preset:<id> 或 /uploads/avatars/ 白名单路径")
+    conn = sqlite3.connect(str(_db_path()))
+    try:
+        if body.name is not None:
+            conn.execute("UPDATE auth_users SET name=? WHERE id=?", (body.name.strip(), user["id"]))
+        if body.avatar is not None:
+            conn.execute("UPDATE auth_users SET avatar=? WHERE id=?", (body.avatar, user["id"]))
+        conn.commit()
+        row = conn.execute("SELECT id, email, name, role, avatar FROM auth_users WHERE id=?", (user["id"],)).fetchone()
+    finally:
+        conn.close()
+    return {"code": 0, "msg": "success", "data": {"id": row[0], "email": row[1], "name": row[2], "role": row[3], "avatar": row[4] or ""}}
+
+
+@router.post("/auth/avatar")
+async def upload_avatar(file: UploadFile = File(...), user=Depends(get_current_user)):
+    if file.content_type not in ("image/png", "image/jpeg", "image/webp"):
+        raise HTTPException(status_code=422, detail="仅支持 png/jpeg/webp")
+    data = await file.read()
+    if len(data) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail="头像不能超过 2MB")
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    uploads_dir = Path(os.getenv("UPLOADS_DIR", "uploads"))
+    av_dir = uploads_dir / "avatars"
+    av_dir.mkdir(parents=True, exist_ok=True)
+    ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[file.content_type]
+    fname = f"{user['id']}_{digest}.{ext}"
+    (av_dir / fname).write_bytes(data)
+    url = f"/uploads/avatars/{fname}"
+    conn = sqlite3.connect(str(_db_path()))
+    try:
+        conn.execute("UPDATE auth_users SET avatar=? WHERE id=?", (url, user["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"code": 0, "msg": "success", "data": {"avatar": url}}
