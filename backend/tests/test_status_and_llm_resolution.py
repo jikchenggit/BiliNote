@@ -309,6 +309,9 @@ def test_log_dir_env_override(tmp_path, monkeypatch):
     from app.utils import logger as logger_mod
 
     orig = os.getenv("BILINOTE_LOG_DIR")
+    orig_new = os.getenv("KNOTE_LOG_DIR")
+    # 新名优先：测旧名回退必须先清除 KNOTE_LOG_DIR（服务器 pytest 常带此变量隔离日志）
+    monkeypatch.delenv("KNOTE_LOG_DIR", raising=False)
     monkeypatch.setenv("BILINOTE_LOG_DIR", str(tmp_path / "logs"))
     reloaded = importlib.reload(logger_mod)
     try:
@@ -320,6 +323,8 @@ def test_log_dir_env_override(tmp_path, monkeypatch):
             monkeypatch.delenv("BILINOTE_LOG_DIR", raising=False)
         else:
             monkeypatch.setenv("BILINOTE_LOG_DIR", orig)
+        if orig_new is not None:
+            monkeypatch.setenv("KNOTE_LOG_DIR", orig_new)
         importlib.reload(logger_mod)
 
 

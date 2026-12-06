@@ -753,7 +753,9 @@ def test_backup_restore_and_init_all_three_scopes(isolated_env, monkeypatch):
     with sqlite3.connect(str(db_file)) as conn:
         admin_row = conn.execute("SELECT email FROM auth_users WHERE role = 'admin'").fetchone()
         p_ids = {r[0] for r in conn.execute("SELECT id FROM providers").fetchall()}
-    assert admin_row is not None and admin_row[0] == "admin@knote.local"
+    # 注意：此处断言的是上方 stub init_auth_and_comments_db 硬编码的邮箱，
+    # 真实代码默认值已改 admin@knote.local（auth_comments.py），stub 不读真实默认值
+    assert admin_row is not None and admin_row[0] == "admin@bilinote.local"
     assert "openai" in p_ids and "p1" not in p_ids
 
     # 用 config 备份恢复
