@@ -225,7 +225,9 @@ def _extract_items(
         if should_continue is not None and not should_continue():
             break
         if progress:
-            progress("analyzing", 30 + min(round_index, 4) * 8,
+            # 进度全程单调递增（compiling 40 → analyzing 45~61 → writing 62~85），
+            # 不得回退，否则前端进度条与阶段步进器看似不同步
+            progress("analyzing", 45 + min(round_index, 4) * 4,
                      f"正在解析课件第 {round_index + 1}/{min(len(chunks), max_rounds)} 段...")
         already = "、".join(i.name for i in items) or "（无）"
         prompt = render(
@@ -739,7 +741,7 @@ def ingest_source(
             return result
 
     if progress:
-        progress("analyzing", 30, f"正在解析课件《{source_name}》...")
+        progress("analyzing", 42, f"正在解析课件《{source_name}》...")
     items, source_title, source_summary = _extract_items(
         gateway,
         source_name,
@@ -776,7 +778,7 @@ def ingest_source(
                 result.reason = "摄入被中止"
                 break
             if progress:
-                progress("writing", 45 + int(30 * index / max(len(items), 1)),
+                progress("writing", 62 + int(23 * index / max(len(items), 1)),
                          f"正在写入词条 {index + 1}/{len(items)}：{item.name}")
             pages = list_all_pages(store)
             existing = _resolve_existing_page(item, pages, gateway, system_prompt)
@@ -818,7 +820,7 @@ def ingest_source(
 
         # 来源页：正文里回填本次创建/更新的词条路径
         if progress:
-            progress("source", 80, "正在生成来源摘要页...")
+            progress("source", 85, "正在生成来源摘要页...")
         source_file = _create_source_page(
             store,
             source_slug,
@@ -990,7 +992,7 @@ def ingest_conversation(
         return result
 
     if progress:
-        progress("analyzing", 35, "正在从问答中提炼知识点...")
+        progress("analyzing", 42, "正在从问答中提炼知识点...")
     items, source_title, source_summary = _extract_items(
         gateway,
         source_label,

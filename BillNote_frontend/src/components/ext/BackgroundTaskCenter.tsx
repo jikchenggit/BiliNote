@@ -1099,6 +1099,9 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     const activeSeg = row.segments.find(
                       s => s.status === 'running' || s.status === 'queued' || s.status === 'paused',
                     )
+                    // 步进器跟随当前活跃段：视频已完成但入库段在跑时显示入库阶段链，
+                    // 而非整条置蓝的已完成视频链（空心未达 + 高亮当前，进度可读）
+                    const stepperSeg = activeSeg || primary
                     const canPauseResume =
                       isAdmin &&
                       !!activeSeg &&
@@ -1221,18 +1224,25 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                           />
                         </div>
 
-                        {/* 视频行内嵌 7 阶段条（本地合成行与 center 行同口径） */}
-                        {primary.kind === 'video' && !rowFinished && (
+                        {/* 流水线当前段标注：步进器跟随活跃段切换，标明属于哪段避免误读 */}
+                        {isPipeline && !rowFinished && (stepperSeg.kind === 'video' || stepperSeg.kind === 'wiki') && (
+                          <p className="mt-2 text-[10px] font-medium text-slate-400">
+                            {stepperSeg.kind === 'video' ? '笔记生成阶段' : '笔记入库阶段'}
+                          </p>
+                        )}
+
+                        {/* 视频段步进器（本地合成行与 center 行同口径）：仅当活跃段为视频时显示 */}
+                        {!rowFinished && stepperSeg.kind === 'video' && (
                           <div className="mt-2">
-                            <TaskStageBar status={primary.stage} />
+                            <TaskStageBar status={stepperSeg.stage} />
                           </div>
                         )}
 
-                        {/* 课件 Wiki / 笔记入库单段行：与视频同款摄入步进器 */}
-                        {primary.kind === 'wiki' && !rowFinished && !isPipeline && (
+                        {/* 课件 Wiki / 笔记入库段（含流水线入库段）：与视频同款摄入步进器 */}
+                        {!rowFinished && stepperSeg.kind === 'wiki' && (
                           <div className="mt-2">
                             <TaskStageBar
-                              status={primary.stage}
+                              status={stepperSeg.stage}
                               stages={WIKI_INGEST_STEPS}
                               normalize={wikiIngestStageKey}
                               badgeLabel={wikiStageLabel}

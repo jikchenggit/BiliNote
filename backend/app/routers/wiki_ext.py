@@ -810,9 +810,11 @@ def bg_ingest_doc(
         def _progress(stage: str, progress: int, message: str) -> None:
             if not job_id:
                 return
+            # writing 必须透传为 writing：旧映射 writing→compiling 会让前端步进器
+            # 在写入阶段退回「分析知识点」节点，与进度条（62~85%）不同步
             stage_map = {
                 "analyzing": "analyzing",
-                "writing": "compiling",
+                "writing": "writing",
                 "source": "organizing",
             }
             _update_job(
@@ -847,9 +849,9 @@ def bg_ingest_doc(
             force=force,
             write_lock=course_lock,
         )
-        _wait_if_wiki_paused(job_id, "organizing", 80, "已恢复，正在整理 index.md 与 log.md...", slot=slot)
+        _wait_if_wiki_paused(job_id, "organizing", 90, "已恢复，正在整理 index.md 与 log.md...", slot=slot)
         if job_id:
-            _update_job(job_id, stage="organizing", progress=80, message="正在整理 index.md 与 log.md...")
+            _update_job(job_id, stage="organizing", progress=90, message="正在整理 index.md 与 log.md...")
         with course_lock:
             wiki_ingest.finalize_ingest(
                 store,

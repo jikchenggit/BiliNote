@@ -1,5 +1,5 @@
 import { FC } from 'react'
-import { Check, Pause, XCircle } from 'lucide-react'
+import { Check, Clock, Pause, XCircle } from 'lucide-react'
 import { videoStageInfo } from '@/utils/taskProgress'
 
 // 视频笔记 7 阶段链：key 口径与 utils/taskProgress.VIDEO_STAGE_PROGRESS 一致
@@ -43,6 +43,9 @@ const TaskStageBar: FC<TaskStageBarProps> = ({
   const idx = stages.findIndex(s => s.key === st)
   const lower = raw.toLowerCase()
   const paused = lower === 'paused'
+  // 排队（wiki queued / 视频 PENDING）不在阶段链上：整条全灰时以徽标明示原因，
+  // 否则总进度条停在复合进度而步进器无任何可读状态，看似不同步
+  const queued = lower === 'queued' || lower === 'pending'
   // 历史状态字符串含遗留拼写 FAILD，按两种写法都认
   const failed = lower === 'failed' || lower === 'faild'
   const crossLabel = badgeLabel ? badgeLabel(raw) : videoStageInfo(st).label
@@ -92,7 +95,13 @@ const TaskStageBar: FC<TaskStageBarProps> = ({
           </div>
         )
       })}
-      {/* 横切态徽标：暂停/失败不在阶段链上，行内以徽标明示（文案走 badgeLabel/videoStageInfo） */}
+      {/* 横切态徽标：排队/暂停/失败不在阶段链上，行内以徽标明示（文案走 badgeLabel/videoStageInfo） */}
+      {!large && queued && (
+        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+          <Clock className="h-2.5 w-2.5" />
+          {crossLabel}
+        </span>
+      )}
       {!large && paused && (
         <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
           <Pause className="h-2.5 w-2.5" />
