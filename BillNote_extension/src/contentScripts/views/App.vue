@@ -16,7 +16,7 @@ async function trigger() {
   busy.value = true
   toast.value = null
   try {
-    const res = await sendMessage('bilinote-start', {
+    const res = await sendMessage('knote-start', {
       url: window.location.href,
       platform,
       title: document.title,

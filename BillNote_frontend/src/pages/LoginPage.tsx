@@ -60,9 +60,9 @@ export default function LoginPage() {
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
         <div className="mb-5 flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-primary-light">
-            <img src={logo} alt="BiliNote" className="h-9 w-9 object-contain" />
+            <img src={logo} alt="Knote" className="h-9 w-9 object-contain" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900">BiliNote 课程学习与知识平台</h1>
+          <h1 className="text-xl font-bold text-slate-900">Knote 课程学习与知识平台</h1>
           <p className="mt-1 text-xs text-slate-500">
             管理者与学员统一邮箱登录 · 自动按角色加载对应工作台
           </p>

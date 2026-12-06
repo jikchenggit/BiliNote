@@ -4,6 +4,18 @@
 
 > 说明：本 fork（jikchenggit/BiliNote）仅在 `master` 分支演进，**未打 git tag**；`2.5.0` / `3.0.0` 版本号与 README 对齐，日期取主线提交落地日。每条变更标注影响范围（前端 / 后端 / 测试 / 部署 / 文档）与对应 commit。
 
+## [Unreleased]
+
+### Changed
+
+- **品牌全局改名 BiliNote → Knote**：UI 文案/标题/favicon、systemd 单元（knote-backend/knote-frontend）、运维脚本与文档同步；应用图标换 KingbaseES 官方红色 K 字形（官方 .ai 矢量提取）。
+- **数据层迁移（兼容期）**：SQLite 默认名 `knote.db`（启动期硬链接迁移自 `bili_note.db`，回滚零丢失）；localStorage 新键 `knote-*`（双写兼容旧键）；环境变量 `KNOTE_*` 优先回退 `BILINOTE_*`；备份包新前缀 `knote_backup_*`/`knote_kb_*`（list/delete/下载/还原兼容旧前缀）。**下一版本清理兼容层**（LS 双写、env 回退、旧 DB 目录项、旧单元文件）。
+- 新部署默认管理员邮箱 `admin@knote.local`（存量账号不变）。
+
+### Added
+
+- **自定义个人资料**：登录用户可改用户名、选 12 个内置预设头像或上传自定义头像（≤2MB，png/jpeg/webp，客户端压缩 256px WebP）；`PATCH /api/auth/profile`、`POST /api/auth/avatar`、`GET /api/auth/profile`；头像内容哈希文件名 + immutable 缓存。
+
 ## [3.0.0] - 2026-12-04
 
 主线（2026-12-03 ~ 12-04）：视频/课件替换与资产级绑定迁移、独立画布关联看板、全局共享 Wiki 与 MinerU 双模式、矛盾裁定与会话级模型。

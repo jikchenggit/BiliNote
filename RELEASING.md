@@ -2,9 +2,9 @@
 
 本文档面向**发版执行者**，覆盖从 `develop` 切发版到产物上架商店的完整步骤。日常分支与提交规范见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
-> [!info] 本 fork（jikchenggit/BiliNote）当前实态
+> [!info] 本 fork（jikchenggit/Knote）当前实态
 > 本仓库目前**只有 `master` 分支，无 `develop`，也未打过任何 git tag**。下文的 `develop → release/X.Y.Z → tag` 流程是上游（JefferyHcool/BiliNote）约定，保留作为未来正式发版的参考。
-> 实际交付节奏：直接提交 master（commitlint 校验 `type(scope): subject`）→ 本地校验 → push → 服务器 `git pull` + **重启后端服务**（后端 `reload=False`，代码改动不重启不生效；前端 `pnpm dev` 热更新即生效，生产静态托管需重新 build，`scripts/bilinote-ctl.sh update` 已一键包含）。
+> 实际交付节奏：直接提交 master（commitlint 校验 `type(scope): subject`）→ 本地校验 → push → 服务器 `git pull` + **重启后端服务**（后端 `reload=False`，代码改动不重启不生效；前端 `pnpm dev` 热更新即生效，生产静态托管需重新 build，`scripts/knote-ctl.sh update` 已一键包含）。
 > 版本号以 README 标题与 CHANGELOG 段维护（当前 `v3.0.0`，对应 master `a864baa`，2026-12-04）；桌面端 `BillNote_frontend/src-tauri/tauri.conf.json` 的版本仍为上游注入的 `2.4.5`，与 Web 端版本号独立。
 
 ---
@@ -61,7 +61,7 @@ git push -u origin release/X.Y.Z
 
 ```bash
 git checkout master && git pull origin master
-git tag -a vX.Y.Z -m "BiliNote vX.Y.Z
+git tag -a vX.Y.Z -m "Knote vX.Y.Z
 
 主线：
 - ...
@@ -89,21 +89,21 @@ CI 默认会创建 / 更新 `vX.Y.Z` 对应的 Release。如果你想自己写 r
 ### Chrome Web Store
 
 1. https://chrome.google.com/webstore/devconsole
-2. 选 BiliNote → 左侧 **Package** → **Upload new package**
+2. 选 Knote → 左侧 **Package** → **Upload new package**
 3. 上传 `bilinote-extension-X.Y.Z.zip`
 4. 检查 listing（描述 / 图标 / 截图无变化可保持），点 **Submit for review**
 
 ### Microsoft Edge Add-ons
 
 1. https://partner.microsoft.com/dashboard/microsoftedge
-2. 选 BiliNote → **New submission**
+2. 选 Knote → **New submission**
 3. 上传同一份 `.zip`（Edge Add-ons 与 Chrome 完全兼容 MV3）
 4. 提交审核
 
 ### Firefox Add-ons (AMO)
 
 1. https://addons.mozilla.org/developers/
-2. 选 BiliNote → **Upload New Version**
+2. 选 Knote → **Upload New Version**
 3. 上传 `bilinote-extension-X.Y.Z.xpi`
 4. 选择"在 AMO 公开"或"自托管"
 5. 提交审核

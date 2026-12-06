@@ -1,5 +1,5 @@
 [Unit]
-Description=BiliNote Backend (FastAPI)
+Description=Knote Backend (FastAPI)
 Documentation=https://github.com/jikchenggit/BiliNote
 After=network-online.target
 Wants=network-online.target

@@ -1,3 +1,5 @@
+import { compatStorage } from '../persistCompat'
+import { PERSIST_KEYS } from '@/config/brand'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -599,7 +601,7 @@ export const useCourseStore = create<CourseState>()(
       },
     }),
     {
-      name: 'bilinote-course-storage',
+      name: PERSIST_KEYS.course, storage: compatStorage(),
       version: 2,
       migrate: (persistedState: any, version: number) => {
         if (version < 2) {

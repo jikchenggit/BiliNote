@@ -113,7 +113,7 @@ const FOLDER_LABELS: Record<string, string> = {
 }
 
 /** 折叠状态持久化键（按浏览器会话保存用户的手动折叠选择） */
-const WIKI_COLLAPSE_KEY = 'bilinote-wiki-collapsed-folders'
+const WIKI_COLLAPSE_KEY = 'knote-wiki-collapsed-folders'
 
 /** 未手动设置过的分组：条目数超过该阈值时默认折叠，避免目录过长 */
 const AUTO_COLLAPSE_THRESHOLD = 12

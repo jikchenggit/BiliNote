@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# BiliNote Linux One-Command Source Deployment Script (Ubuntu / Debian)
+# Knote Linux One-Command Source Deployment Script (Ubuntu / Debian)
 #
 # Installs/verifies prerequisites, syncs Python 3.11 venv via uv (auto GPU),
 # builds the React frontend, installs systemd service + Nginx reverse proxy,
@@ -31,7 +31,7 @@ AUTO_INSTALL=0
 SKIP_FRONTEND=0
 SKIP_NGINX=0
 WEB_ROOT="/var/www/bilinote"
-SERVICE_NAME="bilinote-backend"
+SERVICE_NAME="knote-backend"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 NGINX_CONF="/etc/nginx/conf.d/bilinote.conf"
 
@@ -333,7 +333,7 @@ fi
 # 6. Install & start systemd service + configure Nginx
 # -----------------------------------------------------------------------------
 log_info "Step 6/7: Installing systemd unit ${SERVICE_FILE}..."
-TEMPLATE_FILE="${APP_DIR}/scripts/bilinote-backend.service.template"
+TEMPLATE_FILE="${APP_DIR}/scripts/knote-backend.service.template"
 if [[ ! -f "$TEMPLATE_FILE" ]]; then
   log_error "Service template not found: ${TEMPLATE_FILE}"
   exit 1
@@ -441,7 +441,7 @@ for i in $(seq 1 20); do
 done
 
 if [[ "$HEALTHY" -eq 1 ]]; then
-  log_ok "BiliNote backend is healthy!"
+  log_ok "Knote backend is healthy!"
 else
   log_error "Backend health check failed after 20s. Inspect logs with:"
   echo "  journalctl -u ${SERVICE_NAME} -n 100 --no-pager" >&2
@@ -450,9 +450,9 @@ fi
 
 echo ""
 echo "============================================================================="
-echo -e "${GREEN}BiliNote deployment complete!${NC}"
+echo -e "${GREEN}Knote deployment complete!${NC}"
 echo "  Web URL:         http://<server-ip>:${APP_PORT}"
 echo "  Backend API:     http://127.0.0.1:${BACKEND_PORT}"
 echo "  Admin account:   admin@bilinote.local (random initial password printed in backend logs; or set ADMIN_PASSWORD before first start)"
-echo "  Manage service:  sudo bash ${APP_DIR}/scripts/bilinote-ctl.sh status"
+echo "  Manage service:  sudo bash ${APP_DIR}/scripts/knote-ctl.sh status"
 echo "============================================================================="

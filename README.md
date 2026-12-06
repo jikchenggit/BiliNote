@@ -1,9 +1,9 @@
 <div style="display: flex; justify-content: center; align-items: center; gap: 10px;
 ">
     <p align="center">
-  <img src="./doc/icon.svg" alt="BiliNote Banner" width="50" height="50"  />
+  <img src="./doc/icon.svg" alt="Knote Banner" width="50" height="50"  />
 </p>
-<h1 align="center" > BiliNote v3.0.0</h1>
+<h1 align="center" > Knote v3.0.0</h1>
 </div>
 
 <p align="center"><i>AI 视频笔记与课程自演进知识库学习平台 · 让 AI 为你的课程与视频构建知识图谱</i></p>
@@ -39,7 +39,7 @@
 
 BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，自动提取字幕/音频转写并生成结构化 Markdown 笔记、交互式思维导图与课程级 Obsidian 风格自演进 LLM Wiki。
 
-> 📖 **完整安装与生产部署手册（含 Docker / GPU / uv / Linux systemd 一键脚本 / FAQ）**：请直接查看仓库内 **[BiliNote部署笔记.md](./BiliNote部署笔记.md)**。
+> 📖 **完整安装与生产部署手册（含 Docker / GPU / uv / Linux systemd 一键脚本 / FAQ）**：请直接查看仓库内 **[Knote部署笔记.md](./Knote部署笔记.md)**。
 >
 > 📐 **完整项目需求与可复现架构规范（数据模型 / REST API / 前端交互 / 核心原理）**：请查看 **[PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md)**。
 
@@ -60,13 +60,13 @@ BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcoo
 
 > Windows 用户请注意：一定要在没有中文路径的环境下运行。
 
-## 💎 BiliNote AI笔记系统一对一搭建服务
+## 💎 Knote AI笔记系统一对一搭建服务
 
-提供 **BiliNote AI笔记系统一对一搭建服务**：专人一对一远程协助，从环境部署、模型配置到上手使用全程陪跑，帮你快速跑通整套系统。扫码添加微信，备注「搭建服务」即可咨询：
+提供 **Knote AI笔记系统一对一搭建服务**：专人一对一远程协助，从环境部署、模型配置到上手使用全程陪跑，帮你快速跑通整套系统。扫码添加微信，备注「搭建服务」即可咨询：
 
 <table align="center">
   <tr>
-    <td align="center"><img src="./doc/remote-install-wechat.png" alt="BiliNote AI笔记系统一对一搭建服务" width="220" /><br/>BiliNote AI笔记系统一对一搭建服务</td>
+    <td align="center"><img src="./doc/remote-install-wechat.png" alt="Knote AI笔记系统一对一搭建服务" width="220" /><br/>Knote AI笔记系统一对一搭建服务</td>
   </tr>
 </table>
 
@@ -101,7 +101,7 @@ BiliNote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcoo
   - 「设置 → 存储位置」支持清空当前课程 Wiki / 一键清空整个知识库（同步清理磁盘文件）、知识库 `.zip` 导入导出；
   - 支持按 **`config`（仅配置）/ `courses`（仅课程）/ `all`（全部）** 三档范围一键备份、上传还原（含前端课程与绑定状态回填）及系统出厂初始化。
 - **Linux 一键源码部署与 systemd 运维脚本**：
-  - 新增 `scripts/deploy-linux.sh`、`scripts/bilinote-backend.service.template` 与 `scripts/bilinote-ctl.sh`（支持 `start | stop | restart | status | logs | update | health | uninstall`），一条命令完成 Ubuntu/Debian 生产部署。
+  - 新增 `scripts/deploy-linux.sh`、`scripts/knote-backend.service.template` 与 `scripts/knote-ctl.sh`（支持 `start | stop | restart | status | logs | update | health | uninstall`），一条命令完成 Ubuntu/Debian 生产部署。
 
 ### 🚀 v2.5.0 课程学习与 LLM Wiki 增强
 - **课程组 → 章节层级工作台**：
@@ -282,7 +282,7 @@ docker-compose -f docker-compose.gpu.yml up --build -d
 
 先看后端日志：
 ```bash
-docker logs -f bilinote-backend
+docker logs -f knote-backend
 ```
 后端启动会按顺序打印 `[startup 1/5] ... [startup 5/5] 启动完成`。若日志卡在某一步或出现 `[startup FAILED]`，就是那一步的问题，常见：
 - **卡在 `[startup 3/5]`**：转写器配置读不到。检查 `.env` 里 `TRANSCRIBER_TYPE` 是否写错，`mlx-whisper` 只能在 Apple Silicon 用，Linux/Docker 请用 `fast-whisper` 或 `groq`。
@@ -299,12 +299,12 @@ docker logs -f bilinote-backend
 **3. 数据存在哪？删容器会丢吗？**
 
 `docker-compose` 用的是 `./backend:/app` 绑挂，下面这些文件都在宿主机的 `./backend/` 目录里、删容器不会丢：
-- `./backend/bili_note.db` —— SQLite 库（含 LLM 供应商配置、笔记历史）
+- `./backend/knote.db` —— SQLite 库（含 LLM 供应商配置、笔记历史）
 - `./backend/config/transcriber.json` —— 转写器运行时配置
 - `./backend/static/screenshots/` —— 视频截图
 - `./backend/uploads/` —— 上传的本地视频
 
-要彻底重置就 `docker-compose down && rm backend/bili_note.db backend/config/transcriber.json`。
+要彻底重置就 `docker-compose down && rm backend/knote.db backend/config/transcriber.json`。
 
 **4. 前端打开是空白页 / 报 502**
 
@@ -326,7 +326,7 @@ cd /home/bilinote/BiliNote
 sudo bash scripts/deploy-linux.sh --auto-install
 
 # 日常运维（status / health / logs -f / restart / update / uninstall）
-sudo bash scripts/bilinote-ctl.sh status
+sudo bash scripts/knote-ctl.sh status
 ```
 
 #### 手动开发启动
@@ -335,7 +335,7 @@ sudo bash scripts/bilinote-ctl.sh status
 
 ```bash
 git clone https://github.com/jikchenggit/BiliNote.git
-cd BiliNote
+cd Knote
 cp .env.example .env
 ```
 
@@ -413,11 +413,11 @@ docker-compose -f docker-compose.gpu.yml up --build -d   # 用 GPU 栈重建
 **3. 启用并确认**
 
 - 「设置 → 音频转写配置」转写引擎选 **Faster Whisper（本地）**，GPU 下可放心选大模型（如 `large-v3`）。
-- 确认真的走了 GPU：`docker logs bilinote-backend | grep -i cuda` 看到 `CUDA 可用，使用 GPU`；或转写时宿主机 `nvidia-smi` 能看到 python 进程占显存。
+- 确认真的走了 GPU：`docker logs knote-backend | grep -i cuda` 看到 `CUDA 可用，使用 GPU`；或转写时宿主机 `nvidia-smi` 能看到 python 进程占显存。
 
 **国内镜像**：GPU compose 支持 `BASE_REGISTRY` / `APT_MIRROR` / `PIP_INDEX` 这几个 build-arg（注意 `BASE_REGISTRY` 选的源必须支持 `nvidia/cuda` 命名空间，否则拉不到 CUDA 基础镜像）。
 
-**起来了但没走 GPU？** 依次排查：① 宿主机 `nvidia-smi` 是否正常 → ② NVIDIA Container Toolkit 是否装好（上面 `--gpus all` 测试是否通过）→ ③ `docker logs bilinote-backend` 是否有 CUDA / cuDNN 报错（驱动 CUDA 版本需 ≥ 12.4）。
+**起来了但没走 GPU？** 依次排查：① 宿主机 `nvidia-smi` 是否正常 → ② NVIDIA Container Toolkit 是否装好（上面 `--gpus all` 测试是否通过）→ ③ `docker logs knote-backend` 是否有 CUDA / cuDNN 报错（驱动 CUDA 版本需 ≥ 12.4）。
 
 `fast-whisper` 本身的 GPU 依赖说明可参考：[faster-whisper 项目](https://github.com/SYSTRAN/faster-whisper#requirements)
 
@@ -471,7 +471,7 @@ docker-compose -f docker-compose.gpu.yml up --build -d
 
 <table align="center">
   <tr>
-    <td align="center"><img src="./doc/wechat-gzh.png" alt="BiliNote 公众号" width="200" /><br/>BiliNote 公众号</td>
+    <td align="center"><img src="./doc/wechat-gzh.png" alt="Knote 公众号" width="200" /><br/>Knote 公众号</td>
   </tr>
 </table>
 

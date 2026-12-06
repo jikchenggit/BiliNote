@@ -226,7 +226,7 @@ const Onboarding = () => {
         <div className="flex items-center gap-3 mb-4">
           <img src={logo} alt="logo" className="h-10 w-10" />
           <div>
-            <h1 className="text-xl font-bold">欢迎使用 BiliNote</h1>
+            <h1 className="text-xl font-bold">欢迎使用 Knote</h1>
             <p className="text-xs text-gray-500">几步配置后就可以开始把视频转笔记。</p>
           </div>
         </div>
@@ -346,7 +346,7 @@ const Onboarding = () => {
             <div className="flex gap-2 justify-between">
               <button className="text-sm text-gray-500 hover:text-gray-800" onClick={prev}>上一步</button>
               <button className="px-4 py-1.5 text-sm rounded bg-blue-600 text-white hover:bg-blue-700" onClick={finish}>
-                完成，进入 BiliNote
+                完成，进入 Knote
               </button>
             </div>
           </section>

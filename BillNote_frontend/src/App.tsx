@@ -20,7 +20,7 @@ function OnboardingGuard({ children }: { children: React.ReactNode }) {
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
   // 仅在 Tauri 桌面端拦截；纯 web 端不打扰用户
   if (!isTauri) return <>{children}</>
-  if (localStorage.getItem('bilinote-onboarded') !== '1') return <Navigate to="/onboarding" replace />
+  if (localStorage.getItem('knote-onboarded') !== '1') return <Navigate to="/onboarding" replace />
   return <>{children}</>
 }
 const Model = lazy(() => import('@/pages/SettingPage/Model.tsx'))

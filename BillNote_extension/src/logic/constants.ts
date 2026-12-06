@@ -20,5 +20,5 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const MAX_TASKS = 30
 
-export const SETTINGS_KEY = 'bilinote-settings'
-export const TASKS_KEY = 'bilinote-tasks'
+export const SETTINGS_KEY = 'knote-settings'
+export const TASKS_KEY = 'knote-tasks'

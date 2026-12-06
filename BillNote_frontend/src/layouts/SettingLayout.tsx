@@ -46,7 +46,7 @@ const SettingLayout = ({ Menu }: ISettingLayoutProps) => {
               <div className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-lg">
                 <img src={logo} alt="logo" className="h-full w-full object-contain" />
               </div>
-              <span className="text-sm font-bold text-slate-800">BiliNote 系统设置</span>
+              <span className="text-sm font-bold text-slate-800">Knote 系统设置</span>
             </div>
           </div>
 

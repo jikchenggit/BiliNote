@@ -448,7 +448,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   // 连播：本章播完自动切到课程排序中的下一个已完成章节
   const [continuousPlay, setContinuousPlay] = useState(() => {
     try {
-      return localStorage.getItem('bilinote-continuous-play') === '1'
+      return localStorage.getItem('knote-continuous-play') === '1'
     } catch {
       return false
     }
@@ -457,7 +457,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     setContinuousPlay(v => {
       const next = !v
       try {
-        localStorage.setItem('bilinote-continuous-play', next ? '1' : '0')
+        localStorage.setItem('knote-continuous-play', next ? '1' : '0')
       } catch {}
       return next
     })

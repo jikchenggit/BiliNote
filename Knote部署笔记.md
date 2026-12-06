@@ -1,22 +1,22 @@
 ---
-title: BiliNote 部署笔记
+title: Knote 部署笔记
 aliases:
-  - BiliNote Deployment Guide
-  - BiliNote 本地部署
+  - Knote Deployment Guide
+  - Knote 本地部署
 tags:
   - 部署/Docker
   - 工具/AI视频笔记
-  - 项目/BiliNote
+  - 项目/Knote
 version: v3.0.0
 repo: https://github.com/jikchenggit/BiliNote
 date: 2026-12-04
 status: ready
 ---
 
-# BiliNote 部署笔记
+# Knote 部署笔记
 
 > [!abstract] 项目简介
-> **BiliNote**（当前增强版 `v3.0.0`）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，集成：
+> **Knote**（当前增强版 `v3.0.0`）是一款开源 AI 视频笔记与课程知识库学习平台，支持 Bilibili、YouTube、抖音、快手及本地视频批量导入，集成：
 > - **课程 → 章节工作台**：左侧导航直接嵌套一级课程目录、分离上传暂存与一键「生成课程」、全高 1080p 视频播放、暂停框选视觉问答 (VLM)、全屏右上角悬浮跟随思维导图、**N:M 视频-课件多对多绑定**（HTTP 206 流式秒开 PDF）、**独立画布关联看板**（搜索定位 / 状态过滤 / 拖拽绑定与解绑 / 视频与课件替换）。
 > - **自演进 Obsidian 风格 LLM Wiki**：按课程隔离或**全局共享**知识库（零嵌入 BM25F + PPR），PDF 课件优先经 **MinerU（在线 / 本地双模式）**转 Markdown、课件暂存/批量摄入、视频笔记自动入库、随视频进度自动打开对应 `[[双链]]` 词条、后台 job 化 Lint 巡检、矛盾人工裁定与一键导出 Obsidian `.zip`。
 > - **运维与数据闭环**：全局后台任务进度中心（视频 / Wiki / 知识库 / 备份统一聚合）、消息中心（已读归档）、**视频与课件替换**（`replace-video` / `replace-pdf` 两段式预览确认 / `replace-pdf-asset` 资产级 N:M 绑定整体迁移）、知识库清理/导出/导入、3 档范围（`config` / `courses` / `all`）应用备份/还原/系统初始化、以及 Linux 一键源码部署与 systemd 运维脚本。
@@ -51,8 +51,8 @@ flowchart LR
 
     subgraph Compose["Docker Compose 多容器部署"]
         direction TB
-        C_NGX["bilinote-nginx (:APP_PORT -> 80)"] -->|"/"| C_FE["bilinote-frontend (:80)"]
-        C_NGX -->|"/api /static /uploads"| C_BE["bilinote-backend (:8483)"]
+        C_NGX["bilinote-nginx (:APP_PORT -> 80)"] -->|"/"| C_FE["knote-frontend (:80)"]
+        C_NGX -->|"/api /static /uploads"| C_BE["knote-backend (:8483)"]
     end
 ```
 
@@ -98,7 +98,7 @@ docker run -d -p 80:80 \
 
 ```bash
 git clone https://github.com/jikchenggit/BiliNote.git
-cd BiliNote
+cd Knote
 
 # 首次部署必须创建 .env，否则 BACKEND_PORT / APP_PORT 为空会导致启动失败
 cp .env.example .env
@@ -209,7 +209,7 @@ uv --version          # 输出 uv x.y.z 即成功
 
 ```bash
 git clone https://github.com/jikchenggit/BiliNote.git
-cd BiliNote
+cd Knote
 cp .env.example .env
 ```
 
@@ -326,16 +326,16 @@ sudo bash scripts/deploy-linux.sh --auto-install
 # sudo bash scripts/deploy-linux.sh --dir /home/bilinote/BiliNote --user bilinote --port 80 --gpu auto
 ```
 
-#### 日常运维（`scripts/bilinote-ctl.sh`）
+#### 日常运维（`scripts/knote-ctl.sh`）
 
 ```bash
-sudo bash scripts/bilinote-ctl.sh status      # 查看后端 systemd 与 Nginx 运行状态
-sudo bash scripts/bilinote-ctl.sh health      # 检查服务、/api/sys_health 与 GPU 状态
-sudo bash scripts/bilinote-ctl.sh logs -f     # 实时查看后端日志（支持透传 journalctl 参数）
-sudo bash scripts/bilinote-ctl.sh restart     # 重启后端并重载 Nginx
-sudo bash scripts/bilinote-ctl.sh update      # 一键 git pull + uv sync + 重建前端 + 重启验证
-sudo bash scripts/bilinote-ctl.sh start|stop  # 启动 / 停止服务
-sudo bash scripts/bilinote-ctl.sh uninstall   # 卸载 systemd 服务与 Nginx 配置（保留仓库与数据）
+sudo bash scripts/knote-ctl.sh status      # 查看后端 systemd 与 Nginx 运行状态
+sudo bash scripts/knote-ctl.sh health      # 检查服务、/api/sys_health 与 GPU 状态
+sudo bash scripts/knote-ctl.sh logs -f     # 实时查看后端日志（支持透传 journalctl 参数）
+sudo bash scripts/knote-ctl.sh restart     # 重启后端并重载 Nginx
+sudo bash scripts/knote-ctl.sh update      # 一键 git pull + uv sync + 重建前端 + 重启验证
+sudo bash scripts/knote-ctl.sh start|stop  # 启动 / 停止服务
+sudo bash scripts/knote-ctl.sh uninstall   # 卸载 systemd 服务与 Nginx 配置（保留仓库与数据）
 ```
 
 > [!tip] PDF / 视频流式加速已内置
@@ -353,11 +353,11 @@ uv sync --python 3.11 --extra gpu      # 没有 GPU 去掉 --extra gpu
 ls .venv/bin/python                    # 确认存在
 ```
 
-**② 创建后端服务** `/etc/systemd/system/bilinote-backend.service`
+**② 创建后端服务** `/etc/systemd/system/knote-backend.service`
 
 ```ini
 [Unit]
-Description=BiliNote Backend (FastAPI)
+Description=Knote Backend (FastAPI)
 After=network-online.target
 Wants=network-online.target
 
@@ -395,13 +395,13 @@ WantedBy=multi-user.target
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now bilinote-backend    # 开机自启并立即启动
-sudo systemctl status bilinote-backend          # 状态
-journalctl -u bilinote-backend -f               # 实时日志（应看到 CUDA 可用，使用 GPU）
+sudo systemctl enable --now knote-backend    # 开机自启并立即启动
+sudo systemctl status knote-backend          # 状态
+journalctl -u knote-backend -f               # 实时日志（应看到 CUDA 可用，使用 GPU）
 curl http://127.0.0.1:8483/api/sys_health       # 健康检查
 ```
 
-常用管理：`sudo systemctl restart bilinote-backend`、`stop`、`disable`。更新代码后：`git pull && cd backend && uv sync --python 3.11 --extra gpu && sudo systemctl restart bilinote-backend`。
+常用管理：`sudo systemctl restart knote-backend`、`stop`、`disable`。更新代码后：`git pull && cd backend && uv sync --python 3.11 --extra gpu && sudo systemctl restart knote-backend`。
 
 **④ 前端：构建静态文件 + nginx 托管（生产推荐，无需为前端再建服务）**
 
@@ -420,12 +420,12 @@ sudo nginx -t && sudo systemctl reload nginx
 访问 `http://服务器IP/`。若默认站点占用 80 端口，先删除 `/etc/nginx/sites-enabled/default`，或把配置里的 `listen 80;` 改成其它端口。
 
 > [!faq]- 服务起不来 / 反复重启怎么排查
-> - `journalctl -u bilinote-backend -n 100 --no-pager` 看报错。
+> - `journalctl -u knote-backend -n 100 --no-pager` 看报错。
 > - `status=203/EXEC`：`ExecStart` 路径不存在，确认 `.venv/bin/python` 已创建且运行用户有读取/执行权限。
 > - `Permission denied` 写数据库或模型目录：执行 `chown -R bilinote:bilinote /home/bilinote/BiliNote`。
 > - GPU 报 `libcudnn` / `libcublas` 找不到：核对 `LD_LIBRARY_PATH` 里的 `python3.11` 与 `ls .venv/lib/` 是否一致。
-> - 改了 `.env` 后需 `sudo systemctl restart bilinote-backend` 才会生效。
-> - `ValueError: invalid literal for int() with base 10: '8483 # 后端端口'`：旧版 `.env` 把 `# 注释` 写在变量值同一行，systemd 的 `EnvironmentFile=` 不会剥离行内注释。请把注释挪到单独一行（或 `git pull` 后使用新版 `.env.example`；新版后端启动时也会自动忽略行内注释），然后 `sudo systemctl restart bilinote-backend`。
+> - 改了 `.env` 后需 `sudo systemctl restart knote-backend` 才会生效。
+> - `ValueError: invalid literal for int() with base 10: '8483 # 后端端口'`：旧版 `.env` 把 `# 注释` 写在变量值同一行，systemd 的 `EnvironmentFile=` 不会剥离行内注释。请把注释挪到单独一行（或 `git pull` 后使用新版 `.env.example`；新版后端启动时也会自动忽略行内注释），然后 `sudo systemctl restart knote-backend`。
 
 ## 五、环境变量与核心配置速查
 
@@ -447,7 +447,7 @@ sudo nginx -t && sudo systemctl reload nginx
 | `NOTE_OUTPUT_DIR` | `note_results` | 运行时 | 笔记 / 转写缓存与视频任务断点（`{task_id}.meta.json`）目录 |
 | `OUT_DIR` | `./static/screenshots` | 运行时 | 截图输出目录 |
 | `DATA_DIR` | `data` | 运行时 | 数据目录（`.env.example` 中的生产环境配置项） |
-| `DATABASE_URL` | `sqlite:///bili_note.db` | 运行时 | SQLite 数据库路径（相对 `backend/` 工作目录） |
+| `DATABASE_URL` | `sqlite:///knote.db` | 运行时 | SQLite 数据库路径（相对 `backend/` 工作目录） |
 | `UPLOADS_DIR` | `uploads` | 运行时 | 本地视频上传目录（存储配置 `uploads_dir` 的环境变量兜底） |
 | `WIKI_STORE_DIR` | `./data/wiki_store` | 运行时 | Wiki 知识库根目录（存储配置 `wiki_store_dir` 的环境变量兜底；Compose 固定挂 `/app/data/wiki_store`） |
 | `ADMIN_EMAIL` | `admin@bilinote.local` | 首次启动 | 内置管理员账号邮箱（数据库尚无管理员时自动创建） |
@@ -455,9 +455,9 @@ sudo nginx -t && sudo systemctl reload nginx
 | `AUTH_SECRET` | 自动生成 | 运行时 | JWT 签名密钥；未设置时自动生成并持久化到数据库旁 `auth_secret.key`（权限 0600），换密钥 = 全员重新登录 |
 | `TOKEN_EXPIRE_HOURS` | `168` | 运行时 | 登录 token 有效期（小时，默认 7 天） |
 | `MINERU_POLL_TIMEOUT` | `1800` | 运行时 | MinerU 在线 PDF 解析轮询超时（秒） |
-| `BILINOTE_SHUTDOWN_GRACE_SECONDS` | `3` | 运行时 | 优雅停机看门狗：断点落盘后等待该秒数强制结束进程，保证 Ctrl-C / `docker stop` 不卡住 |
-| `BILINOTE_DISABLE_AUTO_RECOVERY` | 未设置 | 启动时 | 置 `1` 关闭启动断点自动续跑（仅排查恢复逻辑时使用） |
-| `BILINOTE_LOG_DIR` | 默认日志目录 | 运行时 | 覆盖后端日志目录（跑测试时隔离生产 `app.log`） |
+| `KNOTE_SHUTDOWN_GRACE_SECONDS` | `3` | 运行时 | 优雅停机看门狗：断点落盘后等待该秒数强制结束进程，保证 Ctrl-C / `docker stop` 不卡住 |
+| `KNOTE_DISABLE_AUTO_RECOVERY` | 未设置 | 启动时 | 置 `1` 关闭启动断点自动续跑（仅排查恢复逻辑时使用） |
+| `KNOTE_LOG_DIR` | 默认日志目录 | 运行时 | 覆盖后端日志目录（跑测试时隔离生产 `app.log`） |
 
 > [!warning] 两类重要提醒
 > 1. **LLM API Key 不要写在 `.env` 里**：部署完成后在前端「设置 → 模型供应商」统一录入并持久化到 SQLite（笔记生成、AI 问答、视频框选视觉问答与演进 Wiki 共用同一套模型供应商配置）。
@@ -508,7 +508,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ```bash
 docker-compose down
-rm -f backend/bili_note.db backend/config/transcriber.json
+rm -f backend/knote.db backend/config/transcriber.json
 # 如需一并清空自演进 Wiki，再执行：rm -rf data/wiki_store
 ```
 
@@ -535,14 +535,14 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 > [!faq]- 2. 容器不断重启 / 状态一直显示 `unhealthy`
 > 查看后端启动日志：
 > ```bash
-> docker logs -f bilinote-backend
+> docker logs -f knote-backend
 > ```
 > 后端正常启动会依次打印 `[startup 1/5]` 到 `[startup 5/5] 启动完成`：
 > - **卡在 `[startup 3/5]`**：检查 `.env` 中 `TRANSCRIBER_TYPE` 是否写错（Linux/Docker 不能用 `mlx-whisper`，请改 `fast-whisper` 或 `groq`）。
 > - **首次跑视频容器被杀（OOM）**：`docker-compose.yml` 默认 `mem_limit: 4g`。先将 `WHISPER_MODEL_SIZE` 保持为 `tiny` 跑通；若需用 `medium` 及以上模型，请把 `mem_limit` 调大至 `8g` 以上。
 
 > [!faq]- 3. 前端打开是空白页或报错 `502 Bad Gateway`
-> 通常是 Nginx 已启动但后端尚未通过健康检查。执行 `docker ps` 查看 `bilinote-backend` 是否为 `(healthy)`；若长期 `(unhealthy)`，按上方第 2 条查看后端日志排查。
+> 通常是 Nginx 已启动但后端尚未通过健康检查。执行 `docker ps` 查看 `knote-backend` 是否为 `(healthy)`；若长期 `(unhealthy)`，按上方第 2 条查看后端日志排查。
 
 > [!faq]- 4. 修改 `.env` 后配置没有生效
 > - 修改 `VITE_*` 前端变量：必须重新构建前端 `docker-compose build frontend && docker-compose up -d`。
@@ -556,7 +556,7 @@ rm -f backend/bili_note.db backend/config/transcriber.json
 > 4. 确认前端「音频转写配置」中选择的是 **Faster Whisper（本地）**。
 
 > [!faq]- 6. 升级或拉取新代码后，新增接口（如 MiniMax 供应商 / 暂停任务 / 替换课件）未生效
-> 后端默认以非热重载模式（`reload=False`）运行，**任何后端代码改动都必须重启后端服务才生效**（systemd 执行 `sudo systemctl restart bilinote-backend`，Compose 执行 `docker-compose restart backend`；若改了依赖还需先 `uv sync` / 重新 build）；首次重启会自动向已有 SQLite 增量补齐新增的内置模型供应商（如 `MiniMax Token Plan`），不会覆盖已有 Key。前端若以 `pnpm dev` 运行则 pull 后热更新即生效；生产静态托管需重新 `pnpm build` 并拷贝 `dist/`（`bilinote-ctl.sh update` 已一键包含）。
+> 后端默认以非热重载模式（`reload=False`）运行，**任何后端代码改动都必须重启后端服务才生效**（systemd 执行 `sudo systemctl restart knote-backend`，Compose 执行 `docker-compose restart backend`；若改了依赖还需先 `uv sync` / 重新 build）；首次重启会自动向已有 SQLite 增量补齐新增的内置模型供应商（如 `MiniMax Token Plan`），不会覆盖已有 Key。前端若以 `pnpm dev` 运行则 pull 后热更新即生效；生产静态托管需重新 `pnpm build` 并拷贝 `dist/`（`knote-ctl.sh update` 已一键包含）。
 
 > [!faq]- 7. 解绑后的视频-课件关联又被自动配对「复活」？
 > 已修复：手动解绑会写入「解绑墓碑」（前端 `courseStore.pdfUnbindTombstones`），自动配对只作用于「未绑定且无墓碑」的章节；同时模糊匹配已收紧为「主干相同 / 去版本号主干相同 / 归一化全等 / 归一化前缀包含且短侧 ≥ 6 字符」四级规则，不再任意子串互含，避免跨单元错绑。若确需重新自动关联，先在看板手动拖拽绑定即可。

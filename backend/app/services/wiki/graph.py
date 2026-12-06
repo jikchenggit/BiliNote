@@ -141,7 +141,7 @@ def edges_for_page(
     1. 完整路径命中（`entities/Foo`）；
     2. 原始目标命中（带 `wiki/` 前缀时）；
     3. 仅 slug 命中（`[[Foo]]`）；
-    4. 别名命中（插件没有这一步，BiliNote 额外支持，便于 `[[KES]]` 之类检索）。
+    4. 别名命中（插件没有这一步，Knote 额外支持，便于 `[[KES]]` 之类检索）。
     """
     all_set = set(all_paths)
     by_stem = _index_by_stem(all_paths)

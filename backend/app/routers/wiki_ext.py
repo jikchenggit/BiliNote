@@ -1,5 +1,5 @@
 """
-BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级自演进 LLM Wiki 引擎。
+Knote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级自演进 LLM Wiki 引擎。
 
 实现对齐 GD4AI/obsidian-llm-wiki 插件的架构（详见 `app/services/wiki/`）：
 - 零嵌入：`[[双链]]` 本身就是知识图谱，检索靠 BM25F + Monte Carlo PPR；
@@ -8,7 +8,7 @@ BiliNote 内置模块：1080p 视频暂停框选视觉问答 (VLM) + 课程级�
 - 问答走「五级种子级联」，没有词条依据时明确标注为通用知识回答；
 - Lint 提供程序化扫描与因果序的一键修复。
 
-统一复用 BiliNote 前端「设置 → 模型供应商」与「多模型角色分工」
+统一复用 Knote 前端「设置 → 模型供应商」与「多模型角色分工」
 （VLM / Wiki 编译 / Wiki 对话），按课程隔离知识库。
 """
 import io

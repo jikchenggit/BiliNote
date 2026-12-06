@@ -1,3 +1,5 @@
+import { compatStorage } from '../persistCompat'
+import { PERSIST_KEYS } from '@/config/brand'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ChatSource } from '@/services/chat'
@@ -370,7 +372,7 @@ export const useChatStore = create<ChatState>()(
         }),
     }),
     {
-      name: 'bilinote-chat-storage',
+      name: PERSIST_KEYS.chat, storage: compatStorage(),
       version: 4,
       migrate: (persisted: any, version: number): ChatState => {
         // v1 = 单章节一个数组（chatHistory）；v2 = 多会话；v3 = 会话置顶（pinned）；

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-# BiliNote Linux Service Control Wrapper (systemd + Nginx)
+# Knote Linux Service Control Wrapper (systemd + Nginx)
 #
 # Usage:
-#   sudo bash scripts/bilinote-ctl.sh <command> [args]
+#   sudo bash scripts/knote-ctl.sh <command> [args]
 #
 # Commands:
 #   start       Start backend service (and nginx if installed)
@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-SERVICE_NAME="bilinote-backend"
+SERVICE_NAME="knote-backend"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 NGINX_CONF="/etc/nginx/conf.d/bilinote.conf"
 WEB_ROOT="/var/www/bilinote"
@@ -153,7 +153,7 @@ cmd_health() {
 
 cmd_update() {
   require_root
-  log_info "Updating BiliNote in ${APP_DIR} (user: ${APP_USER})..."
+  log_info "Updating Knote in ${APP_DIR} (user: ${APP_USER})..."
 
   run_as_user "cd '${APP_DIR}' && git pull --ff-only"
 

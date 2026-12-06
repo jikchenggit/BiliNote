@@ -135,7 +135,7 @@ async function openSidePanelInTab(tabId?: number) {
 
 // ---------- 消息桥 ----------
 
-onMessage<{ url: string; title?: string }, 'bilinote-start'>('bilinote-start', async ({ data, sender }) => {
+onMessage<{ url: string; title?: string }, 'knote-start'>('knote-start', async ({ data, sender }) => {
   const result = await startTask(data.url, data.title)
   // 成功就把侧边栏拉起来给用户看进度
   if (result.ok)
@@ -151,7 +151,7 @@ browser.runtime.onInstalled.addListener(() => {
   // 右键菜单：在视频页或视频链接上"用 BiliNote 总结"
   try {
     browser.contextMenus.create({
-      id: 'bilinote-summarize-page',
+      id: 'knote-summarize-page',
       title: '用 BiliNote 总结此视频',
       contexts: ['page', 'link', 'video'],
       documentUrlPatterns: [
@@ -169,7 +169,7 @@ browser.runtime.onInstalled.addListener(() => {
 })
 
 browser.contextMenus?.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== 'bilinote-summarize-page')
+  if (info.menuItemId !== 'knote-summarize-page')
     return
   const url = info.linkUrl || tab?.url
   if (!url)
@@ -189,5 +189,16 @@ onMessage('get-current-tab', async () => {
   }
   catch {
     return { title: undefined, url: undefined }
+  }
+})
+
+
+// 一次性旧键拷贝迁移（bilinote-* -> knote-*）：保已配 token/后端地址不丢
+browser.runtime.onInstalled.addListener(async () => {
+  for (const [oldK, newK] of [['bilinote-settings', 'knote-settings'], ['bilinote-tasks', 'knote-tasks']]) {
+    const cur = await browser.storage.local.get(newK)
+    if (cur[newK] !== undefined) continue
+    const old = await browser.storage.local.get(oldK)
+    if (old[oldK] !== undefined) await browser.storage.local.set({ [newK]: old[oldK] })
   }
 })

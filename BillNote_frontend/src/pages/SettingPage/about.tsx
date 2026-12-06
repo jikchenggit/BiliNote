@@ -38,12 +38,12 @@ export default function AboutPage() {
           <div className="mb-4 flex items-center gap-4">
             <img
               src={logo}
-              alt="BiliNote Logo"
+              alt="Knote Logo"
               width={50}
               height={50}
               className="rounded-lg"
             />
-            <h1 className="text-3xl font-bold tracking-tight">BiliNote v{appVersion}</h1>
+            <h1 className="text-3xl font-bold tracking-tight">Knote v{appVersion}</h1>
           </div>
           <p className="text-muted-foreground mb-6 text-base">
             AI 视频笔记生成工具 让 AI 为你的视频做笔记
@@ -61,7 +61,7 @@ export default function AboutPage() {
             <Button asChild>
               <a href="https://www.bilinote.app" target="_blank">
                 <ExternalLink className="mr-2 h-4 w-4" />
-                体验 BiliNote
+                体验 Knote
               </a>
             </Button>
             <Button variant="outline" asChild>
@@ -87,7 +87,7 @@ export default function AboutPage() {
           </h2>
           <div className="mx-auto max-w-3xl text-center">
             <p className="text-lg">
-              BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、YouTube、抖音等视频链接，
+              Knote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、YouTube、抖音等视频链接，
               自动提取内容并生成结构清晰、重点明确的 Markdown
               格式笔记。支持插入截图、原片跳转等功能。
             </p>
@@ -133,7 +133,7 @@ export default function AboutPage() {
               <div key={num} className="overflow-hidden rounded-lg border shadow-sm">
                 <img
                   src={num}
-                  alt={`BiliNote Screenshot ${num}`}
+                  alt={`Knote Screenshot ${num}`}
                   width={600}
                   height={400}
                   className="w-full object-cover transition-transform duration-200 ease-out hover:scale-[1.02]"
@@ -160,7 +160,7 @@ export default function AboutPage() {
                 <div className="bg-muted rounded-md p-4 font-mono text-sm">
                   git clone https://github.com/JefferyHcool/BiliNote.git
                   <br />
-                  cd BiliNote
+                  cd Knote
                   <br />
                   mv .env.example .env
                 </div>
@@ -178,7 +178,7 @@ export default function AboutPage() {
               <div>
                 <h3 className="mb-3 text-xl font-semibold">3. 启动前端（Vite + React）</h3>
                 <div className="bg-muted rounded-md p-4 font-mono text-sm">
-                  cd BiliNote_frontend
+                  cd Knote_frontend
                   <br />
                   pnpm install
                   <br />
@@ -195,7 +195,7 @@ export default function AboutPage() {
                 <div className="bg-muted rounded-md p-4 font-mono text-sm">
                   git clone https://github.com/JefferyHcool/BiliNote.git
                   <br />
-                  cd BiliNote
+                  cd Knote
                   <br />
                   mv .env.example .env
                 </div>
@@ -230,18 +230,18 @@ export default function AboutPage() {
           <div className="mx-auto max-w-3xl">
             <div className="flex flex-col items-center justify-center gap-10 md:flex-row md:items-start">
               <div className="text-center">
-                <h3 className="mb-3 text-xl font-semibold">BiliNote 公众号</h3>
+                <h3 className="mb-3 text-xl font-semibold">Knote 公众号</h3>
                 <div className="bg-muted mx-auto flex h-52 w-52 items-center justify-center rounded-md">
-                  <img src={wechatQr} alt="BiliNote 公众号" className="h-full w-full object-contain" />
+                  <img src={wechatQr} alt="Knote 公众号" className="h-full w-full object-contain" />
                 </div>
                 <p className="text-muted-foreground mt-3 text-sm">扫描公众号，回复「交流群」获取二维码</p>
               </div>
               <div className="text-center">
-                <h3 className="mb-3 text-xl font-semibold">BiliNote AI笔记系统一对一搭建服务</h3>
+                <h3 className="mb-3 text-xl font-semibold">Knote AI笔记系统一对一搭建服务</h3>
                 <div className="bg-muted mx-auto flex h-52 w-52 items-center justify-center rounded-md">
                   <img
                     src={remoteInstallQr}
-                    alt="BiliNote AI笔记系统一对一搭建服务"
+                    alt="Knote AI笔记系统一对一搭建服务"
                     className="h-full w-full object-contain"
                   />
                 </div>

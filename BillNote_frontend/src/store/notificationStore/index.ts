@@ -1,3 +1,5 @@
+import { compatStorage } from '../persistCompat'
+import { PERSIST_KEYS } from '@/config/brand'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -123,7 +125,7 @@ export const useNotificationStore = create<NotificationState>()(
       clearArchived: () => set({ archived: [] }),
     }),
     {
-      name: 'bilinote-notifications-storage',
+      name: PERSIST_KEYS.notifications, storage: compatStorage(),
       version: 2,
       migrate: (persisted: any, version: number): NotificationState => {
         let state = persisted

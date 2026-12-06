@@ -1,7 +1,7 @@
 
 services:
   backend:
-    container_name: bilinote-backend
+    container_name: knote-backend
     build:
       context: .
       dockerfile: backend/Dockerfile.gpu
@@ -42,7 +42,7 @@ services:
               capabilities: ["gpu"]
 
   frontend:
-    container_name: bilinote-frontend
+    container_name: knote-frontend
     build:
       context: .
       dockerfile: BillNote_frontend/Dockerfile

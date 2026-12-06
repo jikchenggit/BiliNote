@@ -1,7 +1,7 @@
-# BiliNote 完整项目需求与架构规范（PROJECT_REQUIREMENTS.md）
+# Knote 完整项目需求与架构规范（PROJECT_REQUIREMENTS.md）
 
 > **版本**：`v3.0.0`（对齐 `master` HEAD，2026-12-04）
-> **定位**：面向 AI 工程师与人类开发者的**可复现全量需求规格书**。仅凭本文档即可从零重建与当前 BiliNote 平台功能、数据结构、API 契约、前端交互及部署架构完全一致的系统。
+> **定位**：面向 AI 工程师与人类开发者的**可复现全量需求规格书**。仅凭本文档即可从零重建与当前 Knote 平台功能、数据结构、API 契约、前端交互及部署架构完全一致的系统。
 > **编写准则**：本文所有断言均以当前仓库代码为唯一出处，关键处标注源码文件路径；无法从代码确认的实现细节标注「待确认」，不臆造功能、接口或参数。
 
 ---
@@ -9,7 +9,7 @@
 ## 1. 产品愿景、角色与鉴权边界
 
 ### 1.1 产品定位
-BiliNote 是一款 **AI 视频笔记与课程自演进知识库（LLM Wiki）学习平台**，面向技术培训、课程教学与深度学习场景。平台以 **课程（Course）→ 章节（Chapter / Video Task）** 为主轴，打通：
+Knote 是一款 **AI 视频笔记与课程自演进知识库（LLM Wiki）学习平台**，面向技术培训、课程教学与深度学习场景。平台以 **课程（Course）→ 章节（Chapter / Video Task）** 为主轴，打通：
 - 多平台/本地视频导入 → 自动语音转写（Faster-Whisper / Groq / BCut / 快手在线 / MLX-Whisper）→ 结构化 Markdown 笔记与**单章节**交互式思维导图；
 - 课件（PDF / PPTX / Markdown / TXT）与视频分离暂存 → 一键「生成课程」自动编排视频笔记、课件摄入与 **N:M 视频-课件多对多绑定**；
 - 课程隔离或全局共享、**零嵌入（Zero-Embedding）** Obsidian 风格自演进 LLM Wiki（`[[双链]]` 图谱 + BM25F + Monte Carlo PPR）；
@@ -21,7 +21,7 @@ BiliNote 是一款 **AI 视频笔记与课程自演进知识库（LLM Wiki）学
 > 早期版本的「AI 字幕纠偏（WebVTT）」（`subtitle_service.py`、`/api/task_subtitle/*` 路由、`note_results/*.vtt`）已于 commit `053f3aa`（2026-12-02）整体删除，当前代码不存在该链路，本文不再描述。
 
 ### 1.2 角色模型与鉴权边界
-系统严格区分两类角色，采用邮箱 + 密码登录并签发 Bearer Token（HMAC-SHA256 签名令牌，客户端存 `bilinote-auth-storage`，通过 `Authorization: Bearer <token>` 传递）。鉴权依赖见 `backend/app/routers/auth_comments.py`：`require_login_dep`（登录即可）与 `require_admin_dep`（`role === 'admin'`）。
+系统严格区分两类角色，采用邮箱 + 密码登录并签发 Bearer Token（HMAC-SHA256 签名令牌，客户端存 `knote-auth-storage`，通过 `Authorization: Bearer <token>` 传递）。鉴权依赖见 `backend/app/routers/auth_comments.py`：`require_login_dep`（登录即可）与 `require_admin_dep`（`role === 'admin'`）。
 
 | 能力域 | 管理者 (`admin`) | 学员 (`student`) |
 | :--- | :---: | :---: |
@@ -52,7 +52,7 @@ flowchart TB
     Browser["Web Browser (React 19 + Vite 6 + Tailwind v4 + Zustand)"]
     Nginx["Nginx Reverse Proxy (:80 / :APP_PORT)\n- 静态资源 /var/www/bilinote\n- /api/ext/wiki/raw/ & /uploads/ proxy_buffering off"]
     FastAPI["FastAPI Backend (:8483, Python 3.10-3.12, uv)\n- Selective GZip Middleware (bypass PDF/video/zip)\n- Unified LLM Resolver (resolve_llm by role)\n- BOOT_ID + 启动断点续跑"]
-    SQLite[("SQLite: bili_note.db\nproviders, models, video_tasks,\nauth_users, course_comments,\nstudy_progress, chat_feedback")]
+    SQLite[("SQLite: knote.db\nproviders, models, video_tasks,\nauth_users, course_comments,\nstudy_progress, chat_feedback")]
     FS[("Filesystem Storage\n- data/wiki_store/{course}/{raw,wiki}\n- note_results/*.json, *.status.json, *.meta.json\n- uploads/ (local videos)\n- static/screenshots/\n- config/*.json\n- data/backups/*.zip")]
     Whisper["Audio Transcriber\nFaster-Whisper (CPU/CUDA)\nGroq / BCut / Kuaishou / MLX-Whisper"]
     LLM["OpenAI-Compatible LLM / VLM\nOpenAI | DeepSeek | Qwen | Claude\nGemini | Groq | Ollama | MiniMax"]
@@ -151,7 +151,7 @@ flowchart TB
 - **3 档作用域（`scope`，`VALID_SCOPES=(config,courses,all)`）**：
   - `config`：`backend/config/*.json` + SQLite `providers`/`models`/`auth_users` 导出（`config_db.json`）；
   - `courses`：`wiki_store_dir`/`note_results_dir`/`uploads_dir`/`screenshots_dir` + SQLite `video_tasks`/`course_comments` + 前端 `client_state`（`courses`/`activeCourseId`/`taskCourseMap`/`chapterPdfsMap`/`chapterPdfMap`/`tasks`）；
-  - `all`：`config` + `courses` + 完整 `bili_note.db`。
+  - `all`：`config` + `courses` + 完整 `knote.db`。
 - 所有 ZIP 解压强制 **Zip-Slip 路径穿越校验**；清理操作真实删除磁盘文件；长耗时操作后台线程执行并经 `task_center` 上报。
 - **global 模式清理边界**：`run_wiki_clear` 单课程清空被拒绝（路由 400 / service `ValueError`，提示改用全量清理）；`clear_all_courses` 不变；知识库导出/还原的 course 分支在 global 模式统一指向根库。
 
@@ -185,18 +185,18 @@ flowchart TB
 - **视频断点**：`note_results/{task_id}.meta.json`（`note.py::_save_video_task_meta`）在投递线程池**之前**写入；成功保存笔记或终态时删除。`recover_unfinished_video_tasks()` 在 lifespan 扫描：终态或已有 `{task_id}.json` → 清理 meta；`PAUSED` → 保持暂停；其余 → 重写 `PENDING` 重新入队。
 - **幽灵任务收敛**：状态停在 `DOWNLOADING/TRANSCRIBING/...` 但**无 meta** 的历史任务，启动统一改 `FAILED` 并提示「断点缺失，请重新发起」。
 - **课件 Wiki 队列**：`{WIKI_STORE_DIR}/_ingest_queue.json` 持久化摄入参数；成功/取消移除条目，**失败保留（`stage=failed`）供 `POST /api/ext/wiki/jobs/{id}/retry` 按原参数重试**；停机时非终态重置 `queued`（`paused`/`failed` 保留），启动 `recover_unfinished_wiki_jobs()` 重投非终态（failed 恢复为可重试失败任务，不自动续跑），`raw_path` 已不存在的记录直接丢弃。**队列状态字段是 `stage` 不是 `status`**；失败真因随队列落盘（`_update_wiki_queue_stage(..., error=str(e))`），恢复回填内存 job 的 `error`/`message`，retry 清空 `error`。
-- **优雅停机**：`main.py::_shutdown_gracefully()` 顺序固定「保存断点 → `task_serial_executor.shutdown(cancel_futures=True)` + `shutdown_wiki_ingest_executor()` → 启动停机看门狗」；看门狗在 `BILINOTE_SHUTDOWN_GRACE_SECONDS`（默认 3s）后 `os._exit(0)`。
+- **优雅停机**：`main.py::_shutdown_gracefully()` 顺序固定「保存断点 → `task_serial_executor.shutdown(cancel_futures=True)` + `shutdown_wiki_ingest_executor()` → 启动停机看门狗」；看门狗在 `KNOTE_SHUTDOWN_GRACE_SECONDS`（默认 3s）后 `os._exit(0)`。
 - **重启服务按钮**：`POST /api/admin/system/restart`（管理员）先同步落盘断点，再延迟 0.8s 结束进程，按托管方式分流（supervisord/Docker `os._exit(0)`、systemd `os._exit(1)` 触发 `Restart=on-failure`、standalone `_spawn_replacement()`）；无法识别启动命令返回 400。**禁止在此链路实例化 `NoteGenerator()`**。
 - **就绪判定用 boot_id**：`app/utils/boot_info.py` 每次启动生成 `BOOT_ID`，`GET /api/sys_health` 回传；前端 `restartBackendService()` 必须轮询到 `boot_id` **变化**才算重启完成。
-- **调试开关**：`BILINOTE_DISABLE_AUTO_RECOVERY=1` 关闭启动自动恢复。
+- **调试开关**：`KNOTE_DISABLE_AUTO_RECOVERY=1` 关闭启动自动恢复。
 
 ---
 
 ## 4. 完整数据模型与存储布局
 
-### 4.1 SQLite 数据库表结构（`backend/bili_note.db`）
+### 4.1 SQLite 数据库表结构（`backend/knote.db`）
 
-> SQLAlchemy 模型位于 `backend/app/db/models/`（`providers.py` / `models.py` / `video_tasks.py` / `chat_feedback.py`）；`auth_users` / `course_comments` / `study_progress` 由 `auth_comments.py` 用原生 `sqlite3` `CREATE TABLE IF NOT EXISTS` 建表。`_db_path()` = `DATABASE_URL` 或默认 `sqlite:///bili_note.db`。
+> SQLAlchemy 模型位于 `backend/app/db/models/`（`providers.py` / `models.py` / `video_tasks.py` / `chat_feedback.py`）；`auth_users` / `course_comments` / `study_progress` 由 `auth_comments.py` 用原生 `sqlite3` `CREATE TABLE IF NOT EXISTS` 建表。`_db_path()` = `DATABASE_URL` 或默认 `sqlite:///knote.db`。
 
 | 表名 | 字段（类型 / 约束） | 说明 |
 | :--- | :--- | :--- |
@@ -213,10 +213,10 @@ flowchart TB
 ### 4.2 配置文件与文件系统目录布局
 
 ```text
-<BiliNote Root>/
+<Knote Root>/
 ├── .env                                # 运行时环境变量（不含 LLM API Key）
 ├── backend/
-│   ├── bili_note.db                    # SQLite 主库（Docker 单镜像挂载于 data/bili_note.db）
+│   ├── knote.db                    # SQLite 主库（Docker 单镜像挂载于 data/knote.db）
 │   ├── config/
 │   │   ├── transcriber.json            # 转写引擎与 Whisper 模型尺寸
 │   │   ├── downloader.json             # 平台 Cookie 配置
@@ -261,11 +261,11 @@ flowchart TB
 
 | Store 文件 | 持久化 Key | 版本与迁移 | 核心状态 |
 | :--- | :--- | :--- | :--- |
-| `authStore` | `bilinote-auth-storage` | 无 version（仅 `name`） | `token`, `user ({id,email,name,role})`, `getAuthHeaders()` |
-| `courseStore` | `bilinote-course-storage` | **v2**（`migrateCourseStateV1`） | `courses`, `activeCourseId`（默认 `kcsm`）, `taskCourseMap`, `chapterPdfsMap`（N:M）, `chapterPdfMap`（兼容）, `pdfUnbindTombstones`, `stagedVideos`, `stagedCourseware`, `autoIngestToWiki`（默认开）, `courseSortMode`, `chapterSortMode`, `manualChapterOrder` |
-| `chatStore` | `bilinote-chat-storage` | **v4**（v1→v2→v3→v4 纯函数链） | 按 `taskId` 分组多会话；每会话 `id/title/taskId/courseId/pinned/createdAt/updatedAt/messages[]`（消息含稳定 `id`）；**v4 新增会话级 `systemPrompt`/`providerId`/`modelName`**（空=跟随角色分工） |
+| `authStore` | `knote-auth-storage` | 无 version（仅 `name`） | `token`, `user ({id,email,name,role})`, `getAuthHeaders()` |
+| `courseStore` | `knote-course-storage` | **v2**（`migrateCourseStateV1`） | `courses`, `activeCourseId`（默认 `kcsm`）, `taskCourseMap`, `chapterPdfsMap`（N:M）, `chapterPdfMap`（兼容）, `pdfUnbindTombstones`, `stagedVideos`, `stagedCourseware`, `autoIngestToWiki`（默认开）, `courseSortMode`, `chapterSortMode`, `manualChapterOrder` |
+| `chatStore` | `knote-chat-storage` | **v4**（v1→v2→v3→v4 纯函数链） | 按 `taskId` 分组多会话；每会话 `id/title/taskId/courseId/pinned/createdAt/updatedAt/messages[]`（消息含稳定 `id`）；**v4 新增会话级 `systemPrompt`/`providerId`/`modelName`**（空=跟随角色分工） |
 | `taskStore` | `task-storage`（IndexedDB） | **v3**（v0→v1 清洗 think 块；v1→v2 `queueClearedAt`；v2→v3 `videoReplacedAt`） | 章节任务列表 `tasks[]`、`currentTaskId`、表单默认参数、`transcript` |
-| `notificationStore` | `bilinote-notifications-storage` | **v2**（`migrateNotificationStateV1ToV2`） | `items[]`（`kind: video\|wiki`、`dedupeKey`）、`archived[]`（全部已读后整批归档，`MAX_ARCHIVED=200`）；dedupe 只针对未归档条目 |
+| `notificationStore` | `knote-notifications-storage` | **v2**（`migrateNotificationStateV1ToV2`） | `items[]`（`kind: video\|wiki`、`dedupeKey`）、`archived[]`（全部已读后整批归档，`MAX_ARCHIVED=200`）；dedupe 只针对未归档条目 |
 | `configStore` | `system-store` | 见源码（界面偏好） | 界面布局偏好、导图粒度、Wiki 自动跟随/入库开关 |
 
 ### 4.4 摄入队列、台账与任务中心数据结构
@@ -444,8 +444,8 @@ flowchart TB
 2. **Docker Compose（CPU/GPU）**：`docker-compose.yml`（三容器：backend `./backend:/app` + `./data/wiki_store:/app/data/wiki_store`，mem 4g，healthcheck `/api/sys_health`；frontend expose 80，512m；nginx `${APP_PORT}:80`，256m）与 `docker-compose.gpu.yml`；GPU 启动运维统一 `docker-compose`。
 3. **Linux 源码一键部署（systemd + Nginx）**：
    - `scripts/deploy-linux.sh`（`--dir/--user/--port/--gpu/--auto-install/--skip-frontend/--skip-nginx`，默认 `/home/bilinote/BiliNote`、`bilinote`、`80`、`auto`；`WEB_ROOT=/var/www/bilinote`、`NGINX_CONF=/etc/nginx/conf.d/bilinote.conf`、`pnpm@9.15.0`，7 步）：检测依赖、清理 `.env` 行内注释、`uv sync --python 3.11 [--extra gpu]`、构建前端、渲染 `scripts/bilinote-backend.service.template`（占位符 `__USER__/__GROUP__/__APP_DIR__/__LD_LIBRARY_PATH__`，`ExecStart=.venv/bin/python main.py`，`Restart=on-failure`/`RestartSec=5`/`TimeoutStopSec=30`/`LimitNOFILE=65535`）、配置 Nginx（`proxy_buffering off`）与健康检查；
-   - `scripts/bilinote-ctl.sh`：`start | stop | restart | status | logs | update | health | uninstall` 统一运维入口。
-   - **后端代码改动后必须重启后端服务才生效**（`systemctl restart` 或 `bilinote-ctl.sh restart` 或设置页重启按钮）；前端 vite dev 模式 `git pull` 即生效，生产构建需重新 `pnpm build`。
+   - `scripts/knote-ctl.sh`：`start | stop | restart | status | logs | update | health | uninstall` 统一运维入口。
+   - **后端代码改动后必须重启后端服务才生效**（`systemctl restart` 或 `knote-ctl.sh restart` 或设置页重启按钮）；前端 vite dev 模式 `git pull` 即生效，生产构建需重新 `pnpm build`。
 
 ### 7.2 工程与防坑红线
 - **Python 3.10 语法兼容**：f-string `{...}` 表达式内禁止反斜杠或同种引号嵌套（PEP 701 要到 3.12）；先把含 `\n`/同种引号的表达式算成变量再插值。CI `.github/workflows/backend-check.yml` 用 3.10 `compileall` 兜底；本地自查 `uv run --python 3.10 --no-project python -m compileall -q app tests main.py`。
@@ -455,13 +455,13 @@ flowchart TB
 - **Docker 构建镜像源分离**：`Dockerfile.complete` 默认清华源；`.github/workflows/docker-build.yml` 经 `build-args` 传 `PIP_INDEX=https://pypi.org/simple`、`APT_MIRROR=deb.debian.org`（不在顶层 `env:` 引用 `${{ secrets.* }}`）。
 - **Windows PowerShell 5.1 工具链**：修改代码/脚本一律用编辑器文件工具，不走 PS 文本管道（`Get-Content -Raw` 按 GBK 解码无 BOM UTF-8 会乱码）；语句分隔用 `;` 不用 `&&`；含引号的远端 Python 写成脚本文件上传执行。
 - **前端「无新增报错」用基线对比**：`pnpm build` 只跑 `vite build`（不含 tsc）；验证改动用 `git worktree add --detach <父提交>` + 软链 `node_modules`，两边各跑 `pnpm exec tsc -b` 与 `pnpm lint`，归一化行列号后 `comm` 对比错误集合。
-- **日志目录可隔离**：`BILINOTE_LOG_DIR` 覆盖日志目录；服务器跑 pytest 设 `BILINOTE_LOG_DIR=/tmp/bn_test_logs` 防污染生产 `app.log`；`importlib.reload(logger)` 的测试须在 finally 恢复原 env 再 reload。
+- **日志目录可隔离**：`KNOTE_LOG_DIR` 覆盖日志目录；服务器跑 pytest 设 `KNOTE_LOG_DIR=/tmp/bn_test_logs` 防污染生产 `app.log`；`importlib.reload(logger)` 的测试须在 finally 恢复原 env 再 reload。
 
 ---
 
 ## 8. 验收清单与回归测试
 
-> 后端测试位于 `backend/tests/`（47 个文件），运行用 `uv run --frozen`（服务器 `.venv/bin/pytest`），并设 `BILINOTE_LOG_DIR=/tmp/bn_test_logs`。下列验收步骤均可执行，括号内为对应回归测试文件。
+> 后端测试位于 `backend/tests/`（47 个文件），运行用 `uv run --frozen`（服务器 `.venv/bin/pytest`），并设 `KNOTE_LOG_DIR=/tmp/bn_test_logs`。下列验收步骤均可执行，括号内为对应回归测试文件。
 
 ### 8.1 角色与鉴权
 - [ ] 管理员登录可见全部管理入口；学员注册（`/api/auth/register`）后访问写入类接口返回 403；给管理员 uid 签 `role=student` token 仍按管理员放行（`test_wiki_auth.py`）。
