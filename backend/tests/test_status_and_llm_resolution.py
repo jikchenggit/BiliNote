@@ -321,3 +321,26 @@ def test_log_dir_env_override(tmp_path, monkeypatch):
         else:
             monkeypatch.setenv("BILINOTE_LOG_DIR", orig)
         importlib.reload(logger_mod)
+
+
+def test_log_dir_env_override_knote(tmp_path, monkeypatch):
+    """KNOTE_LOG_DIR 新名优先于旧名 BILINOTE_LOG_DIR。"""
+    import importlib
+    import os
+
+    from app.utils import logger as logger_mod
+
+    orig_new = os.getenv("KNOTE_LOG_DIR")
+    orig_old = os.getenv("BILINOTE_LOG_DIR")
+    monkeypatch.setenv("KNOTE_LOG_DIR", str(tmp_path / "logs_new"))
+    monkeypatch.setenv("BILINOTE_LOG_DIR", str(tmp_path / "logs_old"))
+    reloaded = importlib.reload(logger_mod)
+    try:
+        assert reloaded.LOG_DIR == tmp_path / "logs_new"
+    finally:
+        for name, orig in (("KNOTE_LOG_DIR", orig_new), ("BILINOTE_LOG_DIR", orig_old)):
+            if orig is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, orig)
+        importlib.reload(logger_mod)

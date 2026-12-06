@@ -5,8 +5,14 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from app.brand import default_database_url
+from app.db.rename_migration import ensure_renamed
+
 # 默认 SQLite，如果想换 PostgreSQL 或 MySQL，可以直接改 .env
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///bili_note.db")
+DATABASE_URL = default_database_url()
+
+# 启动期幂等 DB 改名迁移（硬链接），须在 create_engine 之前
+ensure_renamed()
 
 # SQLite 需要特定连接参数，其他数据库不需要
 engine_args = {}

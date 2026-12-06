@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from typing import Dict, Any
 
+from app.brand import default_database_url
+
 CONFIG_FILE = Path("config/storage.json")
 
 # Wiki 知识库范围：course = 按课程隔离（默认），global = 所有课程共享根库
@@ -66,7 +68,7 @@ class StorageConfigManager:
 
     def get_status(self) -> Dict[str, Any]:
         cfg = self.get_raw_config()
-        db_url = os.getenv("DATABASE_URL", "sqlite:///bili_note.db")
+        db_url = os.getenv("DATABASE_URL") or default_database_url()
         db_path = db_url.replace("sqlite:///", "")
         db_resolved = Path(db_path).resolve()
         return {

@@ -56,8 +56,11 @@ def _wiki_scope() -> str:
     return scope if scope in ("course", "global") else "course"
 
 
+from app.brand import default_database_url
+
+
 def _db_path() -> Path:
-    db_url = os.getenv("DATABASE_URL", "sqlite:///bili_note.db")
+    db_url = os.getenv("DATABASE_URL") or default_database_url()
     raw = db_url.replace("sqlite:///", "")
     p = Path(raw)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +277,7 @@ def run_kb_export(job_id: str, course: Optional[str] = None) -> None:
         dirs = _storage_dirs()
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         suffix = safe_slug(course) if course else "all"
-        filename = f"bilinote_kb_{suffix}_{ts}_{job_id}.zip"
+        filename = f"knote_kb_{suffix}_{ts}_{job_id}.zip"
         zip_path = _backups_dir() / filename
 
         file_count = 0
@@ -410,7 +413,7 @@ def run_backup_create(
         cfg_dir = _config_dir()
         db_file = _db_path()
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"bilinote_backup_{scope}_{ts}_{job_id}.zip"
+        filename = f"knote_backup_{scope}_{ts}_{job_id}.zip"
         zip_path = _backups_dir() / filename
 
         manifest = {
@@ -454,7 +457,7 @@ def run_backup_create(
 
             if scope == "all" and db_file.exists():
                 task_center.update_job(job_id, stage="packing_db", progress=92, message="正在归档 SQLite 完整库快照...")
-                zf.write(db_file, "db/bili_note.db")
+                zf.write(db_file, "db/knote.db")
                 file_count += 1
 
         download_url = f"/api/admin/backup/download/{job_id}"
@@ -651,7 +654,7 @@ def run_system_init(job_id: str, scope: str = "all") -> None:
 def list_saved_backups() -> list[dict[str, Any]]:
     bdir = _backups_dir()
     items: list[dict[str, Any]] = []
-    for f in sorted(bdir.glob("bilinote_backup_*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for f in sorted(set(bdir.glob("knote_backup_*.zip")) | set(bdir.glob("bilinote_backup_*.zip")), key=lambda p: p.stat().st_mtime, reverse=True):
         if not f.is_file():
             continue
         stem = f.stem
@@ -684,8 +687,8 @@ def delete_saved_backup(filename: str) -> dict[str, Any]:
     name = (filename or "").strip()
     if not name or "/" in name or "\\" in name or name != Path(name).name:
         raise ValueError("非法的备份文件名")
-    if not name.startswith("bilinote_backup_") or not name.endswith(".zip"):
-        raise ValueError("仅支持删除系统备份文件（bilinote_backup_*.zip）")
+    if not (name.startswith("knote_backup_") or name.startswith("bilinote_backup_")) or not name.endswith(".zip"):
+        raise ValueError("仅支持删除系统备份文件（knote_backup_*.zip / 旧名 bilinote_backup_*.zip）")
     bdir = _backups_dir().resolve()
     target = (bdir / name).resolve()
     if target.parent != bdir:
@@ -711,4 +714,10 @@ def find_download_file(job_id: str, prefix: str) -> Optional[Path]:
     for f in bdir.glob(f"{prefix}*{safe_id}*.zip"):
         if f.is_file():
             return f
+    # 兼容旧前缀包（knote_ -> bilinote_）
+    if prefix.startswith("knote_"):
+        legacy = "bilinote_" + prefix[len("knote_"):]
+        for f in bdir.glob(f"{legacy}*{safe_id}*.zip"):
+            if f.is_file():
+                return f
     return None

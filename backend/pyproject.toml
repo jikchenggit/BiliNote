@@ -1,5 +1,5 @@
 [project]
-name = "bilinote-backend"
+name = "knote-backend"
 version = "2.4.4"
 description = "BiliNote backend - AI video note generation (FastAPI)"
 requires-python = ">=3.10,<3.13"

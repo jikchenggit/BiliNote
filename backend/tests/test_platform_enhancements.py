@@ -1,5 +1,5 @@
 """
-BiliNote 平台增强套件端到端测试：
+Knote 平台增强套件端到端测试：
 1. PDF HTTP Range (206) 流式加载 & SelectiveGZipMiddleware 跳过二进制压缩
 2. 课件暂存（upload-raw 仅存 raw/ 不触发摄入）vs 按需触发（ingest-staged）
 3. 统一后台任务进度中心（video / wiki / kb / backup 聚合与 dismiss）
@@ -753,7 +753,7 @@ def test_backup_restore_and_init_all_three_scopes(isolated_env, monkeypatch):
     with sqlite3.connect(str(db_file)) as conn:
         admin_row = conn.execute("SELECT email FROM auth_users WHERE role = 'admin'").fetchone()
         p_ids = {r[0] for r in conn.execute("SELECT id FROM providers").fetchall()}
-    assert admin_row is not None and admin_row[0] == "admin@bilinote.local"
+    assert admin_row is not None and admin_row[0] == "admin@knote.local"
     assert "openai" in p_ids and "p1" not in p_ids
 
     # 用 config 备份恢复

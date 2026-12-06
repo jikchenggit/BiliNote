@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+from app.brand import env as brand_env
 import shutil
 import signal
 import subprocess
@@ -134,7 +135,7 @@ def download_kb_export(
     _admin: dict = Depends(require_admin_dep),
 ):
     """下载已完成导出的知识库 ZIP 文件（RFC 5987 中文文件名编码）。"""
-    p = backup_service.find_download_file(job_id, prefix="bilinote_kb_")
+    p = backup_service.find_download_file(job_id, prefix="knote_kb_")
     if p is None or not p.exists():
         raise HTTPException(status_code=404, detail="导出文件不存在或尚未生成完成")
     disposition = f"attachment; filename*=UTF-8''{quote(p.name)}"
@@ -202,7 +203,7 @@ def download_backup(
     _admin: dict = Depends(require_admin_dep),
 ):
     """下载指定的系统备份 ZIP 文件（RFC 5987 中文文件名编码）。"""
-    p = backup_service.find_download_file(job_id, prefix="bilinote_backup_")
+    p = backup_service.find_download_file(job_id, prefix="knote_backup_")
     if p is None or not p.exists():
         raise HTTPException(status_code=404, detail="备份文件不存在或尚未生成完成")
     disposition = f"attachment; filename*=UTF-8''{quote(p.name)}"
@@ -338,7 +339,7 @@ def _spawn_replacement(argv: list[str], cwd: str) -> bool:
         # fd 指向 deleted pty，替身进程的裸 print 会同样抛 [Errno 5]。
         # 统一重定向到 logs/server.out 并断开 stdin，切断死 pty 继承链。
         try:
-            log_dir = os.path.join(cwd, os.getenv("BILINOTE_LOG_DIR", "logs"))
+            log_dir = os.path.join(cwd, brand_env("LOG_DIR", "logs"))
             os.makedirs(log_dir, exist_ok=True)
             log_fh = open(os.path.join(log_dir, "server.out"), "ab")
             kwargs["stdin"] = subprocess.DEVNULL
@@ -471,7 +472,7 @@ def _restart_frontend_dev() -> dict[str, Any]:
     # 留出端口释放窗口，避免 vite 发现 3015 被占后自动递增到其它端口
     time.sleep(0.5)
     try:
-        log_dir = Path(os.getenv("BILINOTE_LOG_DIR", "logs"))
+        log_dir = Path(brand_env("LOG_DIR", "logs"))
         log_dir.mkdir(parents=True, exist_ok=True)
         log_fh = open(log_dir / "frontend.out", "ab")
         # 回放原进程环境：后端 os.environ 被 dotenv 灌入了根 .env 的 VITE_*（如 127.0.0.1），
