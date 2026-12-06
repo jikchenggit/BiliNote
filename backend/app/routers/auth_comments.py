@@ -189,7 +189,7 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> dic
         raise HTTPException(status_code=401, detail="登录已过期或无效，请重新登录")
     with _conn() as conn:
         row = conn.execute(
-            "SELECT id, email, name, role, enabled FROM auth_users WHERE id = ?",
+            "SELECT id, email, name, role, enabled, avatar FROM auth_users WHERE id = ?",
             (payload.get("uid"),),
         ).fetchone()
     if not row or not row["enabled"]:
@@ -247,7 +247,7 @@ def login(req: LoginReq):
     email = req.email.strip().lower()
     with _conn() as conn:
         row = conn.execute(
-            "SELECT id, email, name, role, password_hash, enabled FROM auth_users WHERE email = ?",
+            "SELECT id, email, name, role, password_hash, enabled, avatar FROM auth_users WHERE email = ?",
             (email,),
         ).fetchone()
     if not row or not _verify_password(req.password, row["password_hash"]):
@@ -264,6 +264,7 @@ def login(req: LoginReq):
             "email": row["email"],
             "name": row["name"],
             "role": row["role"],
+            "avatar": row["avatar"] or "",
         },
     }
 
@@ -300,6 +301,7 @@ def register(req: RegisterReq):
             "email": email,
             "name": name,
             "role": "student",
+            "avatar": "",
         },
     }
 

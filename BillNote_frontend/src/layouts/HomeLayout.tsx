@@ -19,6 +19,7 @@ import {
   Bell,
   ChevronUp,
   Network,
+  User,
 } from 'lucide-react'
 import {
   Tooltip,
