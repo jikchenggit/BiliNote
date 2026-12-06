@@ -647,7 +647,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       className={`group flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors select-none ${
                         isActiveCourse
                           ? 'bg-primary-light/80 font-medium text-primary'
-                          : 'text-slate-600 hover:bg-accent hover:text-foreground'
+                          : 'text-slate-600 dark:text-muted-foreground hover:bg-accent hover:text-foreground'
                       }`}
                     >
                       <span
@@ -659,7 +659,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
                       {/* 子菜单折叠指示：单击课程名切换，管理员悬停时让位给操作按钮 */}
                       <ChevronDown
-                        className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${
+                        className={`h-3 w-3 shrink-0 text-slate-400 dark:text-muted-foreground transition-transform ${
                           collapsedCourseIds.includes(course.id) ? '-rotate-90' : ''
                         } ${isAdmin ? 'group-hover:hidden' : ''}`}
                       />
@@ -669,7 +669,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           isActiveCourse
                             ? 'bg-primary/15 text-primary'
-                            : 'bg-slate-100 text-slate-500'
+                            : 'bg-slate-100 dark:bg-muted text-slate-500 dark:text-muted-foreground'
                         } ${isAdmin ? 'group-hover:hidden' : ''}`}
                       >
                         {chapters.length}
@@ -686,7 +686,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                                 ? '清空当前课程所有章节（管理员）'
                                 : '删除课程及下属章节（管理员）'
                             }
-                            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 dark:text-muted-foreground transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -703,7 +703,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                         className={`ml-7 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                           activeDrawer === 'form' && activeCourse?.id === course.id
                             ? 'bg-primary-light text-primary'
-                            : 'text-slate-500 hover:bg-accent hover:text-primary'
+                            : 'text-slate-500 dark:text-muted-foreground hover:bg-accent hover:text-primary'
                         }`}
                       >
                         <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
@@ -731,10 +731,10 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   className={`group flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors select-none ${
                     creatingCourse
                       ? 'bg-primary-light/80 font-medium text-primary'
-                      : 'text-slate-600 hover:bg-accent hover:text-foreground'
+                      : 'text-slate-600 dark:text-muted-foreground hover:bg-accent hover:text-foreground'
                   }`}
                 >
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-500">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 dark:border-border text-slate-500 dark:text-muted-foreground">
                     <Plus className="h-3.5 w-3.5" />
                   </span>
                   <span className="min-w-0 flex-1 truncate">新建课程</span>
@@ -745,7 +745,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                       handleCycleCourseSort()
                     }}
                     title={`切换课程排序（当前：${COURSE_SORT_LABELS[courseSortMode]}）`}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 dark:text-muted-foreground transition-colors hover:bg-slate-200/80 dark:hover:bg-accent/80 hover:text-slate-700 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <ArrowUpDown className="h-3.5 w-3.5" />
                   </button>
