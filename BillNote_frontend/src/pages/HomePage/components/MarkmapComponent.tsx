@@ -797,7 +797,7 @@ export default function MarkmapEditor({
       `}</style>
       {/* 左上角：思维导图详细程度切换（精简 / 中等 / 详细） + 自动跟随开关 */}
       <div className="absolute top-2 left-2 z-20 flex items-center gap-1.5">
-        <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 text-xs shadow-xs backdrop-blur-xs">
+        <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-0.5 text-xs shadow-xs backdrop-blur-xs">
           {(
             [
               { key: 'compact', label: '精简', tip: '仅保留章节骨架与核心要点' },
@@ -813,7 +813,7 @@ export default function MarkmapEditor({
               className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                 detailLevel === opt.key
                   ? 'bg-primary text-primary-foreground shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  : 'text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-900 dark:hover:text-foreground'
               }`}
             >
               {opt.label}
@@ -828,7 +828,7 @@ export default function MarkmapEditor({
           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium shadow-xs transition-colors ${
             autoFollow
               ? 'border-primary/30 bg-primary-light text-primary'
-              : 'border-slate-200 bg-white/95 text-slate-500 hover:bg-slate-100'
+              : 'border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent'
           }`}
         >
           <Crosshair className="h-3 w-3" aria-hidden="true" />
@@ -848,7 +848,7 @@ export default function MarkmapEditor({
         <div className="absolute top-2 right-2 z-20 flex gap-1.5">
           <button
             onClick={exportXMind}
-            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             title="导出XMind格式"
             aria-label="导出XMind格式"
           >
@@ -856,7 +856,7 @@ export default function MarkmapEditor({
           </button>
           <button
             onClick={exportSvg}
-            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             title="导出SVG矢量图（可无限放大）"
             aria-label="导出SVG矢量图"
           >
@@ -864,7 +864,7 @@ export default function MarkmapEditor({
           </button>
           <button
             onClick={exportPng}
-            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+            className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
             title="导出PNG图片"
             aria-label="导出PNG图片"
             disabled={pngAction !== 'idle'}
@@ -875,7 +875,7 @@ export default function MarkmapEditor({
           </button>
           <button
             onClick={copyPng}
-            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+            className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
             title="复制PNG图片"
             aria-label="复制PNG图片"
             disabled={pngAction !== 'idle'}
@@ -886,7 +886,7 @@ export default function MarkmapEditor({
           </button>
           <button
             onClick={exportHtml}
-            className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             title="导出HTML（可交互）"
             aria-label="导出HTML"
           >
@@ -895,7 +895,7 @@ export default function MarkmapEditor({
           {isFullscreen ? (
             <button
               onClick={exitFullscreen}
-              className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
               title="退出全屏"
               aria-label="退出全屏"
             >
@@ -904,7 +904,7 @@ export default function MarkmapEditor({
           ) : (
             <button
               onClick={enterFullscreen}
-              className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-slate-500 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1.5 text-slate-500 dark:text-muted-foreground shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
               title="全屏"
               aria-label="全屏"
             >
@@ -914,7 +914,7 @@ export default function MarkmapEditor({
         </div>
       )}
       {pngMessage && (
-        <div className="absolute top-11 right-2 z-20 rounded-md border border-slate-200 bg-white/95 px-2 py-1 text-xs text-slate-600 shadow-xs">
+        <div className="absolute top-11 right-2 z-20 rounded-md border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 px-2 py-1 text-xs text-slate-600 dark:text-muted-foreground shadow-xs">
           {pngMessage}
         </div>
       )}
@@ -930,12 +930,12 @@ export default function MarkmapEditor({
       />
 
       {/* 右下角快捷缩放与适应画面工具条 */}
-      <div className="absolute right-2.5 bottom-2.5 z-20 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 p-1 text-xs shadow-sm backdrop-blur-xs">
+      <div className="absolute right-2.5 bottom-2.5 z-20 flex items-center gap-1 rounded-lg border border-slate-200 dark:border-border bg-white/95 dark:bg-card/95 p-1 text-xs shadow-sm backdrop-blur-xs">
         <button
           type="button"
           onClick={() => mmRef.current?.rescale(1.25)}
           title="放大思维导图"
-          className="flex h-6 w-6 items-center justify-center rounded font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          className="flex h-6 w-6 items-center justify-center rounded font-bold text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-900 dark:hover:text-foreground"
         >
           +
         </button>
@@ -943,7 +943,7 @@ export default function MarkmapEditor({
           type="button"
           onClick={() => mmRef.current?.rescale(0.8)}
           title="缩小思维导图"
-          className="flex h-6 w-6 items-center justify-center rounded font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          className="flex h-6 w-6 items-center justify-center rounded font-bold text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-900 dark:hover:text-foreground"
         >
           −
         </button>
@@ -951,7 +951,7 @@ export default function MarkmapEditor({
           type="button"
           onClick={() => mmRef.current?.fit()}
           title="自适应铺满画布"
-          className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-blue-600"
+          className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-blue-600 dark:hover:text-blue-400"
         >
           适应画面
         </button>

@@ -74,7 +74,7 @@ export default function VideoBanner({ audioMeta, videoUrl }: VideoBannerProps) {
             href={originalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm transition-colors hover:bg-white/25"
+            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 dark:bg-card/15 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm transition-colors hover:bg-white/25 dark:hover:bg-card/25"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             <span>原视频</span>

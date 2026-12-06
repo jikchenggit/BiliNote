@@ -588,7 +588,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               aria-valuemax={100}
               aria-valuenow={singleInfo.pct}
               aria-label={singleInfo.label}
-              className="h-2 w-full overflow-hidden rounded-full bg-slate-100"
+              className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-muted"
             >
               <div
                 className={`h-full rounded-full transition-all duration-500 ${singleInfo.barColor}`}
@@ -598,7 +598,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           </div>
           {!isPausedSingle && <Loading className="h-5 w-5" />}
           <div className="text-center text-sm">
-            <p className="text-lg font-bold text-slate-800">
+            <p className="text-lg font-bold text-slate-800 dark:text-foreground">
               {isPausedSingle ? '任务已暂停：' : '正在生成笔记：'}
               {getTaskDisplayName(currentTask)}
             </p>
@@ -615,7 +615,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                 isPausedSingle
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10'
               }`}
             >
               {isPausedSingle ? (
@@ -712,7 +712,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       )}
 
       {rightFull && rightTab === 'chat' && currentTask ? (
-        <div className="flex-1 overflow-hidden bg-white">
+        <div className="flex-1 overflow-hidden bg-white dark:bg-card">
           <ChatPanel
             taskId={currentTask.id}
             courseName={currentCourseName}
@@ -721,7 +721,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           />
         </div>
       ) : (
-        <div className="flex-1 overflow-hidden bg-white">
+        <div className="flex-1 overflow-hidden bg-white dark:bg-card">
           <ResizablePanelGroup direction="horizontal" className="h-full w-full">
             {/* 左主区：全高视频播放器（含暂停框选 VLM） */}
             <ResizablePanel defaultSize={68} minSize={20}>
@@ -759,7 +759,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     }}
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sm text-slate-400">
+                  <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sm text-slate-400 dark:text-muted-foreground">
                     点击左侧「新建章节」上传或输入视频链接
                   </div>
                 )}
@@ -769,7 +769,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             <ResizableHandle
               withHandle
               onDragging={dragging => setIsDraggingSplit(dragging)}
-              className="w-1.5 bg-slate-200 transition-colors hover:bg-blue-400 active:bg-blue-500"
+              className="w-1.5 bg-slate-200 dark:bg-accent transition-colors hover:bg-blue-400 active:bg-blue-500"
             />
 
             {/* 右主区：配套 PDF / 思维导图 / 演进 Wiki / AI 对话 / 笔记正文 / 原文参照 */}

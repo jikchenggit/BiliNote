@@ -179,7 +179,7 @@ export function MarkdownHeader({
             value={currentTaskId || ''}
             onChange={e => e.target.value && setCurrentTask(e.target.value)}
             title="快速切换章节"
-            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-foreground outline-none focus:bg-white focus:ring-2 focus:ring-primary/20"
+            className="h-6 max-w-[240px] truncate rounded bg-transparent px-1.5 text-xs font-medium text-foreground outline-none focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-primary/20"
           >
             {courseChapters.length === 0 ? (
               <option value="">暂无章节</option>

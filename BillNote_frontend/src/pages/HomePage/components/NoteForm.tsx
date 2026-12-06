@@ -916,7 +916,7 @@ const NoteForm = () => {
           variant="ghost"
           size="sm"
           onClick={handleSaveDefaults}
-          className="h-6 w-full text-xs text-slate-500 hover:text-slate-800"
+          className="h-6 w-full text-xs text-slate-500 dark:text-muted-foreground hover:text-slate-800 dark:hover:text-foreground"
         >
           保存当前选项为默认设置
         </Button>
@@ -933,13 +933,13 @@ const NoteForm = () => {
           <FormButton />
 
           {/* 归属课程选择 */}
-          <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-2.5">
-            <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-blue-900">
+          <div className="rounded-lg border border-blue-100 dark:border-blue-500/30 bg-blue-50/50 dark:bg-blue-500/10 p-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-blue-900 dark:text-blue-300">
               <span>归属课程组</span>
               <button
                 type="button"
                 onClick={() => setAddingCourse(v => !v)}
-                className="text-[11px] font-medium text-blue-600 hover:underline"
+                className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
               >
                 {addingCourse ? '取消' : '+ 新建课程'}
               </button>
@@ -947,7 +947,7 @@ const NoteForm = () => {
             <select
               value={activeCourseId}
               onChange={e => handleSwitchCourse(e.target.value)}
-              className="w-full rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
+              className="w-full rounded-md border border-blue-200 dark:border-blue-500/30 bg-white dark:bg-card px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-foreground outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
             >
               {courses.map(c => (
                 <option key={c.id} value={c.id}>
@@ -968,7 +968,7 @@ const NoteForm = () => {
                     }
                   }}
                   placeholder="输入新课程名，如 K8s"
-                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
+                  className="min-w-0 flex-1 rounded border border-slate-300 dark:border-border bg-white dark:bg-card px-2 py-1 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                 />
                 <button
                   type="button"
@@ -1053,7 +1053,7 @@ const NoteForm = () => {
                         }}
                       />
                       <div
-                        className="hover:border-primary mt-2 flex h-36 cursor-pointer flex-col items-center justify-center rounded-md border-2 border-dashed border-blue-300 bg-blue-50/20 px-4 transition-colors"
+                        className="hover:border-primary mt-2 flex h-36 cursor-pointer flex-col items-center justify-center rounded-md border-2 border-dashed border-blue-300 dark:border-blue-500/30 bg-blue-50/20 dark:bg-blue-500/10 px-4 transition-colors"
                         onDragOver={e => {
                           e.preventDefault()
                           e.stopPropagation()
@@ -1072,14 +1072,14 @@ const NoteForm = () => {
                         {videoUploadProgress ? (
                           <div className="flex w-full flex-col items-center gap-2">
                             <div className="flex w-full items-center justify-between text-[11px]">
-                              <span className="min-w-0 flex-1 truncate text-blue-700">
+                              <span className="min-w-0 flex-1 truncate text-blue-700 dark:text-blue-400">
                                 {videoUploadProgress.phase}
                               </span>
-                              <span className="ml-2 shrink-0 font-semibold tabular-nums text-blue-700">
+                              <span className="ml-2 shrink-0 font-semibold tabular-nums text-blue-700 dark:text-blue-400">
                                 {videoUploadProgress.percent}%
                               </span>
                             </div>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-blue-100">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-blue-100 dark:bg-blue-500/10">
                               <div
                                 className="h-full rounded-full bg-blue-600 transition-[width] duration-200"
                                 style={{ width: `${videoUploadProgress.percent}%` }}
@@ -1097,7 +1097,7 @@ const NoteForm = () => {
                                 className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                                   batchUploadPaused
                                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                    : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                    : 'border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10'
                                 }`}
                               >
                                 {batchUploadPaused ? '继续上传队列' : '暂停后续上传'}
@@ -1107,8 +1107,8 @@ const NoteForm = () => {
                         ) : (
                           <div className="flex flex-col items-center gap-1 text-center">
                             <Upload className="h-5 w-5 text-blue-500" />
-                            <p className="text-sm text-slate-600">拖拽单个或多个视频到这里上传</p>
-                            <span className="text-xs text-slate-400">
+                            <p className="text-sm text-slate-600 dark:text-muted-foreground">拖拽单个或多个视频到这里上传</p>
+                            <span className="text-xs text-slate-400 dark:text-muted-foreground">
                               仅上传并暂存至当前课程，点击「生成课程」后统一处理
                             </span>
                           </div>
@@ -1141,7 +1141,7 @@ const NoteForm = () => {
               }}
             />
             <div
-              className="hover:border-primary flex h-24 cursor-pointer items-center justify-center rounded-md border-2 border-dashed border-gray-300 bg-slate-50/40 transition-colors"
+              className="hover:border-primary flex h-24 cursor-pointer items-center justify-center rounded-md border-2 border-dashed border-gray-300 dark:border-border bg-slate-50/40 dark:bg-background/40 transition-colors"
               onDragOver={e => {
                 e.preventDefault()
                 e.stopPropagation()
@@ -1165,7 +1165,7 @@ const NoteForm = () => {
                       {pdfProgress.percent}%
                     </span>
                   </div>
-                  <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-gray-100">
+                  <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-gray-100 dark:bg-muted">
                     <div
                       className="h-full rounded-full bg-primary transition-[width] duration-200"
                       style={{ width: `${pdfProgress.percent}%` }}
@@ -1174,10 +1174,10 @@ const NoteForm = () => {
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1 text-center">
-                  <FileText className="h-6 w-6 text-gray-400" />
-                  <p className="text-sm text-gray-500">
+                  <FileText className="h-6 w-6 text-gray-400 dark:text-muted-foreground" />
+                  <p className="text-sm text-gray-500 dark:text-muted-foreground">
                     拖拽多个课件到这里上传 <br />
-                    <span className="text-xs text-gray-400">
+                    <span className="text-xs text-gray-400 dark:text-muted-foreground">
                       支持 PDF / PPTX / MD，上传后暂存等待「生成课程」
                     </span>
                   </p>
@@ -1188,16 +1188,16 @@ const NoteForm = () => {
 
           {/* 已暂存课程素材列表 + 快捷操作 */}
           {(stagedVideos.length > 0 || stagedCourseware.length > 0 || genProgress) && (
-            <div className="space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+            <div className="space-y-2.5 rounded-lg border border-blue-200 dark:border-blue-500/30 bg-blue-50/40 dark:bg-blue-500/10 p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-blue-900">
+                <span className="text-xs font-semibold text-blue-900 dark:text-blue-300">
                   已暂存课程素材（{activeCourseName}）
                 </span>
                 {(stagedVideos.length > 0 || stagedCourseware.length > 0) && !genProgress && (
                   <button
                     type="button"
                     onClick={() => clearCourseStaging(activeCourseId)}
-                    className="text-[11px] text-slate-500 hover:text-red-600"
+                    className="text-[11px] text-slate-500 dark:text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
                   >
                     清空暂存
                   </button>
@@ -1206,21 +1206,21 @@ const NoteForm = () => {
 
               {stagedVideos.length > 0 && (
                 <div className="space-y-1 text-xs">
-                  <div className="font-medium text-slate-700">
+                  <div className="font-medium text-slate-700 dark:text-foreground">
                     已暂存视频（{stagedVideos.length} 节）：
                   </div>
                   <div className="space-y-1">
                     {stagedVideos.map((v, idx) => (
                       <div
                         key={`${v.url}-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs text-slate-700 ring-1 ring-slate-200"
+                        className="flex items-center justify-between gap-2 rounded-md bg-white dark:bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground ring-1 ring-slate-200 dark:ring-border"
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <Video className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                          <Video className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
                           <span className="truncate" title={v.name}>
                             {v.name}
                           </span>
-                          <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-600">
+                          <span className="shrink-0 rounded bg-blue-50 dark:bg-blue-500/10 px-1.5 py-0.5 text-[11px] text-blue-600 dark:text-blue-400">
                             已暂存
                           </span>
                         </div>
@@ -1228,7 +1228,7 @@ const NoteForm = () => {
                           type="button"
                           onClick={() => removeStagedVideo(activeCourseId, idx)}
                           title="移除此暂存视频"
-                          className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="shrink-0 rounded p-1 text-slate-400 dark:text-muted-foreground hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1240,21 +1240,21 @@ const NoteForm = () => {
 
               {stagedCourseware.length > 0 && (
                 <div className="space-y-1 text-xs">
-                  <div className="font-medium text-slate-700">
+                  <div className="font-medium text-slate-700 dark:text-foreground">
                     已暂存课件（{stagedCourseware.length} 份）：
                   </div>
                   <div className="space-y-1">
                     {stagedCourseware.map(fn => (
                       <div
                         key={fn}
-                        className="flex items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs text-slate-700 ring-1 ring-slate-200"
+                        className="flex items-center justify-between gap-2 rounded-md bg-white dark:bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground ring-1 ring-slate-200 dark:ring-border"
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                           <span className="truncate" title={fn}>
                             {fn}
                           </span>
-                          <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">
+                          <span className="shrink-0 rounded bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
                             已暂存
                           </span>
                         </div>
@@ -1262,7 +1262,7 @@ const NoteForm = () => {
                           type="button"
                           onClick={() => removeStagedCourseware(activeCourseId, fn)}
                           title="移除此暂存课件"
-                          className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="shrink-0 rounded p-1 text-slate-400 dark:text-muted-foreground hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1280,7 +1280,7 @@ const NoteForm = () => {
                       type="button"
                       onClick={handleGenerateVideosOnly}
                       title="只提交暂存视频生成笔记，课件留待后续摄入"
-                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 dark:border-blue-500/30 bg-white dark:bg-card px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10"
                     >
                       <Video className="h-3.5 w-3.5" />
                       仅处理暂存视频
@@ -1291,7 +1291,7 @@ const NoteForm = () => {
                       type="button"
                       onClick={handleIngestCoursewareOnly}
                       title="只把暂存课件摄入知识库，不生成视频笔记"
-                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-500/30 bg-white dark:bg-card px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
                     >
                       <FileText className="h-3.5 w-3.5" />
                       仅摄入暂存课件
@@ -1308,7 +1308,7 @@ const NoteForm = () => {
                       {genProgress.percent}%
                     </span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80 dark:bg-card/80">
                     <div
                       className="h-full rounded-full bg-primary transition-[width] duration-200"
                       style={{ width: `${genProgress.percent}%` }}

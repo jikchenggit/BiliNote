@@ -199,7 +199,7 @@ function IconButton({
       disabled={disabled}
       className={
         active
-          ? 'rounded p-1 text-violet-600 bg-violet-50'
+          ? 'rounded p-1 text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-500/10'
           : 'rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-40'
       }
     >
@@ -654,7 +654,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 text-sm font-medium">AI 问答（LLM Wiki）</span>
             <span
-              className="truncate rounded-full bg-violet-50 px-2 py-0.5 text-[10px] text-violet-600"
+              className="truncate rounded-full bg-violet-50 dark:bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-600 dark:text-violet-400"
               title="当前生效模型（回答后按后端响应更新）"
             >
               {session?.modelName || effectiveModel || '跟随角色分工'}
@@ -701,16 +701,16 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         {settingsOpen && (
           <>
             <div className="fixed inset-0 z-20" onClick={() => setSettingsOpen(false)} />
-            <div className="absolute right-2 top-full z-30 mt-1 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
-              <div className="mb-2 text-xs font-semibold text-slate-700">问答设置（当前会话）</div>
-              <label className="mb-1 block text-[11px] text-slate-500">回答模型</label>
+            <div className="absolute right-2 top-full z-30 mt-1 w-80 rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3 shadow-lg">
+              <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-foreground">问答设置（当前会话）</div>
+              <label className="mb-1 block text-[11px] text-slate-500 dark:text-muted-foreground">回答模型</label>
               <select
                 value={draftProviderId}
                 onChange={e => {
                   setDraftProviderId(e.target.value)
                   setDraftModelName('')
                 }}
-                className="mb-2 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                className="mb-2 w-full rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2 py-1.5 text-xs"
               >
                 <option value="">跟随角色分工（默认）</option>
                 {providers.filter(p => p.enabled).map(p => (
@@ -721,7 +721,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                 <select
                   value={draftModelName}
                   onChange={e => setDraftModelName(e.target.value)}
-                  className="mb-2 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                  className="mb-2 w-full rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2 py-1.5 text-xs"
                 >
                   <option value="">选择模型…</option>
                   {modelList.filter(m => m.provider_id === draftProviderId).map(m => (
@@ -729,7 +729,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                   ))}
                 </select>
               )}
-              <label className="mb-1 block text-[11px] text-slate-500">
+              <label className="mb-1 block text-[11px] text-slate-500 dark:text-muted-foreground">
                 系统提示词（补充指令，追加在内置提示词之后）
               </label>
               <textarea
@@ -737,10 +737,10 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                 onChange={e => setDraftPrompt(e.target.value)}
                 rows={4}
                 placeholder="例如：回答一律以「同学你好」开头；尽量用表格对比。"
-                className="mb-2 w-full resize-y rounded-md border border-slate-200 px-2 py-1.5 text-xs"
+                className="mb-2 w-full resize-y rounded-md border border-slate-200 dark:border-border px-2 py-1.5 text-xs"
               />
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] leading-tight text-slate-400">
+                <span className="text-[10px] leading-tight text-slate-400 dark:text-muted-foreground">
                   选了模型 → 优先于角色分工；留空 → 跟随 chat 角色
                 </span>
                 <Button
@@ -774,14 +774,14 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             {sessionMenuOpen && (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setSessionMenuOpen(false)} />
-                <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+                <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-lg">
                   {/* 头部：历史会话 + 新建会话 */}
-                  <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2.5">
-                    <span className="text-xs font-semibold tracking-wide text-slate-700">历史会话</span>
+                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-border px-3 py-2.5">
+                    <span className="text-xs font-semibold tracking-wide text-slate-700 dark:text-foreground">历史会话</span>
                     <button
                       type="button"
                       onClick={handleNewSession}
-                      className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-1 text-[11px] font-medium text-violet-600 transition-colors hover:bg-violet-100"
+                      className="inline-flex items-center gap-1 rounded-md bg-violet-50 dark:bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 dark:text-violet-400 transition-colors hover:bg-violet-100 dark:hover:bg-violet-500/10"
                     >
                       <Plus className="h-3 w-3" />
                       <span>新建会话</span>
@@ -791,13 +791,13 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                   {/* 按置顶与时间分组的会话列表 */}
                   <div className="max-h-80 overflow-y-auto py-1.5">
                     {groupedSessions.length === 0 ? (
-                      <div className="px-3 py-6 text-center text-xs text-slate-400">
+                      <div className="px-3 py-6 text-center text-xs text-slate-400 dark:text-muted-foreground">
                         暂无历史会话
                       </div>
                     ) : (
                       groupedSessions.map(group => (
                         <div key={group.label} className="mb-1.5 last:mb-0">
-                          <div className="flex items-center gap-1 px-3 pb-1 pt-1.5 text-[11px] font-medium text-slate-400">
+                          <div className="flex items-center gap-1 px-3 pb-1 pt-1.5 text-[11px] font-medium text-slate-400 dark:text-muted-foreground">
                             {group.isPinned && <Pin className="h-2.5 w-2.5 text-violet-500" />}
                             <span>{group.label}</span>
                           </div>
@@ -810,8 +810,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                                   key={s.id}
                                   className={`group flex items-center gap-1.5 rounded-lg px-2.5 py-2 transition-colors ${
                                     isActive
-                                      ? 'bg-violet-50 text-violet-700'
-                                      : 'text-slate-700 hover:bg-slate-100/80'
+                                      ? 'bg-violet-50 dark:bg-violet-500/10 text-violet-700 dark:text-violet-400'
+                                      : 'text-slate-700 dark:text-foreground hover:bg-slate-100/80 dark:hover:bg-accent/80'
                                   }`}
                                 >
                                   <button
@@ -822,7 +822,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                                   >
                                     <div
                                       className={`truncate text-xs ${
-                                        isActive ? 'font-medium text-violet-700' : 'text-slate-700'
+                                        isActive ? 'font-medium text-violet-700 dark:text-violet-400' : 'text-slate-700 dark:text-foreground'
                                       }`}
                                     >
                                       {displayTitle}
@@ -838,8 +838,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                                       title={s.pinned ? '取消置顶' : '置顶会话'}
                                       className={`rounded p-1 transition-all ${
                                         s.pinned
-                                          ? 'text-violet-600 opacity-100 hover:bg-violet-100'
-                                          : 'text-slate-400 opacity-0 hover:bg-slate-200/70 hover:text-slate-700 group-hover:opacity-100'
+                                          ? 'text-violet-600 dark:text-violet-400 opacity-100 hover:bg-violet-100 dark:hover:bg-violet-500/10'
+                                          : 'text-slate-400 dark:text-muted-foreground opacity-0 hover:bg-slate-200/70 dark:hover:bg-accent/70 hover:text-slate-700 dark:hover:text-foreground group-hover:opacity-100'
                                       }`}
                                     >
                                       <Pin className="h-3.5 w-3.5" />
@@ -851,7 +851,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                                         handleDeleteSession(s)
                                       }}
                                       title="删除会话"
-                                      className="rounded p-1 text-slate-400 opacity-0 transition-all hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                                      className="rounded p-1 text-slate-400 dark:text-muted-foreground opacity-0 transition-all hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 group-hover:opacity-100"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -904,14 +904,14 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
               {turnMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setTurnMenuOpen(false)} />
-                  <div className="absolute right-0 top-full z-20 mt-1 max-h-64 w-64 overflow-y-auto rounded-lg border border-neutral-200 bg-white shadow-lg">
+                  <div className="absolute right-0 top-full z-20 mt-1 max-h-64 w-64 overflow-y-auto rounded-lg border border-neutral-200 bg-white dark:bg-card shadow-lg">
                     {turns.map((t, idx) => (
                       <button
                         key={`${t.index}-${idx}`}
                         type="button"
                         onClick={() => jumpToTurn(idx)}
                         className={`flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-[11px] hover:bg-neutral-50 ${
-                          idx === activeTurn ? 'bg-violet-50/60 text-violet-700' : 'text-neutral-600'
+                          idx === activeTurn ? 'bg-violet-50/60 dark:bg-violet-500/10 text-violet-700 dark:text-violet-400' : 'text-neutral-600'
                         }`}
                       >
                         <span className="mt-px shrink-0 text-neutral-400">{idx + 1}.</span>
@@ -1010,8 +1010,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                               title="把这一轮问答提炼成词条写入课程 Wiki（不会自动执行）"
                               className={
                                 msg.savedAt
-                                  ? 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-600'
-                                  : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 disabled:opacity-50'
+                                  ? 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400'
+                                  : 'rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-violet-600 dark:hover:text-violet-400 disabled:opacity-50'
                               }
                             >
                               {msg.savedAt ? (
@@ -1041,7 +1041,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
               {loading && (
                 <div className="flex gap-2 justify-start">
                   <AiAvatar />
-                  <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 shadow-2xs">
+                  <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white dark:bg-card px-3 py-2 text-sm text-neutral-500 shadow-2xs">
                     <span className="inline-flex items-center gap-2">
                       <TypingDots />
                       <span>正在检索知识库…</span>
@@ -1060,11 +1060,11 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
               <div
                 onMouseEnter={openToc}
                 onMouseLeave={scheduleCloseToc}
-                className="absolute right-12 top-1/2 z-30 w-64 -translate-y-1/2 overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-lg backdrop-blur-md transition-opacity duration-150"
+                className="absolute right-12 top-1/2 z-30 w-64 -translate-y-1/2 overflow-hidden rounded-xl border border-slate-200/90 dark:border-border bg-white/95 dark:bg-card/95 shadow-lg backdrop-blur-md transition-opacity duration-150"
               >
-                <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
-                  <span className="text-xs font-semibold text-slate-700">对话目录</span>
-                  <span className="text-[10px] text-slate-400">{turns.length} 条提问</span>
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-border px-3 py-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-foreground">对话目录</span>
+                  <span className="text-[10px] text-slate-400 dark:text-muted-foreground">{turns.length} 条提问</span>
                 </div>
                 <div className="max-h-60 overflow-y-auto py-1">
                   {turns.map((t, idx) => {
@@ -1078,11 +1078,11 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                         onClick={() => jumpToTurn(idx)}
                         className={`flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs transition-colors ${
                           isCurrent
-                            ? 'bg-violet-50 font-medium text-violet-700'
-                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            ? 'bg-violet-50 dark:bg-violet-500/10 font-medium text-violet-700 dark:text-violet-400'
+                            : 'text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-900 dark:hover:text-foreground'
                         }`}
                       >
-                        <span className="shrink-0 text-[11px] text-slate-400">{idx + 1}.</span>
+                        <span className="shrink-0 text-[11px] text-slate-400 dark:text-muted-foreground">{idx + 1}.</span>
                         <span className="truncate">{cleanQ}</span>
                       </button>
                     )
@@ -1094,13 +1094,13 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             <div
               onMouseEnter={openToc}
               onMouseLeave={scheduleCloseToc}
-              className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border border-slate-200/90 bg-white/90 p-1 shadow-md backdrop-blur-sm"
+              className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border border-slate-200/90 dark:border-border bg-white/90 dark:bg-card/90 p-1 shadow-md backdrop-blur-sm"
             >
               <button
                 type="button"
                 onClick={scrollToTop}
                 title="回到顶部"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
               >
                 <ChevronsUp className="h-3.5 w-3.5" />
               </button>
@@ -1109,7 +1109,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                 onClick={() => jumpToTurn(Math.max(0, activeTurn - 1))}
                 disabled={activeTurn <= 0}
                 title="上一条提问"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground disabled:opacity-30"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
               </button>
@@ -1119,8 +1119,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                 title="对话目录"
                 className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                   tocOpen
-                    ? 'bg-violet-50 text-violet-600'
-                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    ? 'bg-violet-50 dark:bg-violet-500/10 text-violet-600 dark:text-violet-400'
+                    : 'text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground'
                 }`}
               >
                 <List className="h-3.5 w-3.5" />
@@ -1130,7 +1130,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                 onClick={() => jumpToTurn(Math.min(turns.length - 1, activeTurn + 1))}
                 disabled={activeTurn >= turns.length - 1}
                 title="下一条提问"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground disabled:opacity-30"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -1138,7 +1138,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                 type="button"
                 onClick={scrollToBottom}
                 title="滚动到底部"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
               >
                 <ChevronsDown className="h-3.5 w-3.5" />
               </button>
