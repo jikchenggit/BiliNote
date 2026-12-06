@@ -257,6 +257,10 @@ def test_restart_endpoint_saves_breakpoints(note_dir, monkeypatch):
     monkeypatch.setattr(backup_router, "_restart_in_progress", False)
     # 固定托管模式：否则测试结果取决于跑 pytest 的宿主环境（Windows 下 argv 无法还原会走 400 分支）
     monkeypatch.setattr(backup_router, "_detect_restart_mode", lambda: "supervisor")
+    # 必须 mock：Linux 服务器上真实执行会扫描 /proc 杀掉生产 vite 并拉起孤儿替身
+    monkeypatch.setattr(
+        backup_router, "_restart_frontend_dev", lambda: {"status": "not_detected", "message": "test隔离"}
+    )
     monkeypatch.setattr(wiki_ext, "mark_interrupted_wiki_jobs_on_shutdown", lambda: 0)
 
     note_router._save_video_task_meta("t9", dict(_META))
