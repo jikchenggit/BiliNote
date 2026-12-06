@@ -1,5 +1,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect, type ReactNode } from 'react'
 import { Sender } from '@ant-design/x'
+import { ConfigProvider, theme as antdTheme } from 'antd'
+import { useTheme } from 'next-themes'
 import { Button } from '@/components/ui/button'
 import {
   Trash2,
@@ -209,6 +211,7 @@ function IconButton({
 }
 
 export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeChange }: ChatPanelProps) {
+  const { resolvedTheme } = useTheme()
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [savingIndex, setSavingIndex] = useState(-1)
@@ -1147,15 +1150,17 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         )}
       </div>
 
-      {/* 输入区域 */}
+      {/* 输入区域：antd Sender 随主题切换算法（cssinjs 仅切换时重算） */}
       <div className="border-t px-3 py-2">
-        <Sender
-          value={input}
-          onChange={setInput}
-          onSubmit={handleSend}
-          loading={loading}
-          placeholder="基于 LLM Wiki 与当前笔记提问..."
-        />
+        <ConfigProvider theme={{ algorithm: resolvedTheme === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm }}>
+          <Sender
+            value={input}
+            onChange={setInput}
+            onSubmit={handleSend}
+            loading={loading}
+            placeholder="基于 LLM Wiki 与当前笔记提问..."
+          />
+        </ConfigProvider>
       </div>
     </div>
   )

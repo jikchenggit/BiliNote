@@ -738,8 +738,8 @@ export default function MarkmapEditor({
     <div
       className="relative flex h-full flex-col"
       style={{
-        backgroundColor: '#f8fafc',
-        backgroundImage: 'radial-gradient(#cbd5e1 1px, transparent 1px)',
+        backgroundColor: 'var(--canvas-bg)',
+        backgroundImage: 'radial-gradient(var(--canvas-dot) 1px, transparent 1px)',
         backgroundSize: '20px 20px',
       }}
     >
@@ -756,7 +756,7 @@ export default function MarkmapEditor({
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
           font-size: 14px;
           line-height: 1.5;
-          color: #1e293b;
+          color: var(--mm-node-text);
         }
         .bilinote-markmap-svg g[data-depth="0"] foreignObject > div {
           background: linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%);
@@ -769,9 +769,9 @@ export default function MarkmapEditor({
           display: inline-block;
         }
         .bilinote-markmap-svg g[data-depth="1"] foreignObject > div {
-          background: #ffffff;
-          border: 1.5px solid #cbd5e1;
-          color: #0f172a;
+          background: var(--mm-node-bg);
+          border: 1.5px solid var(--mm-node-border);
+          color: var(--mm-strong-text);
           font-size: 14.5px;
           font-weight: 600;
           padding: 3px 10px;
@@ -780,15 +780,15 @@ export default function MarkmapEditor({
           display: inline-block;
         }
         .bilinote-markmap-svg code {
-          background: #e2e8f0;
-          color: #0f172a;
+          background: var(--mm-code-bg);
+          color: var(--mm-code-text);
           padding: 1px 5px;
           border-radius: 4px;
           font-size: 12.5px;
         }
         .bilinote-mm-active {
-          background: #dbeafe !important;
-          color: #1d4ed8 !important;
+          background: var(--mm-active-bg) !important;
+          color: var(--mm-active-text) !important;
           font-weight: 700 !important;
           border-radius: 6px;
           padding: 2px 8px !important;

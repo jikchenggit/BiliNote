@@ -86,20 +86,20 @@ interface BoardEdge {
   pdfId: string
 }
 
-// SVG 填充需要具体色值（Tailwind class 不作用于 SVG 属性）
+// SVG 填充用 CSS 变量（:root 取原 hex 保浅色不变，.dark 换暗色）；var() 在 presentation attribute 无效，须经 style prop
 const VIDEO_STATE_META: Record<VideoState, { label: string; fill: string; stroke: string; text: string }> = {
-  no_note: { label: '笔记未生成', fill: '#f8fafc', stroke: '#cbd5e1', text: '#64748b' },
-  note_ready: { label: '已生成未入库', fill: '#fffbeb', stroke: '#fcd34d', text: '#b45309' },
-  ingested: { label: '入库成功', fill: '#ecfdf5', stroke: '#6ee7b7', text: '#047857' },
-  ingest_failed: { label: '入库失败', fill: '#fef2f2', stroke: '#f87171', text: '#b91c1c' },
-  video_replaced: { label: '视频已替换', fill: '#fff7ed', stroke: '#fdba74', text: '#c2410c' },
+  no_note: { label: '笔记未生成', fill: 'var(--board-neutral-fill)', stroke: 'var(--board-neutral-stroke)', text: 'var(--board-neutral-text)' },
+  note_ready: { label: '已生成未入库', fill: 'var(--board-warning-fill)', stroke: 'var(--board-warning-stroke)', text: 'var(--board-warning-text)' },
+  ingested: { label: '入库成功', fill: 'var(--board-success-fill)', stroke: 'var(--board-success-stroke)', text: 'var(--board-success-text)' },
+  ingest_failed: { label: '入库失败', fill: 'var(--board-danger-fill)', stroke: 'var(--board-danger-stroke)', text: 'var(--board-danger-text)' },
+  video_replaced: { label: '视频已替换', fill: 'var(--board-replaced-fill)', stroke: 'var(--board-replaced-stroke)', text: 'var(--board-replaced-text)' },
 }
 
 const PDF_STATE_META: Record<PdfState, { label: string; fill: string; stroke: string; text: string }> = {
-  not_ingested: { label: '未摄入', fill: '#f8fafc', stroke: '#cbd5e1', text: '#64748b' },
-  ingesting: { label: '摄入中', fill: '#f5f3ff', stroke: '#c4b5fd', text: '#6d28d9' },
-  ingested: { label: '已摄入', fill: '#ecfdf5', stroke: '#6ee7b7', text: '#047857' },
-  failed: { label: '摄入失败', fill: '#fef2f2', stroke: '#f87171', text: '#b91c1c' },
+  not_ingested: { label: '未摄入', fill: 'var(--board-neutral-fill)', stroke: 'var(--board-neutral-stroke)', text: 'var(--board-neutral-text)' },
+  ingesting: { label: '摄入中', fill: 'var(--board-violet-fill)', stroke: 'var(--board-violet-stroke)', text: 'var(--board-violet-text)' },
+  ingested: { label: '已摄入', fill: 'var(--board-success-fill)', stroke: 'var(--board-success-stroke)', text: 'var(--board-success-text)' },
+  failed: { label: '摄入失败', fill: 'var(--board-danger-fill)', stroke: 'var(--board-danger-stroke)', text: 'var(--board-danger-text)' },
 }
 
 const RUNNING_LEDGER_STAGES = new Set(['queued', 'parsing', 'compiling', 'analyzing', 'writing', 'organizing', 'paused'])
@@ -1126,10 +1126,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               <svg className="h-full w-full select-none" role="img" aria-label="视频与课件绑定关系图">
                 <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
                   {/* 列标题 */}
-                  <text x={COL_VIDEO_X + NODE_W / 2} y={30} textAnchor="middle" fontSize={13} fontWeight={600} fill="#475569">
+                  <text x={COL_VIDEO_X + NODE_W / 2} y={30} textAnchor="middle" fontSize={13} fontWeight={600} style={{ fill: 'var(--board-col-header)' }}>
                     视频（章节）
                   </text>
-                  <text x={COL_PDF_X + NODE_W / 2} y={30} textAnchor="middle" fontSize={13} fontWeight={600} fill="#475569">
+                  <text x={COL_PDF_X + NODE_W / 2} y={30} textAnchor="middle" fontSize={13} fontWeight={600} style={{ fill: 'var(--board-col-header)' }}>
                     课件（PDF）
                   </text>
 
@@ -1153,15 +1153,15 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                         <path
                           d={d}
                           fill="none"
-                          stroke={
-                            isSelectedEdge
-                              ? '#dc2626'
+                          style={{
+                            stroke: isSelectedEdge
+                              ? 'var(--board-edge-selected)'
                               : failed
-                                ? '#f87171'
+                                ? 'var(--board-danger-stroke)'
                                 : highlighted
-                                  ? '#7c3aed'
-                                  : '#c4b5fd'
-                          }
+                                  ? 'var(--board-select-stroke)'
+                                  : 'var(--board-violet-stroke)',
+                          }}
                           strokeWidth={isSelectedEdge ? 3 : highlighted ? 2.5 : 1.5}
                           opacity={
                             dimmedIds.has(e.videoId) || dimmedIds.has(e.pdfId)
@@ -1229,17 +1229,19 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                           width={NODE_W}
                           height={NODE_H}
                           rx={10}
-                          fill={meta.fill}
-                          stroke={dragTargetId === n.id || isSel ? '#7c3aed' : meta.stroke}
+                          style={{
+                            fill: meta.fill,
+                            stroke: dragTargetId === n.id || isSel ? 'var(--board-select-stroke)' : meta.stroke,
+                          }}
                           strokeWidth={dragTargetId === n.id || isSel ? 2.5 : isFailed ? 2 : 1.2}
                           strokeDasharray={dragTargetId === n.id ? '5 3' : undefined}
                         />
                         {/* 类型图标位（用简单图形区分视频/课件） */}
-                        <circle cx={16} cy={NODE_H / 2} r={5} fill={meta.stroke} />
-                        <text x={30} y={22} fontSize={11.5} fontWeight={600} fill="#1e293b">
+                        <circle cx={16} cy={NODE_H / 2} r={5} style={{ fill: meta.stroke }} />
+                        <text x={30} y={22} fontSize={11.5} fontWeight={600} style={{ fill: 'var(--board-node-title)' }}>
                           {truncateLabel(n.label)}
                         </text>
-                        <text x={30} y={40} fontSize={10} fill={meta.text}>
+                        <text x={30} y={40} fontSize={10} style={{ fill: meta.text }}>
                           {n.stateLabel}
                           {n.orphan ? ' · 孤立' : ''}
                         </text>
@@ -1300,7 +1302,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                         <path
                           d={`M ${sx} ${a.y + NODE_H / 2} L ${linkDrag.x} ${linkDrag.y}`}
                           fill="none"
-                          stroke="#7c3aed"
+                          style={{ stroke: 'var(--board-select-stroke)' }}
                           strokeWidth={2}
                           strokeDasharray="6 4"
                         />
