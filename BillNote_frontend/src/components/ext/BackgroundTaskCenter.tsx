@@ -73,25 +73,25 @@ const STATUS_FILTERS: { key: StatusFilter; label: string; idle: string; active: 
   {
     key: 'all',
     label: '全部状态',
-    idle: 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200',
+    idle: 'bg-slate-100 dark:bg-muted text-slate-700 dark:text-foreground ring-1 ring-slate-200 dark:ring-border hover:bg-slate-200 dark:hover:bg-accent',
     active: 'bg-slate-800 text-white',
   },
   {
     key: 'active',
     label: '进行中',
-    idle: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100',
+    idle: 'bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 ring-1 ring-blue-200 hover:bg-blue-100 dark:hover:bg-blue-500/10',
     active: 'bg-blue-600 text-white',
   },
   {
     key: 'done',
     label: '已完成',
-    idle: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100',
+    idle: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 ring-1 ring-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/10',
     active: 'bg-emerald-600 text-white',
   },
   {
     key: 'failed',
     label: '已失败',
-    idle: 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100',
+    idle: 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 ring-1 ring-red-200 hover:bg-red-100 dark:hover:bg-red-500/10',
     active: 'bg-red-600 text-white',
   },
 ]
@@ -104,10 +104,10 @@ const KIND_META: Record<
   { label: string; badgeClass: string; icon: React.ComponentType<{ className?: string }> }
 > = {
   video: { label: '视频笔记', badgeClass: 'bg-primary-light text-primary', icon: Video },
-  wiki: { label: '课件 Wiki', badgeClass: 'bg-emerald-50 text-emerald-700', icon: BookOpen },
-  kb: { label: '知识库', badgeClass: 'bg-amber-50 text-amber-700', icon: Database },
-  backup: { label: '备份还原', badgeClass: 'bg-indigo-50 text-indigo-700', icon: Archive },
-  system: { label: '系统任务', badgeClass: 'bg-slate-100 text-slate-700', icon: Settings2 },
+  wiki: { label: '课件 Wiki', badgeClass: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400', icon: BookOpen },
+  kb: { label: '知识库', badgeClass: 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400', icon: Database },
+  backup: { label: '备份还原', badgeClass: 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400', icon: Archive },
+  system: { label: '系统任务', badgeClass: 'bg-slate-100 dark:bg-muted text-slate-700 dark:text-foreground', icon: Settings2 },
 }
 
 const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; barColor: string }> =
@@ -119,27 +119,27 @@ const STATUS_META: Record<CenterTaskStatus, { label: string; className: string; 
     },
     queued: {
       label: '排队中',
-      className: 'bg-slate-100 text-slate-600',
+      className: 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-muted-foreground',
       barColor: 'bg-slate-400',
     },
     paused: {
       label: '已暂停',
-      className: 'bg-amber-50 text-amber-700',
+      className: 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400',
       barColor: 'bg-amber-500',
     },
     done: {
       label: '已完成',
-      className: 'bg-emerald-50 text-emerald-700',
+      className: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
       barColor: 'bg-emerald-500',
     },
     failed: {
       label: '失败',
-      className: 'bg-red-50 text-red-700',
+      className: 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400',
       barColor: 'bg-red-500',
     },
     cancelled: {
       label: '已取消',
-      className: 'bg-slate-100 text-slate-500',
+      className: 'bg-slate-100 dark:bg-muted text-slate-500 dark:text-muted-foreground',
       barColor: 'bg-slate-400',
     },
   }
@@ -849,18 +849,18 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             setOpen(true)
             fetchCenterTasks(true)
           }}
-          className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-900 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           title="任务中心（视频/课件Wiki/知识库/备份还原）"
         >
           <Activity
-            className={`h-[18px] w-[18px] ${badgeActiveCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
+            className={`h-[18px] w-[18px] ${badgeActiveCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500 dark:text-muted-foreground'}`}
           />
           {badgeActiveCount > 0 ? (
             <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-primary px-1 py-0 text-[9px] leading-4 font-semibold text-white">
               {badgeActiveCount > 99 ? '99+' : badgeActiveCount}
             </span>
           ) : mergedTasks.length > 0 ? (
-            <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-slate-200 px-1 py-0 text-[9px] leading-4 font-medium text-slate-700">
+            <span className="absolute -top-0.5 -right-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-slate-200 dark:bg-accent px-1 py-0 text-[9px] leading-4 font-medium text-slate-700 dark:text-foreground">
               {mergedTasks.length > 99 ? '99+' : mergedTasks.length}
             </span>
           ) : null}
@@ -872,12 +872,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             setOpen(true)
             fetchCenterTasks(true)
           }}
-          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           title="查看视频生成、课件入库与备份还原的实时后台进度"
         >
           <span className="flex items-center gap-2">
             <Activity
-              className={`h-4 w-4 ${badgeActiveCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500'}`}
+              className={`h-4 w-4 ${badgeActiveCount > 0 ? 'animate-pulse text-primary' : 'text-slate-500 dark:text-muted-foreground'}`}
             />
             <span>任务中心</span>
           </span>
@@ -886,7 +886,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
               {badgeActiveCount}
             </span>
           ) : mergedTasks.length > 0 ? (
-            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-slate-200 dark:bg-accent px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-muted-foreground">
               {mergedTasks.length}
             </span>
           ) : null}
@@ -897,12 +897,12 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
       {open && (
         <div className={`fixed inset-0 ${elevated ? 'z-[70]' : 'z-50'} flex justify-end bg-slate-900/25 backdrop-blur-[1px]`}>
           <div className="flex-1" onClick={closeCenter} />
-          <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-lg">
+          <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 dark:border-border bg-white dark:bg-card shadow-lg">
             {/* Header */}
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-border px-4 py-3">
               <div className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-primary" />
-                <h2 className="text-sm font-semibold text-slate-900">任务中心</h2>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-foreground">任务中心</h2>
                 {badgeActiveCount > 0 && (
                   <span className="rounded-full bg-primary-light px-2 py-0.5 text-[11px] font-medium text-primary">
                     {badgeActiveCount} 个运行中
@@ -916,7 +916,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     disabled={restarting}
                     onClick={handleRestartService}
                     title="保存任务断点并重启前后端服务"
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-border px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-muted-foreground transition-colors hover:border-amber-300 dark:hover:border-amber-500/30 hover:bg-amber-50 dark:hover:bg-amber-500/10 hover:text-amber-700 dark:hover:text-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                   >
                     <Power className="h-3 w-3" />
                     <span>{restarting ? '重启中' : '重启服务'}</span>
@@ -926,7 +926,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                   type="button"
                   onClick={() => fetchCenterTasks(true)}
                   title="刷新任务列表"
-                  className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
                 </button>
@@ -934,7 +934,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                   type="button"
                   onClick={closeCenter}
                   title="关闭"
-                  className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -942,7 +942,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             </div>
 
             {/* Filter tabs */}
-            <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-100 bg-slate-50/70 px-3 py-2">
+            <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-100 dark:border-border bg-slate-50/70 dark:bg-background/70 px-3 py-2">
               {FILTER_TABS.map(tab => {
                 const active = filter === tab.key
                 return (
@@ -953,7 +953,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       active
                         ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                        : 'bg-white dark:bg-card text-slate-600 dark:text-muted-foreground ring-1 ring-slate-200 dark:ring-border hover:bg-slate-100 dark:hover:bg-accent'
                     }`}
                   >
                     {tab.label}
@@ -963,7 +963,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
             </div>
 
             {/* 状态筛选：分类页签通用，按聚合行整体状态过滤 */}
-            <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-100 bg-white px-3 py-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-100 dark:border-border bg-white dark:bg-card px-3 py-1.5">
               {STATUS_FILTERS.map(sf => {
                 const active = statusFilter === sf.key
                 return (
@@ -983,13 +983,13 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
             {/* 当前页签汇总：仅总进度（状态计数见上方筛选 pill） */}
             {tabStats.total > 0 && (
-              <div className="shrink-0 border-b border-slate-100 bg-white px-3 py-2">
+              <div className="shrink-0 border-b border-slate-100 dark:border-border bg-white dark:bg-card px-3 py-2">
                 <div className="flex items-center justify-end text-[10px] font-medium">
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                  <span className="rounded-full bg-slate-100 dark:bg-muted px-2 py-0.5 font-semibold text-slate-700 dark:text-foreground">
                     总进度 {tabStats.pct}%
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-muted">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 transition-all duration-500"
                     style={{ width: `${tabStats.pct}%` }}
@@ -1000,10 +1000,10 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
             {/* 批量控制：多选 + 一键暂停/恢复，避免计费窗口内烧完模型额度 */}
             {isAdmin && (pausableTasks.length > 0 || failedTasks.length > 0 || finishedRows.length > 0) && (
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 dark:border-border bg-white dark:bg-card px-3 py-2">
                 {selectableIds.length > 0 && (
                   <>
-                    <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                    <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-muted-foreground">
                       <input
                         type="checkbox"
                         checked={allSelected}
@@ -1020,7 +1020,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                       disabled={bulkBusy}
                       onClick={() => handleBulk('pause')}
                       title="暂停当前分类全部未完成任务（或勾选任务），停止消耗模型额度"
-                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-400 transition-colors hover:bg-amber-100 dark:hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                     >
                       <Pause className="h-3 w-3" />
                       {selectedTargets.length ? `暂停勾选 (${selectedTargets.length})` : '一键暂停'}
@@ -1039,7 +1039,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedIds(new Set())}
-                        className="rounded-md px-1.5 py-1 text-[11px] text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                        className="rounded-md px-1.5 py-1 text-[11px] text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-700 dark:hover:text-foreground"
                       >
                         清除勾选
                       </button>
@@ -1056,7 +1056,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                       )
                     }
                     title="仅移除任务中心与批量队列记录，不会删除已生成的笔记与课件；清理后重启不再复活"
-                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-red-100 dark:hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
                   >
                     <Trash2 className="h-3 w-3" />
                     {selectedTerminalRows.length
@@ -1064,15 +1064,15 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                       : `清理已完成 (${finishedRows.length})`}
                   </button>
                 )}
-                <span className="ml-auto text-[10px] text-slate-400">暂停即停额度消耗，可随时恢复</span>
+                <span className="ml-auto text-[10px] text-slate-400 dark:text-muted-foreground">暂停即停额度消耗，可随时恢复</span>
               </div>
             )}
 
             {/* Task list */}
             <div className="flex-1 overflow-y-auto p-3">
               {visibleRows.length === 0 ? (
-                <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-xs text-slate-400">
-                  <Activity className="h-8 w-8 text-slate-300" />
+                <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-xs text-slate-400 dark:text-muted-foreground">
+                  <Activity className="h-8 w-8 text-slate-300 dark:text-muted-foreground" />
                   <p>{pipelineRows.length === 0 ? '当前分类下暂无后台任务' : '当前分类下暂无该状态任务'}</p>
                 </div>
               ) : (
@@ -1145,8 +1145,8 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         }}
                         className={`rounded-xl border p-3 shadow-xs transition-colors ${
                           row.status === 'failed'
-                            ? 'border-red-300 bg-red-50/40'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                            ? 'border-red-300 dark:border-red-500/30 bg-red-50/40 dark:bg-red-500/10'
+                            : 'border-slate-200 dark:border-border bg-white dark:bg-card hover:border-slate-300 dark:hover:border-border'
                         }${focusRowKey === row.key ? ' ring-2 ring-primary/60' : ''}`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1176,13 +1176,13 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 {kindMeta.label}
                               </span>
                               {row.course && (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                <span className="rounded bg-slate-100 dark:bg-muted px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-muted-foreground">
                                   {row.course}
                                 </span>
                               )}
                               <span
                                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  rowSkipped ? 'bg-slate-100 text-slate-600' : statusMeta.className
+                                  rowSkipped ? 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-muted-foreground' : statusMeta.className
                                 }`}
                               >
                                 {row.status === 'running' && (
@@ -1195,14 +1195,14 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                               </span>
                             </div>
                             <p
-                              className="truncate text-xs font-semibold text-slate-800"
+                              className="truncate text-xs font-semibold text-slate-800 dark:text-foreground"
                               title={row.title}
                             >
                               {row.title || row.key}
                             </p>
                           </div>
 
-                          <span className="shrink-0 font-mono text-xs font-semibold text-slate-700">
+                          <span className="shrink-0 font-mono text-xs font-semibold text-slate-700 dark:text-foreground">
                             {pct}%
                           </span>
                         </div>
@@ -1214,7 +1214,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                           aria-valuemax={100}
                           aria-valuenow={pct}
                           aria-label={stageText || statusMeta.label}
-                          className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100"
+                          className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-muted"
                         >
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${statusMeta.barColor} ${
@@ -1226,7 +1226,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
                         {/* 流水线当前段标注：步进器跟随活跃段切换，标明属于哪段避免误读 */}
                         {isPipeline && !rowFinished && (stepperSeg.kind === 'video' || stepperSeg.kind === 'wiki') && (
-                          <p className="mt-2 text-[10px] font-medium text-slate-400">
+                          <p className="mt-2 text-[10px] font-medium text-slate-400 dark:text-muted-foreground">
                             {stepperSeg.kind === 'video' ? '笔记生成阶段' : '笔记入库阶段'}
                           </p>
                         )}
@@ -1271,16 +1271,16 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 title={s.message || segStageLabel(s)}
                                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                                   s.status === 'failed'
-                                    ? 'bg-red-100 text-red-700'
+                                    ? 'bg-red-100 dark:bg-red-500/10 text-red-700 dark:text-red-400'
                                     : s.extra?.skipped
-                                      ? 'bg-slate-100 text-slate-600'
+                                      ? 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-muted-foreground'
                                       : s.status === 'done'
-                                        ? 'bg-emerald-50 text-emerald-700'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
                                         : s.status === 'running'
                                           ? 'bg-primary-light text-primary'
                                           : s.status === 'paused'
-                                            ? 'bg-amber-50 text-amber-700'
-                                            : 'bg-slate-100 text-slate-500'
+                                            ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                                            : 'bg-slate-100 dark:bg-muted text-slate-500 dark:text-muted-foreground'
                                 }${focusSegId === s.id ? ' ring-2 ring-primary/70' : ''}`}
                               >
                                 {i === 0 ? '笔记生成' : '笔记入库'} ·{' '}
@@ -1293,7 +1293,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
 
                         {/* 失败真因：直接展示后端持久化的 error/message，不猜测不吞掉 */}
                         {row.status === 'failed' && (
-                          <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] leading-4 text-red-700">
+                          <div className="mt-2 rounded-md border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-2 py-1.5 text-[11px] leading-4 text-red-700 dark:text-red-400">
                             <span className="font-semibold">{failedLabel}：</span>
                             <span className="whitespace-pre-wrap break-words">
                               {row.errorText || '后端未记录失败原因'}
@@ -1304,7 +1304,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                         {/* Message & Actions */}
                         <div className="mt-2 flex items-center justify-between gap-2">
                           <p
-                            className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
+                            className="min-w-0 flex-1 truncate text-[11px] text-slate-500 dark:text-muted-foreground"
                             title={messageText}
                           >
                             {row.status === 'failed' ? '' : messageText}
@@ -1319,7 +1319,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                                   activeSeg.status === 'paused'
                                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                    : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                    : 'border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10'
                                 }`}
                               >
                                 {activeSeg.status === 'paused' ? (
@@ -1341,7 +1341,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 type="button"
                                 onClick={() => handleCancelWiki(cancelSeg)}
                                 title="彻底取消该任务（不再写入 Wiki）"
-                                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-red-100 dark:hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
                                 <Ban className="h-3 w-3" />
                                 取消
@@ -1406,7 +1406,7 @@ export const BackgroundTaskCenterButton: React.FC<{ collapsed?: boolean }> = ({
                                 type="button"
                                 onClick={() => row.segments.forEach(s => handleDismiss(s.id))}
                                 title="清除此条记录（含流水线内各段任务）"
-                                className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                className="rounded-md p-1.5 text-slate-400 dark:text-muted-foreground transition-colors hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-700 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
                                 <Trash2 className="h-3 w-3" />
                               </button>

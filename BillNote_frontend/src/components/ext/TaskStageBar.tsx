@@ -97,19 +97,19 @@ const TaskStageBar: FC<TaskStageBarProps> = ({
       })}
       {/* 横切态徽标：排队/暂停/失败不在阶段链上，行内以徽标明示（文案走 badgeLabel/videoStageInfo） */}
       {!large && queued && (
-        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-slate-100 dark:bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-muted-foreground">
           <Clock className="h-2.5 w-2.5" />
           {crossLabel}
         </span>
       )}
       {!large && paused && (
-        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
           <Pause className="h-2.5 w-2.5" />
           {crossLabel}
         </span>
       )}
       {!large && failed && (
-        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
+        <span className="ml-1.5 inline-flex shrink-0 items-center gap-0.5 self-center rounded bg-red-50 dark:bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:text-red-400">
           <XCircle className="h-2.5 w-2.5" />
           {crossLabel}
         </span>

@@ -293,11 +293,11 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
           {isFullscreen && (
             showMiniMap ? (
               <div
-                className={`absolute top-4 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 shadow-lg transition-all ${
+                className={`absolute top-4 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-slate-300/80 dark:border-border shadow-lg transition-all ${
                   miniMapLarge ? 'h-[400px] w-[600px]' : 'h-[270px] w-[420px]'
-                } ${miniMapTranslucent ? 'bg-white/90 backdrop-blur-md' : 'bg-white'}`}
+                } ${miniMapTranslucent ? 'bg-white/90 dark:bg-card/90 backdrop-blur-md' : 'bg-white dark:bg-card'}`}
               >
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/95 px-2.5 py-1.5 text-xs text-slate-800">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 dark:border-border bg-slate-100/95 dark:bg-muted/95 px-2.5 py-1.5 text-xs text-slate-800 dark:text-foreground">
                   <div className="flex items-center gap-1.5 font-semibold text-primary">
                     <BrainCircuit className="h-3.5 w-3.5" />
                     <span>思维导图 · 实时跟随</span>
@@ -307,7 +307,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                       type="button"
                       onClick={() => setMiniMapTranslucent(v => !v)}
                       title="切换半透明 / 实体背景"
-                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-600 transition-colors hover:bg-slate-200/80"
+                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-600 dark:text-muted-foreground transition-colors hover:bg-slate-200/80 dark:hover:bg-accent/80"
                     >
                       {miniMapTranslucent ? '半透' : '实体'}
                     </button>
@@ -315,7 +315,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                       type="button"
                       onClick={() => setMiniMapLarge(v => !v)}
                       title={miniMapLarge ? '缩小导图小窗' : '放大导图小窗'}
-                      className="rounded p-1 text-slate-600 transition-colors hover:bg-slate-200/80"
+                      className="rounded p-1 text-slate-600 dark:text-muted-foreground transition-colors hover:bg-slate-200/80 dark:hover:bg-accent/80"
                     >
                       {miniMapLarge ? (
                         <Shrink className="h-3.5 w-3.5" />
@@ -327,7 +327,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                       type="button"
                       onClick={() => setShowMiniMap(false)}
                       title="收起导图小窗"
-                      className="rounded p-1 text-slate-600 transition-colors hover:bg-slate-200/80"
+                      className="rounded p-1 text-slate-600 dark:text-muted-foreground transition-colors hover:bg-slate-200/80 dark:hover:bg-accent/80"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
@@ -337,7 +337,7 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
                   {markdown ? (
                     <MarkmapEditor value={markdown} height="100%" compactOverlay />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                    <div className="flex h-full items-center justify-center text-xs text-slate-400 dark:text-muted-foreground">
                       当前章节暂无思维导图内容
                     </div>
                   )}
@@ -368,10 +368,10 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-slate-950 p-6 text-center text-sm text-slate-400">
-          <Video className="h-10 w-10 text-slate-600" />
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-slate-950 p-6 text-center text-sm text-slate-400 dark:text-muted-foreground">
+          <Video className="h-10 w-10 text-slate-600 dark:text-muted-foreground" />
           <p>当前任务为在线视频链接</p>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-muted-foreground">
             点击右上角「加载本地视频」选择本机 .mp4 即可全屏播放并启用暂停框选提问
           </p>
         </div>

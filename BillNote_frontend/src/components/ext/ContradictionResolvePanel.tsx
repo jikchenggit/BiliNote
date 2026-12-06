@@ -140,18 +140,18 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
   }
 
   return (
-    <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs">
-      <div className="mb-2 flex items-center gap-1.5 font-semibold text-amber-900">
+    <div className="mt-6 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/60 dark:bg-amber-500/10 p-3 text-xs">
+      <div className="mb-2 flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-300">
         <Gavel className="h-3.5 w-3.5" />
         <span>矛盾人工裁定（管理员）</span>
-        <span className="font-normal text-amber-700/70">
+        <span className="font-normal text-amber-700/70 dark:text-amber-400">
           对照涉及词条与来源课件原文后填写结论；裁定过的页面标 reviewed，后续摄入 LLM 只追加不覆盖
         </span>
       </div>
 
       {involvedLinks.length > 0 && (
         <div className="mb-2">
-          <div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+          <div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-muted-foreground">
             <Link2 className="h-3 w-3 text-violet-500" />
             涉及词条（点击跳转核对，铅笔图标可修正正文）
           </div>
@@ -162,12 +162,12 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
               return (
                 <span
                   key={target}
-                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-white px-2 py-0.5"
+                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 dark:border-violet-500/30 bg-white dark:bg-card px-2 py-0.5"
                 >
                   <button
                     type="button"
                     onClick={() => onOpenPage(target)}
-                    className="font-medium text-violet-700 hover:underline"
+                    className="font-medium text-violet-700 dark:text-violet-400 hover:underline"
                   >
                     [[{target}]]
                   </button>
@@ -176,7 +176,7 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
                       type="button"
                       onClick={() => loadEditDraft(target)}
                       title={hasDraft ? '展开/收起正文修正草稿' : '读取正文并修正（保存时标 reviewed）'}
-                      className={`rounded p-0.5 hover:bg-violet-100 ${hasDraft ? 'text-emerald-600' : 'text-slate-400'}`}
+                      className={`rounded p-0.5 hover:bg-violet-100 dark:hover:bg-violet-500/10 ${hasDraft ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-muted-foreground'}`}
                     >
                       {loadingEdit === target ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -197,7 +197,7 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
                         if (expandedEdit === target) setExpandedEdit(null)
                       }}
                       title="移除该词条的修正草稿"
-                      className="rounded p-0.5 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                      className="rounded p-0.5 text-slate-400 dark:text-muted-foreground hover:bg-rose-100 dark:hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -210,13 +210,13 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
       )}
 
       {expandedEdit && edits[expandedEdit] !== undefined && (
-        <div className="mb-2 rounded border border-violet-200 bg-white p-2">
-          <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-violet-700">
+        <div className="mb-2 rounded border border-violet-200 dark:border-violet-500/30 bg-white dark:bg-card p-2">
+          <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-violet-700 dark:text-violet-400">
             <span>修正正文：{expandedEdit}（保存后标 reviewed: true）</span>
             <button
               type="button"
               onClick={() => setExpandedEdit(null)}
-              className="text-slate-400 hover:text-slate-600"
+              className="text-slate-400 dark:text-muted-foreground hover:text-slate-600 dark:hover:text-muted-foreground"
             >
               收起
             </button>
@@ -225,7 +225,7 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
             value={edits[expandedEdit]}
             onChange={e => setEdits(prev => ({ ...prev, [expandedEdit]: e.target.value }))}
             rows={10}
-            className="w-full resize-y rounded border border-slate-200 p-2 font-mono text-[11px] leading-5 text-slate-800 outline-none focus:border-violet-400"
+            className="w-full resize-y rounded border border-slate-200 dark:border-border p-2 font-mono text-[11px] leading-5 text-slate-800 dark:text-foreground outline-none focus:border-violet-400"
           />
         </div>
       )}
@@ -235,7 +235,7 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
         onChange={e => setResolution(e.target.value)}
         rows={3}
         placeholder="填写裁定结论：哪方正确、依据哪份课件/章节，或说明两者语境不同并不冲突…"
-        className="mb-2 w-full resize-y rounded border border-amber-200 bg-white p-2 text-xs leading-5 text-slate-800 outline-none focus:border-amber-400"
+        className="mb-2 w-full resize-y rounded border border-amber-200 dark:border-amber-500/30 bg-white dark:bg-card p-2 text-xs leading-5 text-slate-800 dark:text-foreground outline-none focus:border-amber-400"
       />
 
       <div className="flex items-center gap-2">
@@ -243,7 +243,7 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
           type="button"
           onClick={() => submit('record')}
           disabled={submitting || !resolution.trim()}
-          className="flex items-center gap-1 rounded border border-violet-300 bg-violet-50 px-2.5 py-1 font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-40"
+          className="flex items-center gap-1 rounded border border-violet-300 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 px-2.5 py-1 font-medium text-violet-700 dark:text-violet-400 hover:bg-violet-100 dark:hover:bg-violet-500/10 disabled:opacity-40"
         >
           {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           记录裁定（留档）
@@ -253,11 +253,11 @@ export const ContradictionResolvePanel: React.FC<Props> = ({
           onClick={() => submit('resolve')}
           disabled={submitting || !resolution.trim()}
           title="删除矛盾页并清理全部引用，词条正文修正仍保留"
-          className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+          className="rounded border border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-2.5 py-1 font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/10 disabled:opacity-40"
         >
           裁定并消解（删页清引用）
         </button>
-        <span className="text-[11px] text-slate-400">
+        <span className="text-[11px] text-slate-400 dark:text-muted-foreground">
           {Object.keys(edits).length > 0
             ? `将同步修正 ${Object.keys(edits).length} 篇词条正文`
             : '留档后 Lint 仍会提示存在历史矛盾记录，属正常'}

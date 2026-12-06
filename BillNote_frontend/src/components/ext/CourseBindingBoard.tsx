@@ -844,18 +844,18 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
-      <div className="flex h-full max-h-[860px] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+      <div className="flex h-full max-h-[860px] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-xl">
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
-          <Activity className="h-4 w-4 text-violet-600" />
-          <h2 className="text-sm font-semibold text-slate-900">视频 ↔ 课件关联看板</h2>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 dark:border-border px-4 py-2.5">
+          <Activity className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-foreground">视频 ↔ 课件关联看板</h2>
           <select
             value={course}
             onChange={e => {
               setCourse(e.target.value)
               setSelectedId(null)
             }}
-            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-300"
+            className="rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2 py-1 text-xs text-slate-700 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-violet-300"
             title="切换课程查看绑定全貌"
           >
             {wikiScope === 'global' && <option value={ALL_COURSES}>全部课程</option>}
@@ -865,10 +865,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               </option>
             ))}
           </select>
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[11px] text-slate-500 dark:text-muted-foreground">
             {layout.videos.length} 节视频 · {layout.pdfs.length} 份课件 · {edges.length} 条绑定
-            {orphanCount > 0 && <span className="ml-1 text-amber-600">· {orphanCount} 个孤立</span>}
-            {failedCount > 0 && <span className="ml-1 text-red-600">· {failedCount} 个失败</span>}
+            {orphanCount > 0 && <span className="ml-1 text-amber-600 dark:text-amber-400">· {orphanCount} 个孤立</span>}
+            {failedCount > 0 && <span className="ml-1 text-red-600 dark:text-red-400">· {failedCount} 个失败</span>}
           </span>
           <div className="ml-auto flex items-center gap-1">
             {isAdmin && (
@@ -884,7 +884,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
                   editMode
                     ? 'bg-violet-600 text-white hover:bg-violet-700'
-                    : 'border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    : 'border border-slate-200 dark:border-border text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent'
                 }`}
               >
                 <Pencil className="h-3.5 w-3.5" />
@@ -902,7 +902,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 }
               }}
               title="清除当前课程的拖拽位置，恢复自动布局"
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
             >
               <RotateCcw className="h-4 w-4" />
             </button>
@@ -910,7 +910,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               type="button"
               onClick={() => zoomBy(1.25)}
               title="放大"
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
             >
               <ZoomIn className="h-4 w-4" />
             </button>
@@ -918,7 +918,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               type="button"
               onClick={() => zoomBy(0.8)}
               title="缩小"
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
             >
               <ZoomOut className="h-4 w-4" />
             </button>
@@ -926,7 +926,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               type="button"
               onClick={resetView}
               title="重置视图（自适应画布）"
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
             >
               <Maximize className="h-4 w-4" />
             </button>
@@ -934,7 +934,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               type="button"
               onClick={() => fetchAll(true)}
               title="刷新绑定与摄入状态"
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -942,7 +942,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               type="button"
               onClick={onClose}
               title="关闭看板"
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-md p-1.5 text-slate-500 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>
@@ -950,9 +950,9 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
         </div>
 
         {/* 搜索定位 + 状态过滤：未命中节点淡出，Enter/定位按钮居中首个命中 */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/60 px-4 py-1.5">
-          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1">
-            <Search className="h-3 w-3 text-slate-400" />
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-border bg-slate-50/60 dark:bg-background/60 px-4 py-1.5">
+          <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2 py-1">
+            <Search className="h-3 w-3 text-slate-400 dark:text-muted-foreground" />
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -960,13 +960,13 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 if (e.key === 'Enter') locateFirstMatch()
               }}
               placeholder="搜索节点，Enter 定位"
-              className="w-40 bg-transparent text-[11px] text-slate-700 outline-none placeholder:text-slate-400"
+              className="w-40 bg-transparent text-[11px] text-slate-700 dark:text-foreground outline-none placeholder:text-slate-400 dark:placeholder:text-muted-foreground"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-slate-400 dark:text-muted-foreground hover:text-slate-600 dark:hover:text-muted-foreground"
                 title="清除关键词"
               >
                 <X className="h-3 w-3" />
@@ -989,20 +989,20 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
                 statusFilter === k
                   ? 'border-violet-600 bg-violet-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  : 'border-slate-200 dark:border-border bg-white dark:bg-card text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent'
               }`}
             >
               {label} {count}
             </button>
           ))}
           {(query || statusFilter !== 'all') && (
-            <span className="text-[10px] text-slate-500">{matchCount} 命中</span>
+            <span className="text-[10px] text-slate-500 dark:text-muted-foreground">{matchCount} 命中</span>
           )}
           <button
             type="button"
             onClick={locateFirstMatch}
             title="居中并选中首个命中节点"
-            className="ml-auto rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+            className="ml-auto rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent"
           >
             定位
           </button>
@@ -1010,7 +1010,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
         {/* 编辑态视觉提示：与只读态明确区分 */}
         {editMode && isAdmin && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-violet-200 bg-violet-50 px-4 py-1.5 text-[11px] text-violet-700">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 px-4 py-1.5 text-[11px] text-violet-700 dark:text-violet-400">
             <Pencil className="h-3 w-3 shrink-0" />
             <span>
               编辑关联模式：节点可自由拖拽布局；从节点边缘连接点拖到对侧节点建立绑定；点击连线选中后可解除（Delete 快捷解绑 · Esc 取消）；详情面板支持勾选多选。
@@ -1023,7 +1023,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 setConfirmUnbind(false)
                 setLinkDrag(null)
               }}
-              className="ml-auto rounded border border-violet-300 bg-white px-2 py-0.5 font-medium hover:bg-violet-100"
+              className="ml-auto rounded border border-violet-300 dark:border-violet-500/30 bg-white dark:bg-card px-2 py-0.5 font-medium hover:bg-violet-100 dark:hover:bg-violet-500/10"
             >
               退出编辑
             </button>
@@ -1034,7 +1034,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
           {/* 画布 */}
           <div
             ref={containerRef}
-            className="relative min-w-0 flex-1 cursor-grab touch-none overflow-hidden bg-slate-50 active:cursor-grabbing"
+            className="relative min-w-0 flex-1 cursor-grab touch-none overflow-hidden bg-slate-50 dark:bg-background active:cursor-grabbing"
             onPointerDown={e => {
               // 确认条按钮等交互元素：不平移不捕获，否则 click 被指针捕获吞掉
               if ((e.target as Element).closest('button, input, select, a')) return
@@ -1117,8 +1117,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             }}
           >
             {nodes.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                <Activity className="h-8 w-8 text-slate-300" />
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-400 dark:text-muted-foreground">
+                <Activity className="h-8 w-8 text-slate-300 dark:text-muted-foreground" />
                 <p>当前课程还没有视频章节或课件</p>
                 <p>先在「课程与章节」上传视频 / 课件并生成课程</p>
               </div>
@@ -1312,10 +1312,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
             {/* 连线选中确认条：二次确认后才真正解绑 */}
             {selectedEdge && editMode && (
-              <div className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-violet-200 bg-white px-3 py-2 text-xs shadow-md">
-                <Link2 className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+              <div className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-violet-200 dark:border-violet-500/30 bg-white dark:bg-card px-3 py-2 text-xs shadow-md">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
                 <span
-                  className="max-w-[280px] truncate text-slate-700"
+                  className="max-w-[280px] truncate text-slate-700 dark:text-foreground"
                   title={`${selectedEdge.videoId} ↔ ${selectedEdge.pdfId}`}
                 >
                   {nodes.find(n => n.id === selectedEdge.videoId)?.label || selectedEdge.videoId}
@@ -1324,7 +1324,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 </span>
                 {confirmUnbind ? (
                   <>
-                    <span className="font-medium text-red-600">确认解除该条关联？</span>
+                    <span className="font-medium text-red-600 dark:text-red-400">确认解除该条关联？</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1340,7 +1340,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmUnbind(false)}
-                      className="rounded-md border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                      className="rounded-md border border-slate-200 dark:border-border px-2 py-1 text-[11px] text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent"
                     >
                       取消
                     </button>
@@ -1350,14 +1350,14 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmUnbind(true)}
-                      className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                      className="rounded-md border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/10"
                     >
                       解除绑定
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedEdge(null)}
-                      className="rounded-md border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                      className="rounded-md border border-slate-200 dark:border-border px-2 py-1 text-[11px] text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent"
                     >
                       取消
                     </button>
@@ -1365,7 +1365,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 )}
               </div>
             )}
-            <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/85 px-2 py-1 text-[10px] text-slate-400">
+            <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/85 dark:bg-card/85 px-2 py-1 text-[10px] text-slate-400 dark:text-muted-foreground">
               {editMode
                 ? '编辑态：拖节点自由布局 · 连接点拖到对侧节点建绑定 · 点击连线解除（Delete 快捷解绑 · Esc 取消） · 空白处拖拽平移'
                 : '拖节点自由布局 · 空白处拖拽平移 · 滚轮缩放 · 点击节点查看详情'}
@@ -1374,20 +1374,20 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
 
           {/* 详情面板 */}
           {selected && (
-            <div className="w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-3 text-xs">
+            <div className="w-72 shrink-0 overflow-y-auto border-l border-slate-200 dark:border-border bg-white dark:bg-card p-3 text-xs">
               <div className="mb-2 flex items-start justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-800">
+                <span className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-800 dark:text-foreground">
                   {selected.side === 'video' ? (
-                    <Video className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+                    <Video className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
                   ) : (
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   )}
                   <span className="break-all">{selected.label}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setSelectedId(null)}
-                  className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  className="shrink-0 rounded p-1 text-slate-400 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-700 dark:hover:text-foreground"
                   title="关闭详情"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1405,7 +1405,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                   {selected.stateLabel}
                 </span>
                 {selected.orphan && (
-                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                  <span className="rounded border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
                     孤立：{selected.side === 'video' ? '未绑定任何课件' : '未绑定任何视频'}
                   </span>
                 )}
@@ -1415,8 +1415,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                 <div
                   className={`mb-2 rounded-md border px-2 py-1.5 text-[11px] leading-4 ${
                     selected.state === 'ingest_failed' || selected.state === 'failed'
-                      ? 'border-red-200 bg-red-50 text-red-700'
-                      : 'border-violet-200 bg-violet-50 text-violet-700'
+                      ? 'border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400'
+                      : 'border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 text-violet-700 dark:text-violet-400'
                   }`}
                 >
                   {(selected.state === 'ingest_failed' || selected.state === 'failed') && (
@@ -1429,7 +1429,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               )}
 
               {selectedCleaned && (
-                <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-4 text-amber-800">
+                <div className="mb-2 rounded-md border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-2 py-1.5 text-[11px] leading-4 text-amber-800 dark:text-amber-400">
                   <span className="mb-0.5 flex items-center gap-1 font-semibold">
                     <AlertCircle className="h-3 w-3" /> 任务中心记录已被清理
                   </span>
@@ -1447,10 +1447,10 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               )}
 
               <div className="mb-2">
-                <p className="mb-1 font-medium text-slate-500">
+                <p className="mb-1 font-medium text-slate-500 dark:text-muted-foreground">
                   {selected.side === 'video' ? '绑定的课件' : '绑定的视频'}（{selected.links.length}）
                   {editMode && isAdmin && (
-                    <span className="ml-1 font-normal text-violet-600">· 勾选即改绑</span>
+                    <span className="ml-1 font-normal text-violet-600 dark:text-violet-400">· 勾选即改绑</span>
                   )}
                 </p>
                 {editMode && isAdmin ? (
@@ -1463,7 +1463,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       const pdfId = selected.side === 'video' ? other.id : selected.id
                       return (
                         <li key={other.id}>
-                          <label className="flex cursor-pointer items-center gap-1.5 rounded bg-slate-50 px-2 py-1 text-[11px] text-slate-600 hover:bg-violet-50">
+                          <label className="flex cursor-pointer items-center gap-1.5 rounded bg-slate-50 dark:bg-background px-2 py-1 text-[11px] text-slate-600 dark:text-muted-foreground hover:bg-violet-50 dark:hover:bg-violet-500/10">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -1480,7 +1480,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                             <span className="truncate" title={other.label}>
                               {other.label}
                             </span>
-                            <span className="ml-auto shrink-0 text-[10px] text-slate-400">
+                            <span className="ml-auto shrink-0 text-[10px] text-slate-400 dark:text-muted-foreground">
                               {other.stateLabel}
                             </span>
                           </label>
@@ -1488,13 +1488,13 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       )
                     })}
                     {(selected.side === 'video' ? layout.pdfs : layout.videos).length === 0 && (
-                      <li className="text-[11px] text-slate-400">
+                      <li className="text-[11px] text-slate-400 dark:text-muted-foreground">
                         当前课程暂无{selected.side === 'video' ? '课件' : '视频'}节点
                       </li>
                     )}
                   </ul>
                 ) : selected.links.length === 0 ? (
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-400 dark:text-muted-foreground">
                     暂无绑定，可在「课程与章节 → 配套 PDF」中补齐关联
                   </p>
                 ) : (
@@ -1506,7 +1506,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                           <button
                             type="button"
                             onClick={() => setSelectedId(id)}
-                            className="w-full truncate rounded bg-slate-50 px-2 py-1 text-left text-[11px] text-slate-600 hover:bg-violet-50 hover:text-violet-700"
+                            className="w-full truncate rounded bg-slate-50 dark:bg-background px-2 py-1 text-left text-[11px] text-slate-600 dark:text-muted-foreground hover:bg-violet-50 dark:hover:bg-violet-500/10 hover:text-violet-700 dark:hover:text-violet-400"
                             title={other?.label || id}
                           >
                             {other?.label || id}
@@ -1529,7 +1529,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                         ? '上传新视频：内容相同跳过，不同则替换并打待重生成标记'
                         : '上传新课件：内容相同跳过，不同则迁移全部绑定并重摄入'
                     }
-                    className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-1.5 text-[11px] font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 px-2 py-1.5 text-[11px] font-medium text-violet-700 dark:text-violet-400 hover:bg-violet-100 dark:hover:bg-violet-500/10 disabled:opacity-50"
                   >
                     <Upload className="h-3 w-3" />
                     {selected.side === 'video' ? '替换视频' : '替换课件'}
@@ -1584,7 +1584,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
                       new CustomEvent('bilinote-open-task-center', { detail }),
                     )
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent"
                 >
                   <Activity className="h-3 w-3" />
                   在任务中心查看 / 重试
@@ -1596,8 +1596,8 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
         </div>
 
         {/* 图例 */}
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200 bg-slate-50/70 px-4 py-2 text-[10px] text-slate-500">
-          <span className="font-medium text-slate-600">视频状态:</span>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200 dark:border-border bg-slate-50/70 dark:bg-background/70 px-4 py-2 text-[10px] text-slate-500 dark:text-muted-foreground">
+          <span className="font-medium text-slate-600 dark:text-muted-foreground">视频状态:</span>
           {(Object.keys(VIDEO_STATE_META) as VideoState[]).map(k => (
             <span key={k} className="inline-flex items-center gap-1">
               <span
@@ -1607,7 +1607,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
               {VIDEO_STATE_META[k].label}
             </span>
           ))}
-          <span className="ml-2 font-medium text-slate-600">课件状态:</span>
+          <span className="ml-2 font-medium text-slate-600 dark:text-muted-foreground">课件状态:</span>
           {(Object.keys(PDF_STATE_META) as PdfState[]).map(k => (
             <span key={k} className="inline-flex items-center gap-1">
               <span
@@ -1618,7 +1618,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
             </span>
           ))}
           <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-100" />
+            <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-300 dark:border-amber-500/30 bg-amber-100 dark:bg-amber-500/10" />
             孤立（无绑定）
           </span>
           <span className="ml-auto">绑定以课程 N:M 绑定表为准 · 状态以后端台账与任务中心为准 · 每 5 秒自动刷新</span>

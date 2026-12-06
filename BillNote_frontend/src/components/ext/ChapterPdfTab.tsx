@@ -222,13 +222,13 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
   if (boundFiles.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 bg-slate-50 p-6 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+      <div className="flex h-full flex-col items-center justify-center gap-4 bg-slate-50 dark:bg-background p-6 text-center">
+        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
           <FileText className="h-6 w-6" />
         </div>
         <div>
-          <p className="text-sm font-semibold text-slate-800">本章节尚未绑定配套课件</p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="text-sm font-semibold text-slate-800 dark:text-foreground">本章节尚未绑定配套课件</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-muted-foreground">
             上传本章节 PDF/PPTX 后可直接内嵌阅读（支持单节视频绑定多个课件，或单个课件关联多节视频）
           </p>
         </div>
@@ -252,8 +252,8 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
             </label>
 
             {rawFiles.length > 0 && (
-              <div className="w-full max-w-xs border-t border-slate-200 pt-4">
-                <p className="mb-1.5 text-xs text-slate-500">或直接关联已上传的课件：</p>
+              <div className="w-full max-w-xs border-t border-slate-200 dark:border-border pt-4">
+                <p className="mb-1.5 text-xs text-slate-500 dark:text-muted-foreground">或直接关联已上传的课件：</p>
                 <select
                   defaultValue=""
                   onChange={e => {
@@ -262,7 +262,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                     handleBindExisting(filename)
                     e.target.value = ''
                   }}
-                  className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                  className="w-full rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card px-2.5 py-1.5 text-xs text-slate-700 dark:text-foreground"
                 >
                   <option value="">选择已有课件...</option>
                   {rawFiles.map(name => (
@@ -275,7 +275,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
             )}
           </>
         ) : (
-          <p className="text-xs text-slate-400">请联系讲师/管理员上传本章节配套课件</p>
+          <p className="text-xs text-slate-400 dark:text-muted-foreground">请联系讲师/管理员上传本章节配套课件</p>
         )}
       </div>
     )
@@ -287,9 +287,9 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   const pdfEmbedUrl = `${fileUrl}#view=FitH&navpanes=0`
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-slate-100">
+    <div className="relative flex h-full flex-col overflow-hidden bg-slate-100 dark:bg-muted">
       {/* 多课件 Pill 标签栏（支持 1 视频 ↔ 多课件切换与解绑） */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-border bg-slate-50 dark:bg-background px-2.5 py-1.5 text-xs">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           {boundFiles.map(fn => {
             const isActive = fn === currentFile
@@ -299,7 +299,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                 className={`inline-flex max-w-[200px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                   isActive
                     ? 'border-blue-500 bg-blue-600 text-white shadow-xs'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50'
+                    : 'border-slate-200 dark:border-border bg-white dark:bg-card text-slate-700 dark:text-foreground hover:border-blue-300 dark:hover:border-blue-500/30 hover:bg-blue-50 dark:hover:bg-blue-500/10'
                 }`}
               >
                 <button
@@ -321,7 +321,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                     className={`shrink-0 rounded-full p-0.5 transition-colors ${
                       isActive
                         ? 'text-blue-100 hover:bg-blue-700 hover:text-white'
-                        : 'text-slate-400 hover:bg-red-50 hover:text-red-600'
+                        : 'text-slate-400 dark:text-muted-foreground hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400'
                     }`}
                   >
                     <X className="h-2.5 w-2.5" />
@@ -338,7 +338,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                 setShowMultiBindPopover(false)
                 setShowAddPopover(v => !v)
               }}
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-emerald-400 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-emerald-400 bg-emerald-50/70 dark:bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-500/10"
             >
               <Plus className="h-3 w-3" />
               <span>关联/上传更多课件</span>
@@ -348,8 +348,8 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
       </div>
 
       {/* 工具栏：适应宽度 / 新窗口 / 下载 / 批量关联到多节视频 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-3 py-1.5 text-xs">
-        <span className="min-w-0 flex-1 truncate font-medium text-slate-700" title={currentFile}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 dark:border-border bg-white dark:bg-card px-3 py-1.5 text-xs">
+        <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-foreground" title={currentFile}>
           {currentFile}
         </span>
         <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -360,8 +360,8 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
               title="将当前课件一键关联到多节视频章节"
               className={`flex items-center gap-1 rounded border px-2 py-0.5 transition-colors ${
                 showMultiBindPopover
-                  ? 'border-blue-500 bg-blue-50 text-blue-700'
-                  : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400'
+                  : 'border-slate-200 dark:border-border text-slate-700 dark:text-foreground hover:bg-slate-100 dark:hover:bg-accent'
               }`}
             >
               <Link2 className="h-3 w-3" />
@@ -373,7 +373,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
               type="button"
               onClick={() => setFitReloadKey(k => k + 1)}
               title="重新适应当前窗口宽度"
-              className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+              className="flex items-center gap-1 rounded border border-slate-200 dark:border-border px-2 py-0.5 text-slate-700 dark:text-foreground hover:bg-slate-100 dark:hover:bg-accent"
             >
               <MoveHorizontal className="h-3 w-3" />
               <span>适应宽度</span>
@@ -383,7 +383,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
             href={fileUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+            className="flex items-center gap-1 rounded border border-slate-200 dark:border-border px-2 py-0.5 text-slate-700 dark:text-foreground hover:bg-slate-100 dark:hover:bg-accent"
           >
             <ExternalLink className="h-3 w-3" />
             <span>新窗口</span>
@@ -391,7 +391,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
           <a
             href={fileUrl}
             download={currentFile}
-            className="flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+            className="flex items-center gap-1 rounded border border-slate-200 dark:border-border px-2 py-0.5 text-slate-700 dark:text-foreground hover:bg-slate-100 dark:hover:bg-accent"
           >
             <Download className="h-3 w-3" />
             <span>下载</span>
@@ -401,13 +401,13 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
       {/* 浮层 1：关联/上传更多课件 */}
       {showAddPopover && isAdmin && (
-        <div className="absolute top-20 left-3 z-30 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+        <div className="absolute top-20 left-3 z-30 w-72 rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3 shadow-lg">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-800">为当前章节添加课件</span>
+            <span className="text-xs font-semibold text-slate-800 dark:text-foreground">为当前章节添加课件</span>
             <button
               type="button"
               onClick={() => setShowAddPopover(false)}
-              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              className="rounded p-0.5 text-slate-400 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-700 dark:hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -428,17 +428,17 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
             />
           </label>
           {availableToAdd.length > 0 && (
-            <div className="mt-2.5 border-t border-slate-100 pt-2">
-              <p className="mb-1 text-[11px] text-slate-500">或从本课程已有课件中关联：</p>
+            <div className="mt-2.5 border-t border-slate-100 dark:border-border pt-2">
+              <p className="mb-1 text-[11px] text-slate-500 dark:text-muted-foreground">或从本课程已有课件中关联：</p>
               <div className="max-h-40 space-y-1 overflow-y-auto">
                 {availableToAdd.map(name => (
                   <button
                     key={name}
                     type="button"
                     onClick={() => handleBindExisting(name)}
-                    className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                    className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-slate-700 dark:text-foreground hover:bg-blue-50 dark:hover:bg-blue-500/10 hover:text-blue-700 dark:hover:text-blue-400"
                   >
-                    <FileText className="h-3 w-3 shrink-0 text-slate-400" />
+                    <FileText className="h-3 w-3 shrink-0 text-slate-400 dark:text-muted-foreground" />
                     <span className="truncate">{name}</span>
                   </button>
                 ))}
@@ -450,46 +450,46 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
 
       {/* 浮层 2：将当前课件批量关联到多节视频（1 课件 -> N 视频） */}
       {showMultiBindPopover && isAdmin && (
-        <div className="absolute top-20 right-3 z-30 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+        <div className="absolute top-20 right-3 z-30 w-80 rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3 shadow-lg">
           <div className="mb-2 flex items-center justify-between">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-800">批量关联到多节视频</p>
-              <p className="truncate text-[11px] text-slate-500" title={currentFile}>
+              <p className="text-xs font-semibold text-slate-800 dark:text-foreground">批量关联到多节视频</p>
+              <p className="truncate text-[11px] text-slate-500 dark:text-muted-foreground" title={currentFile}>
                 课件：{currentFile}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowMultiBindPopover(false)}
-              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              className="rounded p-0.5 text-slate-400 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-accent hover:text-slate-700 dark:hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
           <div className="mb-1.5 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500">
+            <span className="text-slate-500 dark:text-muted-foreground">
               已选 {selectedChapterIds.length}/{courseChapters.length} 节视频
             </span>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedChapterIds(courseChapters.map(c => c.id))}
-                className="text-blue-600 hover:underline"
+                className="text-blue-600 dark:text-blue-400 hover:underline"
               >
                 全选
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedChapterIds([])}
-                className="text-slate-500 hover:underline"
+                className="text-slate-500 dark:text-muted-foreground hover:underline"
               >
                 清空
               </button>
             </div>
           </div>
 
-          <div className="max-h-52 space-y-1 overflow-y-auto rounded-lg border border-slate-100 bg-slate-50/70 p-1.5">
+          <div className="max-h-52 space-y-1 overflow-y-auto rounded-lg border border-slate-100 dark:border-border bg-slate-50/70 dark:bg-background/70 p-1.5">
             {courseChapters.map(ch => {
               const checked = selectedChapterIds.includes(ch.id)
               const title = extractChapterName(ch) || `章节 ${ch.id.slice(0, 8)}`
@@ -497,20 +497,20 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
                 <label
                   key={ch.id}
                   className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors ${
-                    checked ? 'bg-blue-50 text-blue-800' : 'text-slate-700 hover:bg-white'
+                    checked ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-800 dark:text-blue-400' : 'text-slate-700 dark:text-foreground hover:bg-white dark:hover:bg-card'
                   }`}
                 >
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleChapterSelection(ch.id)}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    className="h-3.5 w-3.5 rounded border-slate-300 dark:border-border text-blue-600 dark:text-blue-400"
                   />
                   <span className="min-w-0 flex-1 truncate" title={title}>
                     {title}
                   </span>
                   {ch.id === taskId && (
-                    <span className="shrink-0 rounded bg-slate-200 px-1 py-0.5 text-[10px] text-slate-600">
+                    <span className="shrink-0 rounded bg-slate-200 dark:bg-accent px-1 py-0.5 text-[10px] text-slate-600 dark:text-muted-foreground">
                       当前
                     </span>
                   )}
@@ -523,7 +523,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
             <button
               type="button"
               onClick={() => setShowMultiBindPopover(false)}
-              className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+              className="rounded-md border border-slate-200 dark:border-border px-2.5 py-1 text-xs text-slate-600 dark:text-muted-foreground hover:bg-slate-50 dark:hover:bg-accent/60"
             >
               取消
             </button>
@@ -547,7 +547,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
           className="h-full w-full flex-1 border-0"
         />
       ) : (
-        <pre className="flex-1 overflow-auto whitespace-pre-wrap bg-white p-4 text-xs leading-6 text-slate-700">
+        <pre className="flex-1 overflow-auto whitespace-pre-wrap bg-white dark:bg-card p-4 text-xs leading-6 text-slate-700 dark:text-foreground">
           {textPreview || '正在加载课件内容...'}
         </pre>
       )}
