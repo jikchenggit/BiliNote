@@ -4,6 +4,12 @@
 export const APP_NAME = 'Knote'
 export const LEGACY_APP_NAME = 'BiliNote'
 
+// 仓库地址单源：本项目 fork 后的真实 remote（仓库目录名 BiliNote 为历史沿用）
+export const REPO_URL = 'https://github.com/jikchenggit/BiliNote'
+export const REPO_GIT_URL = REPO_URL + '.git'
+// 上游开源项目：仅用于关于页 MIT 致谢行，勿在其他 UI 使用
+export const UPSTREAM_REPO_URL = 'https://github.com/JefferyHcool/BiliNote'
+
 export const LS_PREFIX = 'knote-'
 export const LEGACY_LS_PREFIX = 'bilinote-'
 

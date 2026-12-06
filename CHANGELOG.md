@@ -11,6 +11,7 @@
 - **品牌全局改名 BiliNote → Knote**：UI 文案/标题/favicon、systemd 单元（knote-backend/knote-frontend）、运维脚本与文档同步；应用图标换 KingbaseES 官方红色 K 字形（官方 .ai 矢量提取）。
 - **数据层迁移（兼容期）**：SQLite 默认名 `knote.db`（启动期硬链接迁移自 `bili_note.db`，回滚零丢失）；localStorage 新键 `knote-*`（双写兼容旧键）；环境变量 `KNOTE_*` 优先回退 `BILINOTE_*`；备份包新前缀 `knote_backup_*`/`knote_kb_*`（list/delete/下载/还原兼容旧前缀）。**下一版本清理兼容层**（LS 双写、env 回退、旧 DB 目录项、旧单元文件）。
 - 新部署默认管理员邮箱 `admin@knote.local`（存量账号不变）。
+- **关于页本地化**（前端）：上游链接按用户要求替换为本项目 `jikchenggit/BiliNote`（brand.ts 新增 REPO_URL 单源）；删除上游体验站/桌面版下载按钮、裂图截图段与上游作者社区二维码段；简介/功能卡改为本项目实态；快速开始修正 clone 地址/目录名/端口 3015；License 段保留一行上游 MIT 致谢（src 内唯一保留的上游链接，grep 闸放行项）；同步 BackendInitDialog issues 与 Onboarding 扩展链接。
 
 ### Added
 

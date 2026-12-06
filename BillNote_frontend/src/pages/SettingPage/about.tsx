@@ -5,31 +5,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Github,
   Star,
-  ExternalLink,
-  Download,
   Sparkles,
   Wrench,
-  Image as ImageIcon,
   Rocket,
   ScrollText,
-  MessageCircle,
 } from 'lucide-react'
 import { ScrollArea } from '@/components/ui/scroll-area.tsx'
 import logo from '@/assets/icon.svg'
-
-// 二维码统一走 GitHub 在线地址：后续在仓库替换图片后，已打包的 App 会自动更新，无需重新发版
-const GITHUB_DOC_RAW = 'https://raw.githubusercontent.com/JefferyHcool/BiliNote/master/doc'
-const wechatQr = `${GITHUB_DOC_RAW}/wechat-gzh.png`
-const remoteInstallQr = `${GITHUB_DOC_RAW}/remote-install-wechat.png`
+import { APP_NAME, REPO_URL, REPO_GIT_URL, UPSTREAM_REPO_URL } from '@/config/brand'
 
 export default function AboutPage() {
   const appVersion = __APP_VERSION__
-  const images = [
-    'https://common-1304618721.cos.ap-chengdu.myqcloud.com/20250504102850.png',
-    'https://common-1304618721.cos.ap-chengdu.myqcloud.com/20250504103028.png',
-    'https://common-1304618721.cos.ap-chengdu.myqcloud.com/20250504103304.png',
-    'https://common-1304618721.cos.ap-chengdu.myqcloud.com/20250504103625.png',
-  ]
   return (
     <ScrollArea className={'h-full overflow-y-auto bg-white'}>
       <div className="container mx-auto px-4 py-12">
@@ -38,15 +24,15 @@ export default function AboutPage() {
           <div className="mb-4 flex items-center gap-4">
             <img
               src={logo}
-              alt="Knote Logo"
+              alt={`${APP_NAME} Logo`}
               width={50}
               height={50}
               className="rounded-lg"
             />
-            <h1 className="text-3xl font-bold tracking-tight">Knote v{appVersion}</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{APP_NAME} v{appVersion}</h1>
           </div>
           <p className="text-muted-foreground mb-6 text-base">
-            AI 视频笔记生成工具 让 AI 为你的视频做笔记
+            开源 AI 视频笔记与课程知识库学习平台
           </p>
 
           <div className="mb-8 flex flex-wrap justify-center gap-2">
@@ -59,21 +45,9 @@ export default function AboutPage() {
 
           <div className="flex flex-wrap justify-center gap-4">
             <Button asChild>
-              <a href="https://www.bilinote.app" target="_blank">
-                <ExternalLink className="mr-2 h-4 w-4" />
-                体验 Knote
-              </a>
-            </Button>
-            <Button variant="outline" asChild>
-              <a href="https://github.com/JefferyHcool/BiliNote" target="_blank">
+              <a href={REPO_URL} target="_blank" rel="noreferrer">
                 <Github className="mr-2 h-4 w-4" />
                 GitHub 仓库
-              </a>
-            </Button>
-            <Button variant="outline" asChild>
-              <a href="https://github.com/JefferyHcool/BiliNote/releases" target="_blank">
-                <Download className="mr-2 h-4 w-4" />
-                下载桌面版
               </a>
             </Button>
           </div>
@@ -87,9 +61,9 @@ export default function AboutPage() {
           </h2>
           <div className="mx-auto max-w-3xl text-center">
             <p className="text-lg">
-              Knote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、YouTube、抖音等视频链接，
-              自动提取内容并生成结构清晰、重点明确的 Markdown
-              格式笔记。支持插入截图、原片跳转等功能。
+              {APP_NAME} 是一个开源的 AI 视频笔记与课程知识库学习平台：通过哔哩哔哩、YouTube、抖音等视频链接
+              自动生成结构化 Markdown 笔记，并围绕课程组织学习进度、Obsidian 风格自演进 LLM Wiki 知识库、
+              课程绑定看板与后台任务中心，支持管理员/学员多用户协作。基于上游开源项目 BiliNote 独立演进。
             </p>
           </div>
         </section>
@@ -102,15 +76,15 @@ export default function AboutPage() {
           </h2>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {[
-              { title: '多平台支持', desc: '支持 Bilibili、YouTube、本地视频、抖音等多个平台' },
-              { title: '笔记格式选择', desc: '支持返回多种笔记格式，满足不同需求' },
-              { title: '笔记风格选择', desc: '支持多种笔记风格，个性化定制' },
-              { title: '多模态视频理解', desc: '结合视觉和音频内容，全面理解视频' },
-              { title: '自定义 GPT 配置', desc: '支持自行配置 GPT 大模型' },
-              { title: '本地音频转写', desc: '支持 Fast-Whisper 等本地模型音频转写' },
-              { title: '结构化笔记', desc: '自动生成结构化 Markdown 笔记' },
-              { title: '智能截图', desc: '可选插入自动截取的关键画面' },
-              { title: '内容跳转', desc: '支持关联原视频的内容跳转链接' },
+              { title: '多平台视频笔记', desc: '支持 Bilibili、YouTube、抖音、本地视频，自动生成结构化 Markdown 笔记' },
+              { title: '课程学习平台', desc: '多课程编排、章节绑定视频与课件、学习进度跟踪' },
+              { title: 'Wiki 知识库', desc: 'Obsidian 风格自演进 LLM Wiki：课件摄入、词条搜索、双向链接' },
+              { title: '课程绑定看板', desc: '拖拽绑定课件与视频节点，可视化整理课程资料' },
+              { title: '任务中心', desc: '视频转写与 Wiki 摄入后台队列，实时进度、断点恢复' },
+              { title: '多用户与权限', desc: '管理员/学员双角色，批量注册、自定义用户名与头像' },
+              { title: '思维导图', desc: '笔记一键生成思维导图，支持层级细节调节' },
+              { title: '智能截图与跳转', desc: '自动截取关键画面插入笔记，支持原片时间点跳转' },
+              { title: '本地转写与自定义模型', desc: 'Fast-Whisper 等本地音频转写，自由配置模型供应商' },
             ].map((feature, index) => (
               <Card key={index} className="h-full">
                 <CardContent className="pt-2">
@@ -118,27 +92,6 @@ export default function AboutPage() {
                   <p className="text-muted-foreground text-sm">{feature.desc}</p>
                 </CardContent>
               </Card>
-            ))}
-          </div>
-        </section>
-
-        {/* Screenshots Section */}
-        <section className="mb-16">
-          <h2 className="mb-8 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
-            <ImageIcon className="h-5 w-5 text-primary" />
-            截图预览
-          </h2>
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            {images.map(num => (
-              <div key={num} className="overflow-hidden rounded-lg border shadow-sm">
-                <img
-                  src={num}
-                  alt={`Knote Screenshot ${num}`}
-                  width={600}
-                  height={400}
-                  className="w-full object-cover transition-transform duration-200 ease-out hover:scale-[1.02]"
-                />
-              </div>
             ))}
           </div>
         </section>
@@ -158,12 +111,15 @@ export default function AboutPage() {
               <div>
                 <h3 className="mb-3 text-xl font-semibold">1. 克隆仓库</h3>
                 <div className="bg-muted rounded-md p-4 font-mono text-sm">
-                  git clone https://github.com/JefferyHcool/BiliNote.git
+                  git clone {REPO_GIT_URL}
                   <br />
-                  cd Knote
+                  cd BiliNote
                   <br />
                   mv .env.example .env
                 </div>
+                <p className="text-muted-foreground mt-2 text-sm">
+                  仓库目录名 BiliNote 为历史沿用，产品名为 {APP_NAME}
+                </p>
               </div>
               <div>
                 <h3 className="mb-3 text-xl font-semibold">2. 启动后端（FastAPI）</h3>
@@ -178,7 +134,7 @@ export default function AboutPage() {
               <div>
                 <h3 className="mb-3 text-xl font-semibold">3. 启动前端（Vite + React）</h3>
                 <div className="bg-muted rounded-md p-4 font-mono text-sm">
-                  cd Knote_frontend
+                  cd BillNote_frontend
                   <br />
                   pnpm install
                   <br />
@@ -186,16 +142,16 @@ export default function AboutPage() {
                 </div>
               </div>
               <p>
-                访问：<code className="bg-muted rounded px-2 py-1">http://localhost:5173</code>
+                访问：<code className="bg-muted rounded px-2 py-1">http://localhost:3015</code>
               </p>
             </TabsContent>
             <TabsContent value="docker" className="mt-6 space-y-6">
               <div>
                 <h3 className="mb-3 text-xl font-semibold">1. 克隆仓库</h3>
                 <div className="bg-muted rounded-md p-4 font-mono text-sm">
-                  git clone https://github.com/JefferyHcool/BiliNote.git
+                  git clone {REPO_GIT_URL}
                   <br />
-                  cd Knote
+                  cd BiliNote
                   <br />
                   mv .env.example .env
                 </div>
@@ -221,40 +177,6 @@ export default function AboutPage() {
           </Tabs>
         </section>
 
-        {/* Community Section */}
-        <section className="mb-16">
-          <h2 className="mb-8 flex items-center justify-center gap-2 text-center text-2xl font-semibold tracking-tight">
-            <MessageCircle className="h-5 w-5 text-primary" />
-            联系和加入社区
-          </h2>
-          <div className="mx-auto max-w-3xl">
-            <div className="flex flex-col items-center justify-center gap-10 md:flex-row md:items-start">
-              <div className="text-center">
-                <h3 className="mb-3 text-xl font-semibold">Knote 公众号</h3>
-                <div className="bg-muted mx-auto flex h-52 w-52 items-center justify-center rounded-md">
-                  <img src={wechatQr} alt="Knote 公众号" className="h-full w-full object-contain" />
-                </div>
-                <p className="text-muted-foreground mt-3 text-sm">扫描公众号，回复「交流群」获取二维码</p>
-              </div>
-              <div className="text-center">
-                <h3 className="mb-3 text-xl font-semibold">Knote AI笔记系统一对一搭建服务</h3>
-                <div className="bg-muted mx-auto flex h-52 w-52 items-center justify-center rounded-md">
-                  <img
-                    src={remoteInstallQr}
-                    alt="Knote AI笔记系统一对一搭建服务"
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-                <p className="text-muted-foreground mt-3 text-sm">
-                  专人一对一远程协助，从部署到上手全程陪跑
-                  <br />
-                  扫码加微信，备注「搭建服务」即可咨询
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
         {/* License Section */}
         <section className="mb-8 text-center">
           <h2 className="mb-4 flex items-center justify-center gap-2 text-2xl font-semibold tracking-tight">
@@ -262,6 +184,13 @@ export default function AboutPage() {
             License
           </h2>
           <p>MIT License</p>
+          <p className="text-muted-foreground mt-2 text-sm">
+            基于开源项目{' '}
+            <a className="underline" href={UPSTREAM_REPO_URL} target="_blank" rel="noreferrer">
+              BiliNote
+            </a>
+            （MIT License）二次开发，感谢上游作者与贡献者
+          </p>
         </section>
 
         {/* Footer */}

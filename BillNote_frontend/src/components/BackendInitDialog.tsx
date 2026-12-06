@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button'
 import { Loader2, AlertTriangle, RotateCcw, Clipboard, Check } from 'lucide-react'
 import { useBackendEvents } from '@/components/BackendHealth/useBackendEvents'
+import { REPO_URL } from '@/config/brand'
 
 // 失败态预览里最多展示几行 stderr。比这还多就请用户去 copyLogs() 拷出来。
 const STDERR_PREVIEW_LINES = 6
@@ -122,7 +123,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
             <p className="text-xs text-muted-foreground pt-2">
               仍然无法解决？复制日志去&nbsp;
               <a
-                href="https://github.com/JefferyHcool/BiliNote/issues"
+                href={`${REPO_URL}/issues`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-blue-600 underline"
