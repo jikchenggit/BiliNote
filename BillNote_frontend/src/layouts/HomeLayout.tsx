@@ -907,7 +907,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
         </div>
 
-        {/* 底部：任务中心（唯一任务入口，含原本地批量队列） + 用户菜单（消息中心/系统设置） + 退出 */}
+        {/* 底部：任务中心（唯一任务入口，含原本地批量队列） + 用户菜单（消息中心/系统设置/退出登录） */}
         <div className={`mt-2 flex flex-col gap-1 border-t border-border pt-2 ${navCollapsed ? 'w-full items-center px-0' : 'px-2.5'}`}>
           {/* 任务中心仅管理员可见：学员不渲染入口与面板（含其轮询/通知） */}
           {isAdmin && (
@@ -985,16 +985,21 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                   系统设置
                 </button>
               )}
+              {/* 退出登录并入用户菜单：与用户名集成，不再单独占一行 */}
+              <div className="my-1 border-t border-border" />
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen(false)
+                  logout()
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-red-600 transition-colors hover:bg-red-50"
+              >
+                <LogOut className="h-4 w-4" />
+                退出登录
+              </button>
             </div>
           )}
-          <button
-            type="button"
-            onClick={logout}
-            className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${navCollapsed ? 'justify-center' : ''}`}
-          >
-            <LogOut className="h-[18px] w-[18px] shrink-0" />
-            <span className={navCollapsed ? 'hidden' : ''}>退出登录</span>
-          </button>
         </div>
 
         {/* 右侧拖动条（展开态可拖动调宽） */}
