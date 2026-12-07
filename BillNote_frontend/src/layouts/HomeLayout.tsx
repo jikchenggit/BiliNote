@@ -45,7 +45,12 @@ import ProfileSettingsDialog from '@/components/avatar/ProfileSettingsDialog'
 import ThemeSegment from '@/components/ext/ThemeSegment'
 import { GlobalSearchModal } from '@/components/learning/GlobalSearchModal'
 import { LearningCenterPanel } from '@/components/learning/LearningCenterPanel'
-import { fetchFlashcards, type CrossModalSearchItem } from '@/services/learning'
+import {
+  fetchFlashcards,
+  sendPresenceHeartbeat,
+  sendPresenceOffline,
+  type CrossModalSearchItem,
+} from '@/services/learning'
 
 const COURSE_BADGE_STYLES = [
   'bg-blue-600 text-white shadow-blue-200',
@@ -197,6 +202,32 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const removeCourse = useCourseStore(state => state.removeCourse)
   const setActiveCourse = useCourseStore(state => state.setActiveCourse)
   const setCourseSortMode = useCourseStore(state => state.setCourseSortMode)
+
+  // 在线心跳上报：挂载及每 30 秒上报当前学习课程/章节，供管理员查看实时在线情况
+  useEffect(() => {
+    if (!user) return
+    const beat = () => {
+      if (document.hidden) return
+      const courseName = courses.find(c => c.id === activeCourseId)?.name || ''
+      const chapterTitle = currentTask?.audioMeta?.title || ''
+      const activity = learningOpen ? 'learning_center' : wikiPanelOpen ? 'wiki' : 'studying'
+      void sendPresenceHeartbeat({
+        course: courseName,
+        chapter: chapterTitle,
+        activity,
+      })
+    }
+    beat()
+    const timer = window.setInterval(beat, 30000)
+    const onVis = () => {
+      if (!document.hidden) beat()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [user, courses, activeCourseId, currentTask?.audioMeta?.title, learningOpen, wikiPanelOpen])
 
   const [creatingCourse, setCreatingCourse] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
@@ -1093,6 +1124,7 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 type="button"
                 onClick={() => {
                   setUserMenuOpen(false)
+                  void sendPresenceOffline()
                   logout()
                 }}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10"

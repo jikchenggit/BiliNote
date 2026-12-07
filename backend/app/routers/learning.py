@@ -25,6 +25,7 @@ from app.services.learning import (
     graph_service,
     import_service,
     podcast_service,
+    presence_service,
     quiz_service,
     roleplay_service,
     search_service,
@@ -127,6 +128,12 @@ class PodcastGenerateReq(BaseModel):
     note_context: str = ""
     provider_id: Optional[str] = None
     model_name: Optional[str] = None
+
+
+class PresenceHeartbeatReq(BaseModel):
+    course: str = ""
+    chapter: str = ""
+    activity: str = "active"
 
 
 @router.get("/search")
@@ -707,3 +714,30 @@ def delete_podcast(
         return {"deleted": True, "id": podcast_id}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+# ==================== 实时在线状态 ====================
+
+
+@router.post("/presence/heartbeat")
+def presence_heartbeat(
+    req: PresenceHeartbeatReq,
+    user: dict = Depends(require_login_dep),
+):
+    return presence_service.record_heartbeat(
+        user=user,
+        course=req.course,
+        chapter=req.chapter,
+        activity=req.activity,
+    )
+
+
+@router.post("/presence/offline")
+def presence_offline(user: dict = Depends(require_login_dep)):
+    presence_service.mark_offline(user_id=int(user["id"]))
+    return {"ok": True}
+
+
+@router.get("/presence/online")
+def list_online_users(_admin: dict = Depends(require_admin_dep)):
+    return presence_service.list_online_users()

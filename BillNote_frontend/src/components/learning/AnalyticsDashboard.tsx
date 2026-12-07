@@ -8,6 +8,8 @@ import {
   Bookmark,
   Users,
   BarChart3,
+  Radio,
+  RefreshCw,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -15,8 +17,10 @@ import { useAuthStore } from '@/store/authStore'
 import {
   fetchAdminAnalytics,
   fetchMyAnalytics,
+  fetchOnlineUsers,
   type AdminAnalyticsResponse,
   type MyAnalyticsResponse,
+  type OnlineUsersResponse,
 } from '@/services/learning'
 
 function heatColor(count: number): string {
@@ -31,6 +35,7 @@ export function AnalyticsDashboard() {
   const [scope, setScope] = useState<'me' | 'admin'>('me')
   const [myData, setMyData] = useState<MyAnalyticsResponse | null>(null)
   const [adminData, setAdminData] = useState<AdminAnalyticsResponse | null>(null)
+  const [onlineData, setOnlineData] = useState<OnlineUsersResponse | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -41,12 +46,24 @@ export function AnalyticsDashboard() {
         .catch(e => toast.error(e instanceof Error ? e.message : '加载学情统计失败'))
         .finally(() => setLoading(false))
     } else {
-      fetchAdminAnalytics()
-        .then(setAdminData)
+      Promise.all([fetchAdminAnalytics(), fetchOnlineUsers()])
+        .then(([adm, onl]) => {
+          setAdminData(adm)
+          setOnlineData(onl)
+        })
         .catch(e => toast.error(e instanceof Error ? e.message : '加载班组大盘失败'))
         .finally(() => setLoading(false))
     }
   }, [scope])
+
+  // 管理员大盘每 15 秒自动刷新在线学员状态
+  useEffect(() => {
+    if (!isAdmin || scope !== 'admin') return
+    const timer = window.setInterval(() => {
+      fetchOnlineUsers().then(setOnlineData).catch(() => {})
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [isAdmin, scope])
 
   return (
     <ScrollArea className="h-full [&>div>div]:!block">
@@ -227,6 +244,78 @@ export function AnalyticsDashboard() {
 
         {!loading && scope === 'admin' && adminData && (
           <>
+            {/* 实时在线学员监控面板 */}
+            {onlineData && (
+              <div className="rounded-xl border border-emerald-300/60 bg-emerald-50/30 p-4 dark:border-emerald-500/30 dark:bg-emerald-500/5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <Radio className="h-4 w-4 text-emerald-500 animate-pulse" />
+                    <span>实时在线学员</span>
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      当前在线 {onlineData.online_count} / {onlineData.total_users} 人
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fetchOnlineUsers()
+                        .then(d => {
+                          setOnlineData(d)
+                          toast.success('在线状态已刷新')
+                        })
+                        .catch(() => {})
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>刷新</span>
+                  </button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {onlineData.items.map(u => (
+                    <div
+                      key={u.user_id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                            u.online ? 'bg-emerald-500 ring-2 ring-emerald-500/30' : 'bg-slate-300 dark:bg-slate-600'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-medium text-foreground">{u.name}</span>
+                            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9px] text-muted-foreground">
+                              {u.role === 'admin' ? '管理员' : '学员'}
+                            </span>
+                          </div>
+                          <div className="truncate text-[10px] text-muted-foreground">
+                            {u.online
+                              ? u.chapter
+                                ? `正在学习：${u.course ? `${u.course} · ` : ''}${u.chapter}`
+                                : u.course
+                                  ? `正在浏览：${u.course}`
+                                  : '在线活跃'
+                              : u.last_seen_at
+                                ? `离线 · 上次活跃 ${new Date(u.last_seen_at).toLocaleTimeString()}`
+                                : '尚未上线'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 text-[10px] font-medium ${
+                          u.online ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
+                        }`}
+                      >
+                        {u.online ? '在线' : '离线'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
                 { label: '活跃学员 / 总人数', value: `${adminData.overview.active_learners} / ${adminData.overview.total_learners}` },

@@ -753,3 +753,42 @@ def test_phase5_podcast_lifecycle_and_audio_stream(learning_env, tmp_path, monke
     assert c.get(f"/api/learning/podcast/{pid2}", headers=h_b).status_code == 404
     assert c.delete(f"/api/learning/podcast/{pid2}", headers=h_b).status_code == 404
     assert c.delete(f"/api/learning/podcast/{pid2}", headers=h_a).status_code == 200
+
+
+def test_presence_heartbeat_and_admin_online_list(learning_env):
+    from app.services.learning import presence_service
+
+    presence_service.reset_presence()
+    c = learning_env.client
+    assert c.post("/api/learning/presence/heartbeat", json={}).status_code == 401
+    assert c.get("/api/learning/presence/online").status_code == 401
+
+    h_stu = _register_headers(c, "onl_stu@knote.local", "在线学员")
+    assert c.get("/api/learning/presence/online", headers=h_stu).status_code == 403
+
+    hb = c.post(
+        "/api/learning/presence/heartbeat",
+        json={"course": "KCSM", "chapter": "第1章", "activity": "studying"},
+        headers=h_stu,
+    )
+    assert hb.status_code == 200, hb.text
+
+    login_res = c.post(
+        "/api/auth/login",
+        json={"email": "admin@knote.local", "password": "adminpass123"},
+    )
+    h_admin = {"Authorization": f"Bearer {login_res.json()['token']}"}
+
+    res = c.get("/api/learning/presence/online", headers=h_admin)
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["online_count"] == 1
+    stu_row = next(it for it in data["items"] if it["email"] == "onl_stu@knote.local")
+    assert stu_row["online"] is True
+    assert stu_row["course"] == "KCSM"
+    assert stu_row["chapter"] == "第1章"
+
+    # 退出登录后立即离线
+    assert c.post("/api/learning/presence/offline", headers=h_stu).status_code == 200
+    data2 = c.get("/api/learning/presence/online", headers=h_admin).json()
+    assert data2["online_count"] == 0

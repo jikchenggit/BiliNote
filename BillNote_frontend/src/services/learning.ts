@@ -617,3 +617,55 @@ export function getPodcastAudioUrl(podcastId: number): string {
   const qs = token ? `?token=${encodeURIComponent(token)}` : ''
   return `${base}/api/learning/podcast/${podcastId}/audio${qs}`
 }
+
+// ==================== 实时在线状态 ====================
+
+export interface OnlineUserItem {
+  user_id: number
+  name: string
+  email: string
+  role: string
+  avatar: string
+  online: boolean
+  last_seen_at: string | null
+  idle_seconds: number | null
+  course: string
+  chapter: string
+  activity: string
+}
+
+export interface OnlineUsersResponse {
+  online_count: number
+  total_users: number
+  threshold_seconds: number
+  items: OnlineUserItem[]
+}
+
+export async function sendPresenceHeartbeat(payload: {
+  course?: string
+  chapter?: string
+  activity?: string
+}): Promise<void> {
+  try {
+    await apiFetch('/api/learning/presence/heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  } catch {
+    /* 心跳静默忽略 */
+  }
+}
+
+export async function sendPresenceOffline(): Promise<void> {
+  try {
+    await apiFetch('/api/learning/presence/offline', { method: 'POST' })
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function fetchOnlineUsers(): Promise<OnlineUsersResponse> {
+  const res = await apiFetch('/api/learning/presence/online')
+  return handleResponse(res, '获取学员在线状态失败')
+}
