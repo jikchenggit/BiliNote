@@ -1,4 +1,5 @@
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 from app.brand import env as brand_env
 import sys
@@ -19,8 +20,13 @@ formatter = logging.Formatter(
 console_handler = logging.StreamHandler(sys.stdout)
 console_handler.setFormatter(formatter)
 
-# 文件输出
-file_handler = logging.FileHandler(LOG_DIR / "app.log", encoding="utf-8")
+# 文件输出（按 10MB 轮转，保留 5 份历史日志，防止长期运行占满磁盘）
+file_handler = RotatingFileHandler(
+    LOG_DIR / "app.log",
+    maxBytes=10 * 1024 * 1024,
+    backupCount=5,
+    encoding="utf-8",
+)
 file_handler.setFormatter(formatter)
 
 # 获取日志器

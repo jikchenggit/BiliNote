@@ -1,6 +1,6 @@
+import uuid
 from typing import Optional
 from fastapi.encoders import jsonable_encoder
-from kombu import uuid
 
 from app.db.models.providers import Provider
 from app.db.provider_dao import (
@@ -84,7 +84,7 @@ class ProviderService:
             existing = get_provider_by_name(name)
             if existing is not None:
                 raise ValueError(f'供应商名称已存在: {name}')
-            id = uuid().lower()
+            id = str(uuid.uuid4()).lower()
             logo = 'custom'
             return insert_provider(id, name, api_key, base_url, logo, type_, enabled)
         except Exception as  e:

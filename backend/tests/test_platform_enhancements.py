@@ -1081,3 +1081,21 @@ def test_security_hardening_guards(isolated_env, monkeypatch):
         headers={"Authorization": "Bearer admin-tok"},
     )
     assert r_up.status_code == 400
+
+
+def test_atomic_json_weak_lock_and_rotating_logger(tmp_path):
+    import gc
+    from logging.handlers import RotatingFileHandler
+    from app.utils import atomic_json, logger as app_logger
+
+    # 1) 日志启用 RotatingFileHandler 防止无限膨胀
+    assert isinstance(app_logger.file_handler, RotatingFileHandler)
+    assert app_logger.file_handler.maxBytes == 10 * 1024 * 1024
+
+    # 2) atomic_json 锁在写完后可被 GC 回收
+    target = str(tmp_path / "weak_lock_test.json")
+    atomic_json.write_json_atomic(target, {"ok": True})
+    gc.collect()
+    import os
+    norm_key = os.path.normcase(os.path.abspath(target))
+    assert norm_key not in atomic_json._locks

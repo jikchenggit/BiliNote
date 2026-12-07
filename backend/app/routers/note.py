@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, validator, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 from dataclasses import asdict
 
 from app.db.video_task_dao import get_task_by_video, delete_task_by_task_id, delete_task_by_video
@@ -486,16 +486,7 @@ def _cleanup_task_files(task_id: str, video_id: str) -> None:
     for name in cache_names:
         _safe_unlink(os.path.join(NOTE_OUTPUT_DIR, name))
 
-    # 2. 向量索引（仅在 vector_db 目录已存在时清理，避免国内环境触发 ChromaDB 初始化）
-    vector_db_dir = os.getenv("VECTOR_DB_DIR", "vector_db")
-    if os.path.isdir(vector_db_dir):
-        try:
-            from app.services.vector_store import VectorStoreManager
-            VectorStoreManager().delete_index(task_id)
-        except Exception as e:
-            logger.warning(f"删除向量索引失败: {e}")
-
-    # 3. uploads 里的视频及衍生文件（mp3 / 封面）
+    # 2. uploads 里的视频及衍生文件（mp3 / 封面）
     from app.services.storage_config_manager import StorageConfigManager
     uploads_dir = os.getenv("UPLOADS_DIR") or StorageConfigManager().get_raw_config().get("uploads_dir") or UPLOAD_DIR
     stem = video_id or ""

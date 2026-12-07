@@ -20,7 +20,7 @@ from typing import Optional, List
 from fastapi import APIRouter, HTTPException, Header, Query, Depends
 from pydantic import BaseModel, Field
 
-from app.routers.wiki_ext import resolve_llm
+from app.services.wiki.llm_resolver import resolve_llm
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -626,11 +626,9 @@ def get_all_study_progress(_admin: dict = Depends(require_admin)):
 
 
 # ---------- 自助个人资料与头像（登录即可，不需要管理员） ----------
-import hashlib
 import re as _re
 
 from fastapi import UploadFile, File
-from pydantic import BaseModel, Field
 
 
 def ensure_avatar_column() -> None:

@@ -11,20 +11,15 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.services import client_state as client_state_service
+from app.utils.auth_deps import require_login_dep
 from app.utils.response import ResponseWrapper as R
 
 router = APIRouter(prefix="/api/client-state", tags=["Client-State"])
-
-
-def current_user_dep(authorization: Optional[str] = Header(default=None)) -> dict:
-    """登录校验（延迟导入 auth_comments，避免与 wiki_ext 形成循环依赖）。"""
-    from app.routers.auth_comments import get_current_user
-
-    return get_current_user(authorization)
+current_user_dep = require_login_dep
 
 
 class ClientStatePutReq(BaseModel):

@@ -15,23 +15,34 @@ import os
 import threading
 import time
 import uuid
+import weakref
 from typing import Any
 
+
+class _WeakLock:
+    """可弱引用的锁包装，随调用方离开作用域自动从 _locks 中回收。"""
+
+    __slots__ = ("lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+
+
 _locks_guard = threading.Lock()
-_locks: dict[str, threading.Lock] = {}
+_locks: weakref.WeakValueDictionary[str, _WeakLock] = weakref.WeakValueDictionary()
 
 _REPLACE_RETRIES = 5
 _REPLACE_RETRY_DELAY = 0.01
 
 
-def _lock_for(path: str) -> threading.Lock:
+def _lock_for(path: str) -> _WeakLock:
     key = os.path.normcase(os.path.abspath(path))
     with _locks_guard:
-        lock = _locks.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _locks[key] = lock
-        return lock
+        holder = _locks.get(key)
+        if holder is None:
+            holder = _WeakLock()
+            _locks[key] = holder
+        return holder
 
 
 def write_json_atomic(path: str, payload: Any) -> None:
@@ -44,7 +55,8 @@ def write_json_atomic(path: str, payload: Any) -> None:
     os.makedirs(directory, exist_ok=True)
     tmp = f"{path}.{uuid.uuid4().hex}.tmp"
 
-    with _lock_for(path):
+    lock_holder = _lock_for(path)
+    with lock_holder.lock:
         try:
             with open(tmp, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle, ensure_ascii=False, indent=2)

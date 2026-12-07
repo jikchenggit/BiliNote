@@ -318,6 +318,14 @@ export default function StorageSettings() {
   const [initConfirmInput, setInitConfirmInput] = useState('')
   const [restartingService, setRestartingService] = useState(false)
   const backupRestoreInputRef = useRef<HTMLInputElement | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
@@ -562,15 +570,18 @@ export default function StorageSettings() {
 
     const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
     for (let attempt = 0; attempt < 300; attempt++) {
+      if (!mountedRef.current) return
       await sleep(1000)
+      if (!mountedRef.current) return
       try {
         const res = await fetch(`${apiBase}/api/tasks/center`, {
           headers: useAuthStore.getState().getAuthHeaders(),
         })
+        if (!mountedRef.current) return
         if (!res.ok) continue
         const data = await res.json()
         const found = (data?.tasks || []).find((t: any) => t.id === jobId)
-        if (!found) continue
+        if (!found || !mountedRef.current) continue
 
         const st = found.status as TrackedJobState['status']
         setter({
