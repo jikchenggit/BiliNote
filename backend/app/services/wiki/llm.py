@@ -29,6 +29,18 @@ RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 MAX_RETRIES = 2
 RETRY_BASE_DELAY = 1.0
 
+_THINK_OPENERS = ("<think>", "<thinking>", "<reasoning>")
+
+
+def _tail_is_partial_opener(text: str) -> bool:
+    """尾部是否为思考开标签的部分前缀（流式时扣住不发，防碎片泄漏）。"""
+    low = text.lower()
+    for opener in _THINK_OPENERS:
+        for k in range(1, len(opener)):
+            if low.endswith(opener[:k]):
+                return True
+    return False
+
 
 class LlmError(RuntimeError):
     """LLM 调用失败（重试耗尽或不可重试的错误）。"""
@@ -183,6 +195,9 @@ class LlmGateway:
         self.max_retries = max_retries
         self.retry_delay = retry_delay
         self._sleep = sleep
+        # 记住端点不支持 response_format：首次降级后后续 JSON 调用直接走纯文本，
+        # 避免每次都白付一次完整调用的延迟
+        self._json_mode_unsupported = False
 
     # ── 底层调用 ────────────────────────────────────────────────────────────
     def _create(self, payload: dict[str, Any]) -> str:
@@ -232,7 +247,7 @@ class LlmGateway:
         }
         if max_tokens:
             payload["max_tokens"] = max_tokens
-        if json_mode:
+        if json_mode and not self._json_mode_unsupported:
             payload["response_format"] = {"type": "json_object"}
             try:
                 return strip_thinking(self._create(payload))
@@ -240,8 +255,90 @@ class LlmGateway:
                 # 端点不支持 response_format 时降级为纯文本 + 本地解析。
                 if "response_format" not in str(exc) and "json_object" not in str(exc):
                     raise
+                self._json_mode_unsupported = True
                 payload.pop("response_format", None)
         return strip_thinking(self._create(payload))
+
+    def chat_stream(
+        self,
+        messages: Sequence[dict[str, str] | LlmMessage],
+        *,
+        temperature: float = 0.2,
+        max_tokens: int | None = None,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> str:
+        """
+        流式对话：`on_delta` 收到剥离思考块后的增量正文，结束后返回完整正文。
+
+        重试只覆盖建连阶段；流中途断开直接抛 LlmError。
+        推理模型的 reasoning_content 不计入正文；内联思考块按增量剥离，
+        尾部 partial 开标签前缀扣住不发，避免 "<thi" 这类碎片泄漏进答案。
+        """
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [m.to_dict() if isinstance(m, LlmMessage) else m for m in messages],
+            "temperature": temperature,
+            "stream": True,
+        }
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+        last_error: Exception | None = None
+        stream: Any = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                stream = self.client.chat.completions.create(**payload)
+                break
+            except Exception as exc:  # noqa: BLE001 - 需要统一归类
+                last_error = exc
+                if is_retryable(exc) and attempt < self.max_retries:
+                    self._sleep(self.retry_delay * (2 ** attempt))
+                    continue
+                raise LlmError(f"调用大模型失败：{exc}") from exc
+        if stream is None:
+            raise LlmError(f"调用大模型失败：{last_error}")
+
+        accumulated = ""
+        emitted = ""
+        finish: str | None = None
+        reasoning_seen = False
+        try:
+            for chunk in stream:
+                choices = getattr(chunk, "choices", None)
+                if not choices:
+                    continue
+                choice = choices[0]
+                if getattr(choice, "finish_reason", None):
+                    finish = choice.finish_reason
+                delta = getattr(choice, "delta", None)
+                if delta is None:
+                    continue
+                if getattr(delta, "reasoning_content", None):
+                    reasoning_seen = True
+                piece = getattr(delta, "content", None)
+                if not piece:
+                    continue
+                accumulated += piece
+                if on_delta is None or _tail_is_partial_opener(accumulated):
+                    continue
+                cleaned = strip_thinking(accumulated)
+                if cleaned.startswith(emitted):
+                    new_text = cleaned[len(emitted):]
+                    if new_text:
+                        emitted = cleaned
+                        on_delta(new_text)
+        except Exception as exc:  # noqa: BLE001
+            raise LlmError(f"大模型流式响应中断：{exc}") from exc
+
+        final = strip_thinking(accumulated)
+        if not final:
+            # 与 _create 同口径：思考耗尽预算必须显式报错，不能静默返回空串
+            if finish == "length" and reasoning_seen:
+                raise LlmError(
+                    "推理模型思考耗尽输出预算（finish_reason=length），正文为空；"
+                    "请增大 max_tokens 或换用非推理模型"
+                )
+            raise LlmError("大模型返回空正文")
+        return final
 
     def json(
         self,

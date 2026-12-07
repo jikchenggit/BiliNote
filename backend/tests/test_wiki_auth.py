@@ -71,6 +71,7 @@ READ_PATHS = [
     ("/api/ext/wiki/raw/{filename}", "GET"),
     ("/api/ext/wiki/raw-text/{filename}", "GET"),
     ("/api/ext/wiki/query", "POST"),
+    ("/api/ext/wiki/query-stream", "POST"),
     ("/api/ext/wiki/lint/report", "GET"),
     ("/api/ext/wiki/graph", "GET"),
     ("/api/ext/wiki/schema", "GET"),

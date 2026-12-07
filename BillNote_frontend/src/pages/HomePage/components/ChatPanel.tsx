@@ -228,6 +228,11 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   const [draftPrompt, setDraftPrompt] = useState('')
   // 最近一次响应实际使用的模型（后端回传 model 字段）
   const [effectiveModel, setEffectiveModel] = useState('')
+  // 流式问答暂存态：增量正文 / 阶段提示（done 后才落库 chatStore，不改 store 结构）
+  const [streamText, setStreamText] = useState('')
+  const [stageText, setStageText] = useState('')
+  // 流式已边生成边展示完毕，落库后跳过打字机二次重放
+  const skipTypingRef = useRef(false)
   const tocCloseTimerRef = useRef<number | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
 
@@ -339,8 +344,10 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     prevCountRef.current = messages.length
     if (messages.length <= prev) return
     const last = messages.length - 1
-    if (messages[last]?.role === 'assistant') setTypingMessageId(messages[last].id)
-    else if (last - 1 >= 0 && messages[last - 1]?.role === 'assistant') {
+    if (messages[last]?.role === 'assistant') {
+      if (skipTypingRef.current) skipTypingRef.current = false
+      else setTypingMessageId(messages[last].id)
+    } else if (last - 1 >= 0 && messages[last - 1]?.role === 'assistant') {
       setTypingMessageId(messages[last - 1].id)
     }
   }, [messages])
@@ -443,7 +450,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
     const el = scrollRef.current
     if (!el || !stickToBottomRef.current) return
     el.scrollTop = el.scrollHeight
-  }, [messages.length, loading, typed.length])
+  }, [messages.length, loading, typed.length, streamText])
 
   // ── 发送 ─────────────────────────────────────────────────────────────────
   const handleSend = useCallback(
@@ -462,7 +469,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       stickToBottomRef.current = true
 
       try {
-        const res = await fetch('/api/ext/wiki/query', {
+        const res = await fetch('/api/ext/wiki/query-stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -476,22 +483,86 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             model_override: modelOverride,
           }),
         })
-        const data = await readJsonResponse(res)
-        // 心跳流式响应状态码锁定 200，业务错误由 detail 承载，res.ok 时也要检查
-        if (!res.ok || data.detail) {
-          const detail = typeof data.detail === 'string' ? data.detail : data.detail?.message
-          toast.error(detail || 'Wiki 问答请求失败')
+        const ct = res.headers.get('content-type') || ''
+        if (!res.ok || !ct.includes('ndjson') || !res.body) {
+          // 兜底：鉴权失败 / 旧后端等场景返回普通 JSON（含心跳流式的 detail 错误体）
+          const data = await readJsonResponse(res)
+          if (!res.ok || data.detail) {
+            const detail = typeof data.detail === 'string' ? data.detail : data.detail?.message
+            toast.error(detail || 'Wiki 问答请求失败')
+            return
+          }
+          setEffectiveModel(typeof data.model === 'string' ? data.model : '')
+          addMessage(taskId, {
+            role: 'assistant',
+            content: stripCitations(data.answer || '未返回有效内容'),
+          })
           return
         }
-        setEffectiveModel(typeof data.model === 'string' ? data.model : '')
+
+        // NDJSON 事件流：stage 阶段提示 / delta 增量正文 / done 完整结果 / error；空白行是心跳
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buf = ''
+        let acc = ''
+        let donePayload: { answer?: string; model?: string } | null = null
+        let errorDetail = ''
+        let finished = false
+        while (!finished) {
+          const chunk = await reader.read()
+          finished = chunk.done
+          if (chunk.value) buf += decoder.decode(chunk.value, { stream: true })
+          const lines = buf.split('\n')
+          buf = lines.pop() ?? ''
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (!trimmed) continue
+            let ev: {
+              type?: string
+              text?: string
+              message?: string
+              answer?: string
+              model?: string
+              detail?: unknown
+            }
+            try {
+              ev = JSON.parse(trimmed)
+            } catch {
+              continue
+            }
+            if (ev.type === 'stage') {
+              setStageText(typeof ev.message === 'string' ? ev.message : '')
+            } else if (ev.type === 'delta' && typeof ev.text === 'string') {
+              acc += ev.text
+              setStreamText(acc)
+            } else if (ev.type === 'done') {
+              donePayload = ev
+            } else if (ev.type === 'error') {
+              errorDetail = typeof ev.detail === 'string' ? ev.detail : 'Wiki 问答请求失败'
+            }
+          }
+        }
+        if (errorDetail) {
+          toast.error(errorDetail)
+          return
+        }
+        if (!donePayload) {
+          toast.error('问答响应中断，请重试')
+          return
+        }
+        setEffectiveModel(typeof donePayload.model === 'string' ? donePayload.model : '')
+        // 流式已展示完毕，落库后不再打字机重放
+        skipTypingRef.current = true
         addMessage(taskId, {
           role: 'assistant',
-          content: stripCitations(data.answer || '未返回有效内容'),
+          content: stripCitations(donePayload.answer || '未返回有效内容'),
         })
       } catch (e) {
         toast.error(e instanceof Error ? e.message : '问答请求失败')
       } finally {
         setLoading(false)
+        setStreamText('')
+        setStageText('')
       }
     },
     [loading, taskId, currentTask, noteContext, addMessage, courseName, session],
@@ -1047,12 +1118,21 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
               {loading && (
                 <div className="flex gap-2 justify-start">
                   <AiAvatar />
-                  <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white dark:bg-card px-3 py-2 text-sm text-neutral-500 shadow-2xs">
-                    <span className="inline-flex items-center gap-2">
-                      <TypingDots />
-                      <span>正在检索知识库…</span>
-                    </span>
-                  </div>
+                  {streamText ? (
+                    <div className="max-w-[86%] rounded-2xl rounded-tl-sm border border-border bg-card px-3.5 py-2 text-foreground shadow-sm">
+                      <div className="text-[13px]">
+                        <ChatMarkdown content={stripCitations(streamText)} />
+                        <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl rounded-tl-sm border border-neutral-200 bg-white dark:bg-card px-3 py-2 text-sm text-neutral-500 shadow-2xs">
+                      <span className="inline-flex items-center gap-2">
+                        <TypingDots />
+                        <span>{stageText || '正在检索知识库…'}</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -39,6 +39,7 @@
 - **渲染**：与 Wiki 页共用 `components/markdown/WikiMarkdown`（H2 紫条、引用紫边、代码深底）；AI 正文字号 13px。
 - **反馈落库**：👍/👎 写 `chat_feedback` 表（`POST/GET/DELETE /api/ext/chat/feedback`），登录即可、不需要管理员；同一用户 + 同一消息 upsert 一条。`rating` 是字符串 `"up"` / `"down"`（pydantic pattern 校验），传数字会 422。
 - **问答只读**：回答不自动回写 Wiki；「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
+- **流式问答**：ChatPanel 走 `POST /api/ext/wiki/query-stream`（NDJSON 事件流 `stage/delta/done/error`，`heartbeat_json.stream_events_with_heartbeat` 空闲空白心跳保活防反代截断）；检索管线与 `/wiki/query` 完全一致，最终回答由 `llm.py::chat_stream` 边生成边推增量（思考块增量剥离 + 尾部 partial 开标签扣住）；旧 JSON 端点保留兼容。前端用 ChatPanel 局部 `streamText/stageText` 暂存态渲染临时气泡，done 后 addMessage 落库并 `skipTypingRef` 跳过打字机二次重放（不改 chatStore 结构）；json_mode 端点不支持时 `LlmGateway` 实例级记忆降级，避免每次双调用。两路径均须绕过 SelectiveGZipMiddleware（`_GZIP_BYPASS_PREFIXES` 前缀 `/api/ext/wiki/query` 已覆盖 query-stream）。
 
 ## 课程编排、任务中心与数据管理约束
 - **N:M 视频-课件绑定**：前端 `courseStore`（`knote-course-storage`，`version: 2`）以 `chapterPdfsMap: Record<string, string[]>` 为主数据源并同步维护 `chapterPdfMap` 兼容旧版；支持单节视频绑定多份 PDF 与单份 PDF 批量关联多节视频。

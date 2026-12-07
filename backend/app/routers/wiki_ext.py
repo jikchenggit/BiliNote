@@ -40,7 +40,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from app.utils.heartbeat_json import run_json_with_heartbeat
+from app.utils.heartbeat_json import run_json_with_heartbeat, stream_events_with_heartbeat
 from pydantic import BaseModel, Field
 from openai import OpenAI
 from pypdf import PdfReader
@@ -2029,6 +2029,50 @@ def query_wiki(req: WikiQueryReq):
         }
 
     return run_json_with_heartbeat(_work)
+
+
+@router.post("/wiki/query-stream")
+def query_wiki_stream(req: WikiQueryReq):
+    """流式问答：NDJSON 事件流（stage / delta / done / error）。
+
+    检索管线与 /wiki/query 完全一致；区别在于阶段提示实时下发、
+    最终回答边生成边推送增量正文，空闲期空白心跳保活（防反代截断）。
+    """
+    def _worker(push):
+        gateway, model = _gateway(
+            req.provider_id, req.model_name, role="chat", model_override=req.model_override
+        )
+        paths = _wiki_paths(req.course)
+
+        def _progress(stage, message):
+            push({"type": "stage", "stage": stage, "message": message})
+
+        def _delta(text):
+            push({"type": "delta", "text": text})
+
+        result = wiki_query.query_wiki(
+            paths.store,
+            req.question,
+            gateway,
+            note_context=req.note_context,
+            include_citations=req.include_citations,
+            system_prompt=req.system_prompt,
+            progress=_progress,
+            on_delta=_delta,
+        )
+        push({
+            "type": "done",
+            "answer": result.answer,
+            "cited": result.cited,
+            "model": model,
+            "arm": result.arm,
+            "pure_llm": result.pure_llm,
+            "llm_augmented": result.llm_augmented,
+            "pages": result.pages,
+            "note": result.note,
+        })
+
+    return stream_events_with_heartbeat(_worker)
 
 
 @router.post("/wiki/contradiction/resolve")

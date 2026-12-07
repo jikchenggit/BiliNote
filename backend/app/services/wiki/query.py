@@ -314,11 +314,14 @@ def query_wiki(
     include_citations: bool = True,
     system_prompt: str = "",
     progress=None,
+    on_delta=None,
 ) -> QueryResult:
     """
     执行一次 Wiki 问答。
 
     `progress(stage, message)` 用于向前端反馈当前阶段；
+    `on_delta(text)` 提供时最终回答走流式生成（边生成边回调增量正文），
+    否则保持一次性返回全文；
     `include_citations=False` 时不要求模型输出双链/依据清单，
     并在返回前把残留的 `[[...]]` 清理掉。
     `system_prompt` 是用户自定义补充指令，追加到内置系统提示词之后
@@ -443,12 +446,25 @@ def query_wiki(
     if progress:
         progress("answering", "正在生成回答...")
     user_prompt = f"问题：{question}"
-    answer = gateway.chat(
-        [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-        temperature=0.2,
-        # 推理模型的思考 token 计入 max_tokens，预留余量避免正文被挤空
-        max_tokens=16000,
-    )
+    answer_messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    if on_delta is not None:
+        answer = gateway.chat_stream(
+            answer_messages,
+            temperature=0.2,
+            # 推理模型的思考 token 计入 max_tokens，预留余量避免正文被挤空
+            max_tokens=16000,
+            on_delta=on_delta,
+        )
+    else:
+        answer = gateway.chat(
+            answer_messages,
+            temperature=0.2,
+            # 推理模型的思考 token 计入 max_tokens，预留余量避免正文被挤空
+            max_tokens=16000,
+        )
     if not include_citations:
         answer = _strip_citations(answer)
 

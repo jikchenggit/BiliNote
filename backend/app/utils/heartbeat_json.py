@@ -18,6 +18,7 @@ Lucky 等反向代理对响应侧存在空闲读超时（约 60s）：LLM 往返
 """
 
 import json
+import queue
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable
@@ -68,3 +69,38 @@ def run_json_with_heartbeat(fn: Callable[[], Any]):
         yield json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
     return StreamingResponse(_stream(), media_type="application/json")
+
+
+def stream_events_with_heartbeat(worker: Callable[[Callable[[dict], None]], None]):
+    """NDJSON 事件流响应：worker(push) 在工作线程执行，push(event) 逐条下发。
+
+    空闲超过 HEARTBEAT_INTERVAL_SECONDS 时发空白心跳保活（前端按行解析，
+    空白行直接跳过）；worker 抛异常时以 {"type": "error", "detail": ...} 收尾。
+    同样必须绕过 SelectiveGZipMiddleware（前缀 /api/ext/wiki/query 已覆盖）。
+    """
+    q: queue.Queue = queue.Queue()
+
+    def _run():
+        try:
+            worker(q.put)
+        except Exception as exc:
+            logger.warning("AI 流式请求失败：%s", exc)
+            _, payload = _error_payload(exc)
+            q.put({"type": "error", **payload})
+        finally:
+            q.put(None)
+
+    _executor.submit(_run)
+
+    def _gen():
+        while True:
+            try:
+                ev = q.get(timeout=HEARTBEAT_INTERVAL_SECONDS)
+            except queue.Empty:
+                yield b" "
+                continue
+            if ev is None:
+                break
+            yield (json.dumps(ev, ensure_ascii=False) + "\n").encode("utf-8")
+
+    return StreamingResponse(_gen(), media_type="application/x-ndjson")
