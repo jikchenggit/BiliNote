@@ -1234,12 +1234,13 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
       {/* 消息中心右抽屉：由底部用户菜单唤起 */}
       <NotificationCenterPanel open={notifOpen} onClose={() => setNotifOpen(false)} />
 
-      {/* 学习中心全屏独立面板：FSRS 记忆卡片 + 错题本 */}
+      {/* 学习中心全屏独立面板：学情 / FSRS 记忆卡片 / 错题本 / AI 陪练 / 知识图谱 / 批注 */}
       <LearningCenterPanel
         open={learningOpen}
         initialTab={learningInitialTab}
         currentTaskId={currentTask?.id}
         currentCourse={courses.find(c => c.id === activeCourseId)?.name || 'kcsm'}
+        currentChapterTitle={currentTask?.audioMeta?.title || ''}
         currentNoteContext={
           typeof currentTask?.markdown === 'string'
             ? currentTask.markdown
@@ -1247,6 +1248,19 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
               ? currentTask.markdown[currentTask.markdown.length - 1]?.content || ''
               : ''
         }
+        onOpenWikiPage={(path, course) => {
+          setLearningOpen(false)
+          setWikiPanelCourse(course || undefined)
+          setWikiPanelPage(path)
+          setWikiPanelOpen(true)
+        }}
+        onJumpVideo={(tid, sec) => {
+          setLearningOpen(false)
+          setCurrentTask(tid)
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent('bilinote-video-seek', { detail: sec }))
+          }, 300)
+        }}
         onClose={() => setLearningOpen(false)}
       />
 

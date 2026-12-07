@@ -25,6 +25,8 @@ def learning_env(tmp_path, monkeypatch):
     db_file = tmp_path / "learning_test.db"
     db_url = f"sqlite:///{db_file}"
     monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@knote.local")
+    monkeypatch.setenv("ADMIN_PASSWORD", "adminpass123")
 
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -356,3 +358,201 @@ def test_cross_modal_search_recalls_all_modalities(learning_env):
     tr_item = next(it for it in items if it["type"] == "transcript")
     assert tr_item["meta"]["task_id"] == "task-mvcc-1"
     assert tr_item["meta"]["timestamp_sec"] == 125.0
+
+
+def test_phase4b_analytics_and_admin_rbac(learning_env):
+    c = learning_env.client
+    # 1) 未登录 401
+    assert c.get("/api/learning/analytics/me").status_code == 401
+    assert c.get("/api/learning/analytics/admin").status_code == 401
+    assert c.get("/api/learning/graph").status_code == 401
+    assert c.get("/api/learning/annotations").status_code == 401
+    assert c.post("/api/learning/roleplay/start", json={}).status_code == 401
+
+    # 2) 普通学员访问管理员大盘 -> 403
+    h_stu = _register_headers(c, "ana_stu@knote.local", "学员甲")
+    assert c.get("/api/learning/analytics/admin", headers=h_stu).status_code == 403
+
+    # 创建卡片与批注后校验个人学情
+    c.post(
+        "/api/learning/flashcards",
+        json={"front": "什么是 Raft？", "back": "分布式一致性算法", "course": "kcsm"},
+        headers=h_stu,
+    )
+    c.post(
+        "/api/learning/annotations",
+        json={"kind": "bookmark", "target_type": "video", "task_id": "t1", "timestamp_sec": 42.0, "note": "重点"},
+        headers=h_stu,
+    )
+    me = c.get("/api/learning/analytics/me", headers=h_stu)
+    assert me.status_code == 200, me.text
+    me_data = me.json()
+    assert me_data["summary"]["flashcard_total"] == 1
+    assert me_data["summary"]["annotation_count"] == 1
+    assert len(me_data["heatmap"]) == 30
+
+    # 3) 管理员登录访问班组大盘 -> 200
+    login_res = c.post(
+        "/api/auth/login",
+        json={"email": "admin@knote.local", "password": "adminpass123"},
+    )
+    assert login_res.status_code == 200, login_res.text
+    h_admin = {"Authorization": f"Bearer {login_res.json()['token']}"}
+    adm = c.get("/api/learning/analytics/admin", headers=h_admin)
+    assert adm.status_code == 200, adm.text
+    adm_data = adm.json()
+    assert adm_data["overview"]["total_flashcards"] >= 1
+    assert adm_data["overview"]["total_learners"] >= 2
+
+
+def test_phase4b_roleplay_flow_and_isolation(learning_env, monkeypatch):
+    c = learning_env.client
+    h_a = _register_headers(c, "rp_a@knote.local")
+    h_b = _register_headers(c, "rp_b@knote.local")
+
+    class _FakeRoleplayGw:
+        def chat(self, messages, **_kwargs):
+            if len(messages) <= 2:
+                return "你好，我是技术面试官。请解释 TCP 为什么需要三次握手？"
+            return "回答不错，那如果第三次握手丢失了怎么办？"
+
+        def json(self, *_args, **_kwargs):
+            return {
+                "overall_score": 88,
+                "dimensions": [
+                    {"name": "概念准确度", "score": 90, "comment": "原理准确"},
+                    {"name": "逻辑与表达", "score": 86, "comment": "条理清晰"},
+                ],
+                "strengths": ["准确说明双向确认"],
+                "improvements": ["可补充半连接队列细节"],
+                "summary": "整体表现优秀。",
+            }
+
+    from app.services.learning import roleplay_service
+
+    monkeypatch.setattr(
+        roleplay_service,
+        "_gateway",
+        lambda *_args, **_kwargs: (_FakeRoleplayGw(), "mock-rp"),
+    )
+
+    sc_res = c.get("/api/learning/roleplay/scenarios", headers=h_a)
+    assert sc_res.status_code == 200
+    assert len(sc_res.json()["items"]) == 4
+
+    st = c.post(
+        "/api/learning/roleplay/start",
+        json={"scenario_key": "interviewer", "course": "kcsm", "note_context": "TCP 三次握手"},
+        headers=h_a,
+    )
+    assert st.status_code == 200, st.text
+    sid = st.json()["id"]
+    assert st.json()["status"] == "active"
+
+    # 学员 B 越权访问返回 404
+    assert c.get(f"/api/learning/roleplay/sessions/{sid}", headers=h_b).status_code == 404
+    assert c.post(f"/api/learning/roleplay/{sid}/reply", json={"message": "hi"}, headers=h_b).status_code == 404
+
+    rep = c.post(
+        f"/api/learning/roleplay/{sid}/reply",
+        json={"message": "三次握手确认双方收发能力都正常。"},
+        headers=h_a,
+    )
+    assert rep.status_code == 200, rep.text
+    assert len(rep.json()["messages"]) == 3
+
+    ev = c.post(f"/api/learning/roleplay/{sid}/evaluate", json={}, headers=h_a)
+    assert ev.status_code == 200, ev.text
+    assert ev.json()["status"] == "evaluated"
+    assert ev.json()["score"] == 88
+    assert ev.json()["evaluation"]["overall_score"] == 88
+
+
+def test_phase4b_graph_mastery_and_annotations(learning_env):
+    c = learning_env.client
+    h_a = _register_headers(c, "graph_a@knote.local")
+    h_b = _register_headers(c, "graph_b@knote.local")
+
+    # 1) 构造互相双链的 Wiki 词条 A -> B
+    paths = learning_env.wiki_ext._wiki_paths("kcsm")
+    (paths.wiki_dir / "concepts").mkdir(parents=True, exist_ok=True)
+    (paths.wiki_dir / "concepts" / "InnoDB.md").write_text(
+        "---\ntype: concept\ntitle: InnoDB\n---\n\nInnoDB 使用 [[BPlusTree]] 作为默认索引。\n",
+        encoding="utf-8",
+    )
+    (paths.wiki_dir / "concepts" / "BPlusTree.md").write_text(
+        "---\ntype: concept\ntitle: BPlusTree\n---\n\nBPlusTree 适合范围查询。\n",
+        encoding="utf-8",
+    )
+
+    # 给 BPlusTree 建卡片并连续复习两次使其稳定度 >= 3.0 且 state == 2
+    card_res = c.post(
+        "/api/learning/flashcards",
+        json={"front": "BPlusTree 优势", "back": "范围查询友好", "course": "kcsm"},
+        headers=h_a,
+    )
+    cid = card_res.json()["id"]
+    c.post(f"/api/learning/flashcards/{cid}/review", json={"rating": 4}, headers=h_a)
+
+    # 给 InnoDB 插入一条未掌握错题
+    from app.db.engine import get_db
+    from app.db.models.learning import WrongQuestion
+
+    db = next(get_db())
+    try:
+        # 查询当前学员 A 的 id
+        me_rows = c.get("/api/learning/flashcards", headers=h_a).json()["items"]
+        assert len(me_rows) == 1
+        from app.db.models.learning import Flashcard
+
+        fc_row = db.query(Flashcard).filter(Flashcard.id == cid).first()
+        uid_a = fc_row.user_id
+        db.add(
+            WrongQuestion(
+                user_id=uid_a,
+                course="kcsm",
+                question_hash="hash-innodb-1",
+                stem="InnoDB 锁机制是什么？",
+                correct_answer="A",
+                user_answer="B",
+                concept="InnoDB",
+                mastered=False,
+                wrong_count=1,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    g_res = c.get("/api/learning/graph?course=kcsm", headers=h_a)
+    assert g_res.status_code == 200, g_res.text
+    g_data = g_res.json()
+    assert g_data["stats"]["total_nodes"] == 2
+    assert g_data["stats"]["total_edges"] == 1
+    nodes_by_slug = {n["slug"]: n for n in g_data["nodes"]}
+    assert nodes_by_slug["InnoDB"]["mastery"] == "weak"
+    assert nodes_by_slug["BPlusTree"]["mastery"] == "mastered"
+
+    # 2) 书签与划词批注生命周期 + 隔离
+    ann = c.post(
+        "/api/learning/annotations",
+        json={
+            "kind": "highlight",
+            "target_type": "note",
+            "task_id": "t-1",
+            "course": "kcsm",
+            "quote": "B+ 树所有数据都存储在叶子节点",
+            "note": "核心考点",
+        },
+        headers=h_a,
+    )
+    assert ann.status_code == 200, ann.text
+    aid = ann.json()["id"]
+
+    assert len(c.get("/api/learning/annotations?kind=highlight", headers=h_a).json()["items"]) == 1
+    assert c.get("/api/learning/annotations", headers=h_b).json()["items"] == []
+    assert c.delete(f"/api/learning/annotations/{aid}", headers=h_b).status_code == 404
+
+    conv = c.post(f"/api/learning/annotations/{aid}/to-flashcard", headers=h_a)
+    assert conv.status_code == 200, conv.text
+    assert c.delete(f"/api/learning/annotations/{aid}", headers=h_a).status_code == 200

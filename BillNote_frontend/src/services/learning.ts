@@ -276,3 +276,235 @@ export async function deleteFlashcard(cardId: number): Promise<void> {
   const res = await apiFetch(`/api/learning/flashcards/${cardId}`, { method: 'DELETE' })
   await handleResponse(res, '删除记忆卡片失败')
 }
+
+// ==================== Phase 4B: 学情 / 陪练 / 图谱 / 批注 ====================
+
+export interface MyAnalyticsResponse {
+  summary: {
+    completed_chapters: number
+    quiz_count: number
+    avg_quiz_score: number
+    unmastered_wrong_count: number
+    flashcard_total: number
+    flashcard_due: number
+    flashcard_mastered: number
+    roleplay_count: number
+    annotation_count: number
+    streak_days: number
+  }
+  heatmap: Array<{ date: string; count: number }>
+  quiz_trend: Array<{ date: string; chapter_title: string; score: number }>
+  weak_concepts: Array<{ concept: string; wrong_count: number }>
+}
+
+export interface AdminAnalyticsResponse {
+  overview: {
+    total_learners: number
+    active_learners: number
+    total_completed_chapters: number
+    total_quizzes: number
+    avg_quiz_score: number
+    total_wrong_unmastered: number
+    total_flashcards: number
+  }
+  top_weak_concepts: Array<{
+    concept: string
+    wrong_count: number
+    affected_users: number
+  }>
+  learners: Array<{
+    user_id: number
+    name: string
+    email: string
+    role: string
+    completed_chapters: number
+    quiz_count: number
+    avg_score: number
+    unmastered_wrong: number
+    flashcard_reps: number
+  }>
+}
+
+export interface RoleplayScenario {
+  key: string
+  name: string
+  description: string
+}
+
+export interface RoleplayEvaluation {
+  overall_score: number
+  dimensions: Array<{ name: string; score: number; comment: string }>
+  strengths: string[]
+  improvements: string[]
+  summary: string
+}
+
+export interface RoleplaySessionItem {
+  id: number
+  task_id?: string | null
+  course: string
+  chapter_title: string
+  scenario_key: string
+  persona_name: string
+  status: string
+  score: number | null
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  evaluation?: RoleplayEvaluation | null
+  created_at?: string | null
+  updated_at?: string | null
+  model?: string
+}
+
+export interface KnowledgeGraphNode {
+  id: string
+  slug: string
+  title: string
+  folder: string
+  degree: number
+  mastery: 'mastered' | 'learning' | 'weak' | 'unknown'
+  wrong_count: number
+  card_count: number
+}
+
+export interface KnowledgeGraphResponse {
+  course: string
+  nodes: KnowledgeGraphNode[]
+  edges: Array<{ source: string; target: string }>
+  stats: {
+    total_nodes: number
+    total_edges: number
+    mastered: number
+    learning: number
+    weak: number
+    unknown: number
+  }
+}
+
+export interface StudyAnnotationItem {
+  id: number
+  task_id?: string | null
+  course: string
+  kind: 'bookmark' | 'highlight'
+  target_type: 'video' | 'note' | 'wiki'
+  target_ref: string
+  timestamp_sec?: number | null
+  quote: string
+  note: string
+  color: string
+  created_at?: string | null
+}
+
+export async function fetchMyAnalytics(): Promise<MyAnalyticsResponse> {
+  const res = await apiFetch('/api/learning/analytics/me')
+  return handleResponse(res, '获取学情统计失败')
+}
+
+export async function fetchAdminAnalytics(): Promise<AdminAnalyticsResponse> {
+  const res = await apiFetch('/api/learning/analytics/admin')
+  return handleResponse(res, '获取管理员班组大盘失败')
+}
+
+export async function fetchRoleplayScenarios(): Promise<{ items: RoleplayScenario[] }> {
+  const res = await apiFetch('/api/learning/roleplay/scenarios')
+  return handleResponse(res, '获取陪练场景失败')
+}
+
+export async function startRoleplay(payload: {
+  scenario_key: string
+  custom_persona?: string
+  task_id?: string
+  course?: string
+  chapter_title?: string
+  note_context?: string
+}): Promise<RoleplaySessionItem> {
+  const res = await apiFetch('/api/learning/roleplay/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse(res, '启动实战陪练失败')
+}
+
+export async function replyRoleplay(
+  sessionId: number,
+  message: string,
+): Promise<RoleplaySessionItem> {
+  const res = await apiFetch(`/api/learning/roleplay/${sessionId}/reply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  })
+  return handleResponse(res, '发送陪练回复失败')
+}
+
+export async function evaluateRoleplay(sessionId: number): Promise<RoleplaySessionItem> {
+  const res = await apiFetch(`/api/learning/roleplay/${sessionId}/evaluate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  return handleResponse(res, '生成陪练评估失败')
+}
+
+export async function fetchRoleplaySessions(params?: {
+  course?: string
+  limit?: number
+}): Promise<{ items: RoleplaySessionItem[] }> {
+  const qs = new URLSearchParams()
+  if (params?.course) qs.set('course', params.course)
+  if (params?.limit) qs.set('limit', String(params.limit))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  const res = await apiFetch(`/api/learning/roleplay/sessions${suffix}`)
+  return handleResponse(res, '获取陪练历史失败')
+}
+
+export async function fetchKnowledgeGraph(course = 'kcsm'): Promise<KnowledgeGraphResponse> {
+  const qs = new URLSearchParams({ course })
+  const res = await apiFetch(`/api/learning/graph?${qs.toString()}`)
+  return handleResponse(res, '获取知识图谱失败')
+}
+
+export async function fetchAnnotations(params?: {
+  task_id?: string
+  course?: string
+  kind?: 'bookmark' | 'highlight'
+}): Promise<{ items: StudyAnnotationItem[] }> {
+  const qs = new URLSearchParams()
+  if (params?.task_id) qs.set('task_id', params.task_id)
+  if (params?.course) qs.set('course', params.course)
+  if (params?.kind) qs.set('kind', params.kind)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  const res = await apiFetch(`/api/learning/annotations${suffix}`)
+  return handleResponse(res, '获取书签与批注失败')
+}
+
+export async function createAnnotation(payload: {
+  kind: 'bookmark' | 'highlight'
+  target_type: 'video' | 'note' | 'wiki'
+  target_ref?: string
+  task_id?: string
+  course?: string
+  timestamp_sec?: number
+  quote?: string
+  note?: string
+  color?: string
+}): Promise<StudyAnnotationItem> {
+  const res = await apiFetch('/api/learning/annotations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse(res, '保存书签或批注失败')
+}
+
+export async function deleteAnnotation(id: number): Promise<void> {
+  const res = await apiFetch(`/api/learning/annotations/${id}`, { method: 'DELETE' })
+  await handleResponse(res, '删除书签或批注失败')
+}
+
+export async function convertAnnotationToFlashcard(id: number): Promise<{ id: number }> {
+  const res = await apiFetch(`/api/learning/annotations/${id}/to-flashcard`, {
+    method: 'POST',
+  })
+  return handleResponse(res, '转为记忆卡片失败')
+}

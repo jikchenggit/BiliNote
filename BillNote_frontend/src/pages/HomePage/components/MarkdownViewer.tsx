@@ -39,6 +39,7 @@ import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
 import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
 import { CommentsTab } from '@/components/ext/CommentsTab.tsx'
 import { ChapterQuizTab } from '@/components/learning/ChapterQuizTab.tsx'
+import { createAnnotation, createFlashcard } from '@/services/learning'
 import { useChatStore } from '@/store/chatStore'
 import { useCourseStore, sortChapters } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
@@ -433,6 +434,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'quiz' | 'note' | 'transcript' | 'comments'>('wiki')
   const [rightFull, setRightFull] = useState(false)
   const [isDraggingSplit, setIsDraggingSplit] = useState(false)
+  const [selectedNoteQuote, setSelectedNoteQuote] = useState('')
   const addChatMessage = useChatStore(state => state.addMessage)
   const courses = useCourseStore(state => state.courses)
   const activeCourseId = useCourseStore(state => state.activeCourseId)
@@ -848,8 +850,74 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                         audioMeta={currentTask?.audioMeta}
                         videoUrl={currentTask?.formData?.video_url}
                       />
+                      {selectedNoteQuote && (
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-500/30 dark:bg-amber-500/10">
+                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                            已选中：“{selectedNoteQuote}”
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const memo = window.prompt('输入批注内容（可选）：', '') ?? ''
+                                try {
+                                  await createAnnotation({
+                                    kind: 'highlight',
+                                    target_type: 'note',
+                                    task_id: currentTask?.id,
+                                    course: currentCourseName,
+                                    quote: selectedNoteQuote,
+                                    note: memo,
+                                  })
+                                  toast.success('已保存到「学习中心 → 书签与批注」')
+                                  setSelectedNoteQuote('')
+                                } catch (e) {
+                                  toast.error(e instanceof globalThis.Error ? e.message : '保存失败')
+                                }
+                              }}
+                              className="rounded bg-amber-500 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-600"
+                            >
+                              高亮批注
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await createFlashcard({
+                                    front: selectedNoteQuote.slice(0, 200),
+                                    back: selectedNoteQuote,
+                                    course: currentCourseName,
+                                    task_id: currentTask?.id,
+                                  })
+                                  toast.success('已转为 FSRS 记忆卡片')
+                                  window.dispatchEvent(new CustomEvent('knote-flashcards-updated'))
+                                  setSelectedNoteQuote('')
+                                } catch (e) {
+                                  toast.error(e instanceof globalThis.Error ? e.message : '转换失败')
+                                }
+                              }}
+                              className="rounded bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                            >
+                              转记忆卡片
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedNoteQuote('')}
+                              className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {selectedContent && selectedContent !== 'loading' && selectedContent !== 'empty' ? (
-                        <div className="markdown-body w-full">
+                        <div
+                          className="markdown-body w-full"
+                          onMouseUp={() => {
+                            const txt = (window.getSelection()?.toString() || '').trim()
+                            if (txt.length >= 4) setSelectedNoteQuote(txt.slice(0, 400))
+                          }}
+                        >
                           <ReactMarkdown
                             remarkPlugins={remarkPlugins}
                             rehypePlugins={rehypePlugins as any}

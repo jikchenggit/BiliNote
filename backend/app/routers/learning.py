@@ -6,9 +6,17 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.services.learning import flashcard_service, quiz_service, search_service
+from app.services.learning import (
+    analytics_service,
+    annotation_service,
+    flashcard_service,
+    graph_service,
+    quiz_service,
+    roleplay_service,
+    search_service,
+)
 from app.services.wiki.llm import LlmError
-from app.utils.auth_deps import require_login_dep
+from app.utils.auth_deps import require_admin_dep, require_login_dep
 
 router = APIRouter(prefix="/api/learning", tags=["Learning"])
 
@@ -51,6 +59,40 @@ class FlashcardGenerateReq(BaseModel):
 
 class FlashcardReviewReq(BaseModel):
     rating: int = Field(..., ge=1, le=4)
+
+
+class RoleplayStartReq(BaseModel):
+    scenario_key: str = "interviewer"
+    custom_persona: str = ""
+    task_id: Optional[str] = None
+    course: str = "kcsm"
+    chapter_title: str = ""
+    note_context: str = ""
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class RoleplayReplyReq(BaseModel):
+    message: str = Field(..., min_length=1)
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class RoleplayEvaluateReq(BaseModel):
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class AnnotationCreateReq(BaseModel):
+    kind: str = "bookmark"
+    target_type: str = "video"
+    target_ref: str = ""
+    task_id: Optional[str] = None
+    course: str = "kcsm"
+    timestamp_sec: Optional[float] = None
+    quote: str = ""
+    note: str = ""
+    color: str = "amber"
 
 
 @router.get("/search")
@@ -269,5 +311,197 @@ def delete_flashcard(
             card_id=card_id,
         )
         return {"deleted": True, "id": card_id}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+# ==================== Phase 4B：学情 / 陪练 / 图谱 / 批注 ====================
+
+
+@router.get("/analytics/me")
+def get_my_analytics(user: dict = Depends(require_login_dep)):
+    return analytics_service.get_my_analytics(user_id=int(user["id"]))
+
+
+@router.get("/analytics/admin")
+def get_admin_analytics(_admin: dict = Depends(require_admin_dep)):
+    return analytics_service.get_admin_analytics()
+
+
+@router.get("/roleplay/scenarios")
+def list_roleplay_scenarios(_user: dict = Depends(require_login_dep)):
+    return {"items": roleplay_service.list_scenarios()}
+
+
+@router.post("/roleplay/start")
+def start_roleplay(
+    req: RoleplayStartReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return roleplay_service.start_roleplay(
+            user_id=int(user["id"]),
+            scenario_key=req.scenario_key,
+            custom_persona=req.custom_persona,
+            task_id=req.task_id,
+            course=req.course,
+            chapter_title=req.chapter_title,
+            note_context=req.note_context,
+            provider_id=req.provider_id,
+            model_name=req.model_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LlmError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/roleplay/{session_id}/reply")
+def reply_roleplay(
+    session_id: int,
+    req: RoleplayReplyReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return roleplay_service.reply_roleplay(
+            user_id=int(user["id"]),
+            session_id=session_id,
+            user_message=req.message,
+            provider_id=req.provider_id,
+            model_name=req.model_name,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LlmError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/roleplay/{session_id}/evaluate")
+def evaluate_roleplay(
+    session_id: int,
+    req: RoleplayEvaluateReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return roleplay_service.evaluate_roleplay(
+            user_id=int(user["id"]),
+            session_id=session_id,
+            provider_id=req.provider_id,
+            model_name=req.model_name,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LlmError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/roleplay/sessions")
+def list_roleplay_sessions(
+    course: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=50),
+    user: dict = Depends(require_login_dep),
+):
+    return {
+        "items": roleplay_service.list_roleplay_sessions(
+            user_id=int(user["id"]),
+            course=course,
+            limit=limit,
+        )
+    }
+
+
+@router.get("/roleplay/sessions/{session_id}")
+def get_roleplay_session(
+    session_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return roleplay_service.get_roleplay_session(
+            user_id=int(user["id"]),
+            session_id=session_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/graph")
+def get_knowledge_graph(
+    course: str = Query(default="kcsm"),
+    user: dict = Depends(require_login_dep),
+):
+    return graph_service.get_knowledge_graph(
+        user_id=int(user["id"]),
+        course=course,
+    )
+
+
+@router.get("/annotations")
+def list_annotations(
+    task_id: Optional[str] = Query(default=None),
+    course: Optional[str] = Query(default=None),
+    kind: Optional[str] = Query(default=None),
+    user: dict = Depends(require_login_dep),
+):
+    return {
+        "items": annotation_service.list_annotations(
+            user_id=int(user["id"]),
+            task_id=task_id,
+            course=course,
+            kind=kind,
+        )
+    }
+
+
+@router.post("/annotations")
+def create_annotation(
+    req: AnnotationCreateReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return annotation_service.create_annotation(
+            user_id=int(user["id"]),
+            kind=req.kind,
+            target_type=req.target_type,
+            target_ref=req.target_ref,
+            task_id=req.task_id,
+            course=req.course,
+            timestamp_sec=req.timestamp_sec,
+            quote=req.quote,
+            note=req.note,
+            color=req.color,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/annotations/{annotation_id}")
+def delete_annotation(
+    annotation_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        annotation_service.delete_annotation(
+            user_id=int(user["id"]),
+            annotation_id=annotation_id,
+        )
+        return {"deleted": True, "id": annotation_id}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/annotations/{annotation_id}/to-flashcard")
+def annotation_to_flashcard(
+    annotation_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return annotation_service.annotation_to_flashcard(
+            user_id=int(user["id"]),
+            annotation_id=annotation_id,
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc

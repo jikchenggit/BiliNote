@@ -9,7 +9,10 @@ import {
   Expand,
   Shrink,
   Repeat,
+  BookmarkPlus,
 } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { createAnnotation } from '@/services/learning'
 import { FrameCropOverlay } from '@/components/ext/FrameCropOverlay'
 import MarkmapEditor from '@/pages/HomePage/components/MarkmapComponent.tsx'
 import { useAuthStore } from '@/store/authStore'
@@ -72,6 +75,9 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
   const [showMiniMap, setShowMiniMap] = useState(true)
   const [miniMapLarge, setMiniMapLarge] = useState(false)
   const [miniMapTranslucent, setMiniMapTranslucent] = useState(true)
+  const [bookmarkOpen, setBookmarkOpen] = useState(false)
+  const [bookmarkNote, setBookmarkNote] = useState('')
+  const [bookmarkSec, setBookmarkSec] = useState(0)
 
   // 播放进度达到 90% 时上报「已学完」（每个 task 只上报一次）
   const reportStudyProgress = useCallback(
@@ -247,8 +253,84 @@ export const VideoCropPlayer: React.FC<VideoCropPlayerProps> = ({
               onChange={handlePickLocalVideo}
             />
           </label>
+
+          {playableSrc && taskId && (
+            <button
+              type="button"
+              onClick={() => {
+                const sec = videoRef.current?.currentTime || 0
+                setBookmarkSec(sec)
+                setBookmarkNote('')
+                setBookmarkOpen(v => !v)
+              }}
+              title="在当前播放时间点添加学习书签"
+              className="flex shrink-0 items-center gap-1 rounded border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" />
+              <span>打书签</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {bookmarkOpen && (
+        <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-200">
+          <span className="shrink-0 text-amber-400">
+            @{Math.floor(bookmarkSec / 60)}:{String(Math.floor(bookmarkSec % 60)).padStart(2, '0')}
+          </span>
+          <input
+            value={bookmarkNote}
+            onChange={e => setBookmarkNote(e.target.value)}
+            onKeyDown={async e => {
+              if (e.key === 'Enter' && bookmarkNote.trim()) {
+                await createAnnotation({
+                  kind: 'bookmark',
+                  target_type: 'video',
+                  task_id: taskId,
+                  course: courseName,
+                  timestamp_sec: bookmarkSec,
+                  quote: lessonTitle,
+                  note: bookmarkNote.trim(),
+                })
+                toast.success('视频书签已保存')
+                setBookmarkOpen(false)
+              }
+            }}
+            placeholder="输入此刻的想法或重点备注（回车保存）…"
+            className="flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white outline-none focus:border-amber-400"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              if (!bookmarkNote.trim()) {
+                toast.error('请输入书签备注')
+                return
+              }
+              await createAnnotation({
+                kind: 'bookmark',
+                target_type: 'video',
+                task_id: taskId,
+                course: courseName,
+                timestamp_sec: bookmarkSec,
+                quote: lessonTitle,
+                note: bookmarkNote.trim(),
+              })
+              toast.success('视频书签已保存')
+              setBookmarkOpen(false)
+            }}
+            className="rounded bg-amber-500 px-2.5 py-1 text-[11px] font-medium text-slate-950 hover:bg-amber-400"
+          >
+            保存
+          </button>
+          <button
+            type="button"
+            onClick={() => setBookmarkOpen(false)}
+            className="rounded px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+          >
+            取消
+          </button>
+        </div>
+      )}
 
       {playableSrc ? (
         <div className="relative flex min-h-0 flex-1 flex-col bg-black">

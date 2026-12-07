@@ -89,3 +89,44 @@ class Flashcard(Base):
 
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class RoleplaySession(Base):
+    """AI 场景模拟陪练会话（按 user_id 隔离）。"""
+
+    __tablename__ = "learning_roleplay_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    task_id = Column(String(96), nullable=True, index=True)
+    course = Column(String(128), nullable=False, default="kcsm")
+    chapter_title = Column(String(256), nullable=False, default="")
+    scenario_key = Column(String(32), nullable=False, default="interviewer")
+    persona_name = Column(String(128), nullable=False, default="")
+    persona_prompt = Column(Text, nullable=False, default="")
+    messages_json = Column(Text, nullable=False, default="[]")
+    status = Column(String(16), nullable=False, default="active")
+    score = Column(Integer, nullable=True)
+    evaluation_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class StudyAnnotation(Base):
+    """视频时间轴书签与笔记/Wiki 划词批注（按 user_id 隔离）。"""
+
+    __tablename__ = "learning_annotations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    task_id = Column(String(96), nullable=True, index=True)
+    course = Column(String(128), nullable=False, default="kcsm")
+    kind = Column(String(16), nullable=False, default="bookmark")  # bookmark | highlight
+    target_type = Column(String(16), nullable=False, default="video")  # video | note | wiki
+    target_ref = Column(String(256), nullable=False, default="")
+    timestamp_sec = Column(Float, nullable=True)
+    quote = Column(Text, nullable=False, default="")
+    note = Column(Text, nullable=False, default="")
+    color = Column(String(16), nullable=False, default="amber")
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

@@ -2,7 +2,13 @@ from app.db.models.models import Model
 from app.db.models.providers import Provider
 from app.db.models.video_tasks import VideoTask
 from app.db.models.chat_feedback import ChatFeedback  # noqa: F401 - 供 Base.metadata 建表
-from app.db.models.learning import Flashcard, QuizSession, WrongQuestion  # noqa: F401 - 供 Base.metadata 建表
+from app.db.models.learning import (  # noqa: F401 - 供 Base.metadata 建表
+    Flashcard,
+    QuizSession,
+    RoleplaySession,
+    StudyAnnotation,
+    WrongQuestion,
+)
 from app.db.engine import get_engine, Base
 
 from app.utils.logger import get_logger

@@ -10,10 +10,18 @@ import {
   RotateCw,
   CheckCircle2,
   Loader2,
+  BarChart3,
+  Swords,
+  Network,
+  Bookmark,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { AnalyticsDashboard } from '@/components/learning/AnalyticsDashboard'
+import { RoleplayPanel } from '@/components/learning/RoleplayPanel'
+import { KnowledgeGraphView } from '@/components/learning/KnowledgeGraphView'
+import { AnnotationsPanel } from '@/components/learning/AnnotationsPanel'
 import {
   convertWrongToFlashcard,
   createFlashcard,
@@ -28,12 +36,23 @@ import {
   type WrongQuestionItem,
 } from '@/services/learning'
 
+export type LearningCenterTab =
+  | 'analytics'
+  | 'flashcards'
+  | 'wrongbook'
+  | 'roleplay'
+  | 'graph'
+  | 'annotations'
+
 interface LearningCenterPanelProps {
   open: boolean
-  initialTab?: 'flashcards' | 'wrongbook'
+  initialTab?: LearningCenterTab
   currentTaskId?: string
   currentCourse?: string
+  currentChapterTitle?: string
   currentNoteContext?: string
+  onOpenWikiPage?: (path: string, course?: string) => void
+  onJumpVideo?: (taskId: string, sec: number) => void
   onClose: () => void
 }
 
@@ -74,10 +93,13 @@ export function LearningCenterPanel({
   initialTab = 'flashcards',
   currentTaskId,
   currentCourse = 'kcsm',
+  currentChapterTitle = '',
   currentNoteContext = '',
+  onOpenWikiPage,
+  onJumpVideo,
   onClose,
 }: LearningCenterPanelProps) {
-  const [tab, setTab] = useState<'flashcards' | 'wrongbook'>(initialTab)
+  const [tab, setTab] = useState<LearningCenterTab>(initialTab)
   const [cardMode, setCardMode] = useState<'review' | 'manage'>('review')
   const [cards, setCards] = useState<FlashcardItem[]>([])
   const [dueCount, setDueCount] = useState(0)
@@ -131,7 +153,7 @@ export function LearningCenterPanel({
   useEffect(() => {
     if (!open) return
     if (tab === 'flashcards') void loadCards()
-    else void loadWrong()
+    else if (tab === 'wrongbook') void loadWrong()
   }, [open, tab, loadCards, loadWrong])
 
   const activeCard = cardMode === 'review' ? cards[0] : undefined
@@ -247,11 +269,23 @@ export function LearningCenterPanel({
             <GraduationCap className="h-5 w-5 text-primary" />
             <span>学习中心</span>
           </div>
-          <div className="flex items-center gap-1 rounded-lg bg-muted p-1 text-xs">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-muted p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setTab('analytics')}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                tab === 'analytics'
+                  ? 'bg-card text-primary shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              <span>学情看板</span>
+            </button>
             <button
               type="button"
               onClick={() => setTab('flashcards')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors ${
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
                 tab === 'flashcards'
                   ? 'bg-card text-primary shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -268,7 +302,7 @@ export function LearningCenterPanel({
             <button
               type="button"
               onClick={() => setTab('wrongbook')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors ${
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
                 tab === 'wrongbook'
                   ? 'bg-card text-primary shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -276,6 +310,42 @@ export function LearningCenterPanel({
             >
               <BookX className="h-3.5 w-3.5" />
               <span>错题本</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('roleplay')}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                tab === 'roleplay'
+                  ? 'bg-card text-primary shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Swords className="h-3.5 w-3.5" />
+              <span>AI 实战陪练</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('graph')}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                tab === 'graph'
+                  ? 'bg-card text-primary shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Network className="h-3.5 w-3.5" />
+              <span>知识图谱</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('annotations')}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                tab === 'annotations'
+                  ? 'bg-card text-primary shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              <span>书签与批注</span>
             </button>
           </div>
         </div>
@@ -291,7 +361,20 @@ export function LearningCenterPanel({
 
       {/* 主体 */}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {tab === 'flashcards' ? (
+        {tab === 'analytics' ? (
+          <AnalyticsDashboard />
+        ) : tab === 'roleplay' ? (
+          <RoleplayPanel
+            currentTaskId={currentTaskId}
+            currentCourse={currentCourse}
+            currentChapterTitle={currentChapterTitle}
+            currentNoteContext={currentNoteContext}
+          />
+        ) : tab === 'graph' ? (
+          <KnowledgeGraphView course={currentCourse} onOpenWikiPage={onOpenWikiPage} />
+        ) : tab === 'annotations' ? (
+          <AnnotationsPanel onJumpVideo={onJumpVideo} />
+        ) : tab === 'flashcards' ? (
           <div className="mx-auto flex h-full max-w-4xl flex-col p-5">
             {/* 工具条 */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
