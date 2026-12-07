@@ -71,4 +71,21 @@ request.interceptors.response.use(
   }
 );
 
+// AI 问答等裸 fetch 接口共用：反代/网关超时可能回 HTML 错误页，
+// 直接 res.json() 会抛 "Unexpected token '<'" 这类原始解析错，这里转成可读提示。
+export async function readJsonResponse<T = any>(res: Response): Promise<T> {
+  const text = await res.text()
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    const head = text.trimStart().slice(0, 20).toLowerCase()
+    if (head.startsWith('<')) {
+      throw new Error(
+        `网关返回了 HTML 错误页（HTTP ${res.status}），多为反向代理超时或后端暂不可用，请重试或改用局域网地址访问`,
+      )
+    }
+    throw new Error(`响应不是有效 JSON（HTTP ${res.status}），请稍后重试`)
+  }
+}
+
 export default request

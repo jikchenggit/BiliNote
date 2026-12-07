@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
+import { readJsonResponse } from '@/utils/request'
 
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>
@@ -86,10 +87,12 @@ export const FrameCropOverlay: React.FC<Props> = ({
           course: courseName,
         }),
       })
-      const data = await res.json()
-      const answerText = res.ok
+      const data = await readJsonResponse(res)
+      // 心跳流式响应状态码锁定 200，业务错误由 detail 承载，res.ok 时也要检查
+      const detail = typeof data.detail === 'string' ? data.detail : data.detail?.message
+      const answerText = res.ok && !data.detail
         ? data.answer || '解析异常'
-        : `请求失败：${data.detail || res.statusText}`
+        : `请求失败：${detail || res.statusText}`
       onAnswer(question, answerText, croppedB64)
       setQuestion('')
     } catch (e) {

@@ -40,6 +40,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from app.utils.heartbeat_json import run_json_with_heartbeat
 from pydantic import BaseModel, Field
 from openai import OpenAI
 from pypdf import PdfReader
@@ -1404,38 +1405,42 @@ def delete_raw_file(
 
 @router.post("/vlm/ask-frame")
 def ask_cropped_frame(req: FrameAskReq):
-    client, model = resolve_llm(req.provider_id, req.model_name, role="vlm")
-    paths = _wiki_paths(req.course)
-    ts = f"{int(req.timestamp_sec // 60):02d}:{int(req.timestamp_sec % 60):02d}"
-    haystack = (req.question + " " + req.subtitle_context).lower()
-    wiki_ctx = "\n".join(
-        rec.body[:1000]
-        for rec in list_all_pages(paths.store)
-        if any(token and token.lower() in haystack for token in [rec.slug, rec.title, *rec.aliases])
-    )[:8000]
-    r = client.chat.completions.create(
-        model=model,
-        temperature=0.2,
-        messages=[
-            {
-                "role": "system",
-                "content": "你是课程视觉助教，结合框选截图、前后字幕与 Wiki 词条精准排错，引用概念用 [[词条名]]。",
-            },
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": req.cropped_image_b64}},
-                    {
-                        "type": "text",
-                        "text": f"章节：{req.lesson_title}@{ts}\n字幕：{req.subtitle_context}\nWiki：{wiki_ctx}\n问题：{req.question}",
-                    },
-                ],
-            },
-        ],
-    )
-    ans = r.choices[0].message.content
-    # 框选问答同样不自动回写 Wiki；需要沉淀时由前端「存入知识库」显式触发。
-    return {"answer": ans, "model": model}
+    # 视觉推理可能超过反代空闲超时（~60s），慢调用自动转心跳流式保活
+    def _work():
+        client, model = resolve_llm(req.provider_id, req.model_name, role="vlm")
+        paths = _wiki_paths(req.course)
+        ts = f"{int(req.timestamp_sec // 60):02d}:{int(req.timestamp_sec % 60):02d}"
+        haystack = (req.question + " " + req.subtitle_context).lower()
+        wiki_ctx = "\n".join(
+            rec.body[:1000]
+            for rec in list_all_pages(paths.store)
+            if any(token and token.lower() in haystack for token in [rec.slug, rec.title, *rec.aliases])
+        )[:8000]
+        r = client.chat.completions.create(
+            model=model,
+            temperature=0.2,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "你是课程视觉助教，结合框选截图、前后字幕与 Wiki 词条精准排错，引用概念用 [[词条名]]。",
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": req.cropped_image_b64}},
+                        {
+                            "type": "text",
+                            "text": f"章节：{req.lesson_title}@{ts}\n字幕：{req.subtitle_context}\nWiki：{wiki_ctx}\n问题：{req.question}",
+                        },
+                    ],
+                },
+            ],
+        )
+        ans = r.choices[0].message.content
+        # 框选问答同样不自动回写 Wiki；需要沉淀时由前端「存入知识库」显式触发。
+        return {"answer": ans, "model": model}
+
+    return run_json_with_heartbeat(_work)
 
 
 @router.post("/wiki/ingest-answer")
@@ -1998,28 +2003,32 @@ def query_wiki(req: WikiQueryReq):
     注意：问答**不再自动回写** Wiki（避免每次提问都触发一轮「抽取 + 去重 + 建页」）。
     需要沉淀时由前端「存入知识库」按钮显式调用 `/wiki/ingest-answer`。
     """
-    gateway, model = _gateway(
-        req.provider_id, req.model_name, role="chat", model_override=req.model_override
-    )
-    paths = _wiki_paths(req.course)
-    result = wiki_query.query_wiki(
-        paths.store,
-        req.question,
-        gateway,
-        note_context=req.note_context,
-        include_citations=req.include_citations,
-        system_prompt=req.system_prompt,
-    )
-    return {
-        "answer": result.answer,
-        "cited": result.cited,
-        "model": model,
-        "arm": result.arm,
-        "pure_llm": result.pure_llm,
-        "llm_augmented": result.llm_augmented,
-        "pages": result.pages,
-        "note": result.note,
-    }
+    # RAG + 工具循环可能超过反代空闲超时（~60s），慢调用自动转心跳流式保活
+    def _work():
+        gateway, model = _gateway(
+            req.provider_id, req.model_name, role="chat", model_override=req.model_override
+        )
+        paths = _wiki_paths(req.course)
+        result = wiki_query.query_wiki(
+            paths.store,
+            req.question,
+            gateway,
+            note_context=req.note_context,
+            include_citations=req.include_citations,
+            system_prompt=req.system_prompt,
+        )
+        return {
+            "answer": result.answer,
+            "cited": result.cited,
+            "model": model,
+            "arm": result.arm,
+            "pure_llm": result.pure_llm,
+            "llm_augmented": result.llm_augmented,
+            "pages": result.pages,
+            "note": result.note,
+        }
+
+    return run_json_with_heartbeat(_work)
 
 
 @router.post("/wiki/contradiction/resolve")

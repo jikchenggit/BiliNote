@@ -219,6 +219,10 @@ _GZIP_BYPASS_PREFIXES = (
     "/uploads/",
     "/api/admin/backup/download/",
     "/api/admin/kb/download/",
+    # AI 问答/框选提问的心跳流式响应（heartbeat_json）：全量缓冲会吞掉保活字节，
+    # 导致反代空闲超时截断慢 LLM 请求
+    "/api/ext/wiki/query",
+    "/api/ext/vlm/ask-frame",
 )
 
 _GZIP_BYPASS_CONTENT_TYPES = (

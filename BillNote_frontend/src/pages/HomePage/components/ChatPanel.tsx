@@ -33,6 +33,7 @@ import { useProviderStore } from '@/store/providerStore'
 import { useModelStore } from '@/store/modelStore'
 import { useTypewriter } from '@/hooks/useTypewriter'
 import { ChatMarkdown } from '@/components/markdown/ChatMarkdown'
+import { readJsonResponse } from '@/utils/request'
 
 type ChatMode = 'half' | 'full'
 
@@ -475,9 +476,11 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             model_override: modelOverride,
           }),
         })
-        const data = await res.json()
-        if (!res.ok) {
-          toast.error(data.detail || 'Wiki 问答请求失败')
+        const data = await readJsonResponse(res)
+        // 心跳流式响应状态码锁定 200，业务错误由 detail 承载，res.ok 时也要检查
+        if (!res.ok || data.detail) {
+          const detail = typeof data.detail === 'string' ? data.detail : data.detail?.message
+          toast.error(detail || 'Wiki 问答请求失败')
           return
         }
         setEffectiveModel(typeof data.model === 'string' ? data.model : '')
@@ -485,8 +488,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           role: 'assistant',
           content: stripCitations(data.answer || '未返回有效内容'),
         })
-      } catch {
-        toast.error('问答请求失败')
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '问答请求失败')
       } finally {
         setLoading(false)
       }
