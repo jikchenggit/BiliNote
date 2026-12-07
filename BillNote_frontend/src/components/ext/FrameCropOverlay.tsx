@@ -95,6 +95,8 @@ export const FrameCropOverlay: React.FC<Props> = ({
         : `请求失败：${detail || res.statusText}`
       onAnswer(question, answerText, croppedB64)
       setQuestion('')
+      // 回答完成后回到默认态：收起框选提问条；失败时保留框选便于直接重试
+      if (res.ok && !data.detail) setCroppedB64('')
     } catch (e) {
       onAnswer(question, `请求异常：${e instanceof Error ? e.message : String(e)}`, croppedB64)
     } finally {
