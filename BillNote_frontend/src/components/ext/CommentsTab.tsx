@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { MessageCircle, Send, Sparkles, Trash2, Clock, Shield, GraduationCap } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
+import { apiFetch } from '@/utils/apiUrl'
 import toast from 'react-hot-toast'
 
 interface CommentItem {
@@ -42,7 +43,7 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({
   providerId,
   modelName,
 }) => {
-  const { user, getAuthHeaders } = useAuthStore()
+  const user = useAuthStore(state => state.user)
   const isAdmin = user?.role === 'admin'
 
   const [scope, setScope] = useState<'chapter' | 'course'>('chapter')
@@ -61,7 +62,7 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({
         scope === 'chapter' && taskId
           ? `task_id=${encodeURIComponent(taskId)}`
           : `course=${encodeURIComponent(courseName)}`
-      const res = await fetch(`/api/comments?${qs}`)
+      const res = await apiFetch(`/api/comments?${qs}`)
       if (res.ok) {
         const d = await res.json()
         setComments(d.comments || [])
@@ -80,9 +81,9 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({
     setSubmitting(true)
     try {
       const curTime = attachTime ? (window as any).__bilinoteCurrentTime : null
-      const res = await fetch('/api/comments', {
+      const res = await apiFetch('/api/comments', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           course: courseName,
           task_id: taskId,
@@ -106,9 +107,8 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({
   }
 
   const handleDelete = async (id: number) => {
-    const res = await fetch(`/api/comments/${id}`, {
+    const res = await apiFetch(`/api/comments/${id}`, {
       method: 'DELETE',
-      headers: getAuthHeaders(),
     })
     if (res.ok) {
       setComments(prev => prev.filter(c => c.id !== id))
@@ -120,9 +120,9 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({
     setAnalyzing(true)
     setAiReport('')
     try {
-      const res = await fetch('/api/comments/ai-analyze', {
+      const res = await apiFetch('/api/comments/ai-analyze', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           course: scope === 'course' ? courseName : undefined,
           task_id: scope === 'chapter' ? taskId : undefined,

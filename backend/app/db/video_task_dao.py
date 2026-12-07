@@ -26,6 +26,7 @@ def insert_video_task(video_id: str, platform: str, task_id: str):
         db.refresh(task)
         logger.info(f"Video task inserted successfully. video_id: {video_id}, platform: {platform}, task_id: {task_id}")
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to insert video task: {e}")
     finally:
         db.close()
@@ -87,6 +88,7 @@ def update_display_name(task_id: str, display_name: str):
         logger.info(f"Display name updated for task_id: {task_id} -> {display_name}")
         return True
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to update display name: {e}")
         return False
     finally:
@@ -111,6 +113,7 @@ def update_pdf_filename(task_id: str, pdf_filename: str):
         logger.info(f"PDF bound for task_id: {task_id} -> {pdf_filename}")
         return True
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to update pdf filename: {e}")
         return False
     finally:
@@ -129,6 +132,7 @@ def clear_pdf_filename(task_id: str):
         logger.info(f"PDF unbound for task_id: {task_id}")
         return True
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to clear pdf filename: {e}")
         return False
     finally:
@@ -178,6 +182,7 @@ def remap_pdf_filenames(mapping: dict):
         logger.info(f"PDF bindings remapped: {changed} rows")
         return changed
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to remap pdf filenames: {e}")
         return 0
     finally:
@@ -211,6 +216,7 @@ def delete_task_by_video(video_id: str, platform: str):
         db.commit()
         logger.info(f"Task(s) deleted for video_id: {video_id} and platform: {platform}")
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to delete task by video: {e}")
     finally:
         db.close()
@@ -233,6 +239,7 @@ def delete_task_by_task_id(task_id: str):
         logger.info(f"Task deleted by task_id: {task_id}")
         return info
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to delete task by task_id: {e}")
         return None
     finally:

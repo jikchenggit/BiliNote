@@ -53,32 +53,33 @@ Load unpacked at `chrome://extensions/` → select `BillNote_extension/extension
 
 ## Architecture
 
+> 详细规范请以根目录 [AGENTS.md](./AGENTS.md) 与 [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) 为准。
+
 **Backend** (`backend/`) — FastAPI app, entry point `main.py`:
-- `app/routers/` — API routes: `note.py` (generation), `provider.py`, `model.py`, `config.py`, `chat.py` (RAG Q&A on generated notes)
+- `app/routers/` — API routes: `note.py` (generation & status), `wiki_ext.py` (LLM Wiki & VLM), `auth_comments.py` (auth & comments), `chapter_manage.py` (bindings & asset replacement), `backup.py` (backup/restore/restart), `task_center.py`, `client_state.py`, `provider.py`, `model.py`, `config.py`
 - `app/services/` — Business logic:
   - `note.py` — `NoteGenerator` orchestrates the full pipeline (download → transcribe → LLM → notes)
-  - `task_serial_executor.py` — task queue
-  - `chat_service.py` + `chat_tools.py` + `vector_store.py` — RAG-based AI Q&A with Function Calling, indexing transcripts and video metadata
-  - `cookie_manager.py` — per-platform cookie storage; injected into yt-dlp by downloaders (e.g. Bilibili)
-  - `transcriber_config_manager.py` — persisted transcriber settings
+  - `task_serial_executor.py` — 2-worker concurrent task executor
+  - `wiki/` — Obsidian-style zero-embedding LLM Wiki engine (`frontmatter`, `slug`, `terms` BM25F, `graph` PPR, `store`, `ingest`, `query`, `lint`, `mineru`, `migrate`, `contradiction`, `replace`, `ledger`)
+  - `cookie_manager.py`, `transcriber_config_manager.py`, `storage_config_manager.py`, `ai_roles_manager.py`, `backup_service.py`, `task_center.py`
 - `app/downloaders/` — Platform adapters (bilibili, youtube, douyin, kuaishou, local) with shared `base.py` interface
-- `app/transcriber/` — Speech-to-text engines (fast-whisper, groq, bcut, kuaishou, mlx-whisper) with factory in `transcriber_provider.py`. YouTube path prefers existing subtitles and skips audio download when available.
+- `app/transcriber/` — Speech-to-text engines (fast-whisper, groq, bcut, kuaishou, mlx-whisper) with factory in `transcriber_provider.py`.
 - `app/gpt/` — LLM integration with factory pattern (`gpt_factory.py`), prompt templates (`prompt.py`, `prompt_builder.py`), and `request_chunker.py` for long transcripts
-- `app/db/` — SQLite + SQLAlchemy: DAO pattern (`provider_dao.py`, `model_dao.py`, `video_task_dao.py`), models in `models/`
-- `app/utils/` — `response.py` (ResponseWrapper for consistent JSON), `video_helper.py` (screenshots via FFmpeg), `export.py` (PDF/DOCX), `ppt_generator.py`, `minio_client.py`
+- `app/db/` — SQLite (WAL mode) + SQLAlchemy: DAO pattern (`provider_dao.py`, `model_dao.py`, `video_task_dao.py`), models in `models/`
+- `app/utils/` — `response.py`, `auth_deps.py`, `atomic_json.py`, `video_helper.py`, `export.py`
 - `app/validators/video_url_validator.py` — URL → platform detection (mirrored client-side in the extension)
 - `app/exceptions/` — `BizException` + handlers wired in `main.py` via `register_exception_handlers`
-- `backend/events/` — Blinker signal system for post-processing (e.g., temp file cleanup after transcription); registered in `lifespan` startup
-- `backend/ffmpeg_helper.py` — `ensure_ffmpeg_or_raise` is called at startup; respects `FFMPEG_BIN_PATH`
+- `backend/events/` — Blinker signal system for post-processing; registered in `lifespan` startup
+- `backend/ffmpeg_helper.py` — `ensure_ffmpeg_or_raise`
 
 **Frontend** (`BillNote_frontend/src/`) — React 19 + Vite + Tailwind + shadcn/ui:
-- `pages/HomePage/` — Main note generation UI: `NoteForm.tsx` (input), `MarkdownViewer.tsx` (preview), `MarkmapComponent.tsx` (mind map)
-- `pages/SettingPage/` — LLM provider management, system monitoring, transcriber config
-- `store/` — Zustand stores: `taskStore`, `modelStore`, `configStore`, `providerStore`. Persists to IndexedDB.
-- `services/` — Axios API clients matching backend routes
-- `hooks/useTaskPolling.ts` — Polls task status every 3 seconds
+- `pages/HomePage/` — Main workspace: `NoteForm.tsx`, `MarkdownViewer.tsx`, `ChatPanel.tsx`, `MarkmapComponent.tsx`
+- `pages/SettingPage/` — LLM provider management, storage & AI roles, backup/restore, user management, transcriber config
+- `components/ext/` — `KarpathyWikiTab.tsx`, `CourseBindingBoard.tsx`, `BackgroundTaskCenter.tsx`, `NotificationCenter.tsx`, `ChapterPdfTab.tsx`, `CommentsTab.tsx`, `VideoCropPlayer.tsx`
+- `store/` — Zustand stores: `taskStore` (IndexedDB), `courseStore`, `chatStore`, `authStore`, `notificationStore`, `modelStore`, `configStore`, `providerStore` (localStorage via `persistCompat.ts`)
+- `services/` — API clients (`note.ts`, `model.ts`, `downloader.ts`, `system.ts`)
+- `hooks/` — `useTaskPolling.ts`, `useClientStateSync.ts`, `useCheckBackend.ts`
 - `components/ui/` — shadcn/ui (Radix-based) components
-- `i18n/` — `react-i18next` setup with locale JSON in `i18n/locales/`; toggled via `components/LanguageSwitcher.tsx`
 - Path alias: `@` → `./src`
 
 **Core Workflow**: User submits URL → task queued → download video → extract audio (FFmpeg) → transcribe (Whisper/Groq/etc) → generate notes (LLM) → frontend polls for completion → display Markdown + mind map.
@@ -97,9 +98,9 @@ Load unpacked at `chrome://extensions/` → select `BillNote_extension/extension
 
 - **Ports**: Backend 8483, Frontend dev 3015, Docker maps 3015→80
 - **Environment**: Root `.env` (copy from `.env.example`). LLM API keys are configured through the UI, not env vars.
-- **Database**: SQLite at `backend/app/db/knote.db`, auto-initialized on first run
+- **Database**: SQLite at `backend/knote.db` (or `/app/backend/data/knote.db` in Docker), auto-initialized on first run
 - **FFmpeg**: Required system dependency for video/audio processing
-- **Vite proxy**: Dev server proxies `/api` and `/static` to backend (configured in `vite.config.ts`, reads env from parent dir; falls back to current dir when `DOCKER_BUILD` is set)
+- **Vite proxy**: Dev server proxies `/api`, `/static`, and `/uploads` to backend (configured in `vite.config.ts`, reads env from parent dir; falls back to current dir when `DOCKER_BUILD` is set)
 - **CORS**: `backend/main.py` uses a regex (`CORS_ORIGIN_REGEX`) that allows localhost, `tauri.localhost`, and `chrome-extension://` / `moz-extension://` origins — required for the desktop app and the browser extension.
 
 ## Code Style

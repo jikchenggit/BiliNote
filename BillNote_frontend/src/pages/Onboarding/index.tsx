@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { addProvider, addModel, testConnection, getProviderList, updateProviderById } from '@/services/model'
-import { getTranscriberConfig, updateTranscriberConfig } from '@/services/transcriber'
+import { updateTranscriberConfig } from '@/services/transcriber'
+import { resolveApiUrl } from '@/utils/apiUrl'
 import logo from '@/assets/icon.svg'
 import { REPO_URL } from '@/config/brand'
 
@@ -15,14 +16,9 @@ function errText(e: any): string {
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
-// 后端连通性自检不走共享 axios（会弹 toast），用裸 fetch 避免启动期 toast 叠堆
-function getBackendBase(): string {
-  const fromEnv = (import.meta as any).env?.VITE_API_BASE_URL as string | undefined
-  return ((fromEnv && fromEnv.length > 0) ? fromEnv : '/api').replace(/\/$/, '')
-}
 async function pingBackend(): Promise<boolean> {
   try {
-    const res = await fetch(`${getBackendBase()}/sys_check`)
+    const res = await fetch(resolveApiUrl('/api/sys_check'))
     if (!res.ok) return false
     const json = await res.json().catch(() => null)
     return json?.code === 0
@@ -63,7 +59,7 @@ const Onboarding = () => {
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1')
   const [modelName, setModelName] = useState('gpt-4o-mini')
-  const [providerId, setProviderId] = useState<string | null>(null)
+  const [, setProviderId] = useState<string | null>(null)
   const [savingProvider, setSavingProvider] = useState(false)
 
   // step 3

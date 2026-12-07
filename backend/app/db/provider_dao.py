@@ -48,6 +48,7 @@ def seed_default_providers():
         else:
             logger.info("All built-in providers already exist, skipping seed.")
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to seed default providers: {e}")
     finally:
         db.close()
@@ -62,7 +63,9 @@ def insert_provider(id: str, name: str, api_key: str, base_url: str, logo: str, 
         logger.info(f"Provider inserted successfully. id: {id}, name: {name}, type: {type_}")
         return id
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to insert provider: {e}")
+        raise
     finally:
         db.close()
 
@@ -114,7 +117,9 @@ def update_provider(id: str, **kwargs):
         db.commit()
         logger.info(f"Provider updated successfully. id: {id}, updated_fields: {list(kwargs.keys())}")
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to update provider: {e}")
+        raise
     finally:
         db.close()
 
@@ -128,6 +133,8 @@ def delete_provider(id: str):
             db.commit()
             logger.info(f"Provider deleted successfully. id: {id}")
     except Exception as e:
+        db.rollback()
         logger.error(f"Failed to delete provider: {e}")
+        raise
     finally:
         db.close()

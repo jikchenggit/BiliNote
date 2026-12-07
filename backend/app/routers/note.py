@@ -1,7 +1,9 @@
 # app/routers/note.py
+import ipaddress
 import json
 import os
 import shutil
+import socket
 import threading
 import uuid
 from pathlib import Path
@@ -21,7 +23,7 @@ from app.services.note import NoteGenerator, logger
 from app.services.task_control import task_control
 from app.services.task_serial_executor import task_serial_executor
 from app.utils.atomic_json import read_json_safe, write_json_atomic
-from app.utils.auth_deps import require_admin_dep
+from app.utils.auth_deps import require_admin_dep, require_login_dep
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import extract_video_id, normalize_video_url
 from app.validators.task_id_validator import ensure_task_id, validate_task_id_field
@@ -494,7 +496,8 @@ def _cleanup_task_files(task_id: str, video_id: str) -> None:
             logger.warning(f"删除向量索引失败: {e}")
 
     # 3. uploads 里的视频及衍生文件（mp3 / 封面）
-    uploads_dir = os.getenv("UPLOADS_DIR", "uploads")
+    from app.services.storage_config_manager import StorageConfigManager
+    uploads_dir = os.getenv("UPLOADS_DIR") or StorageConfigManager().get_raw_config().get("uploads_dir") or UPLOAD_DIR
     stem = video_id or ""
     if stem:
         stem_clean = os.path.splitext(os.path.basename(stem))[0]
@@ -528,11 +531,19 @@ def delete_task(data: DeleteTaskRequest, _user: dict = Depends(require_admin_dep
         return R.error(msg=str(e))
 
 
+_ALLOWED_UPLOAD_MEDIA_EXTS = {
+    ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".flv", ".wmv", ".ts",
+    ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac",
+}
+
+
 @router.post("/upload")
 def upload(file: UploadFile = File(...), _user: dict = Depends(require_admin_dep)):
     safe_name = Path(file.filename or "").name
     if not safe_name or safe_name in (".", ".."):
         raise HTTPException(status_code=400, detail="非法文件名")
+    if Path(safe_name).suffix.lower() not in _ALLOWED_UPLOAD_MEDIA_EXTS:
+        raise HTTPException(status_code=400, detail="仅支持常见音视频格式上传")
 
     from app.services.storage_config_manager import StorageConfigManager
     uploads_dir = os.getenv("UPLOADS_DIR") or StorageConfigManager().get_raw_config().get("uploads_dir") or UPLOAD_DIR
@@ -846,28 +857,83 @@ def resume_all_tasks(req: Optional[BatchTaskControlReq] = None, _user: dict = De
     return R.success({"resumed_count": len(resumed_ids), "resumed_ids": resumed_ids})
 
 
+_IMAGE_PROXY_ALLOWED_SUFFIXES = (
+    "hdslb.com",
+    "bilibili.com",
+    "ytimg.com",
+    "ggpht.com",
+    "douyinpic.com",
+    "byteimg.com",
+    "alicdn.com",
+    "qpic.cn",
+)
+_IMAGE_PROXY_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _validate_image_proxy_url(raw_url: str) -> str:
+    parsed = urlparse((raw_url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="非法图片 URL")
+    host = parsed.hostname.lower().rstrip(".")
+    if not any(host == suf or host.endswith(f".{suf}") for suf in _IMAGE_PROXY_ALLOWED_SUFFIXES):
+        raise HTTPException(status_code=400, detail="不允许的图片域名")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        raise HTTPException(status_code=400, detail="图片域名解析失败")
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="非法目标 IP")
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise HTTPException(status_code=400, detail="禁止访问内网或保留地址")
+    return raw_url.strip()
+
+
 @router.get("/image_proxy")
-async def image_proxy(request: Request, url: str):
+async def image_proxy(
+    request: Request,
+    url: str,
+    _user: dict = Depends(require_login_dep),
+):
+    safe_url = _validate_image_proxy_url(url)
     headers = {
         "Referer": "https://www.bilibili.com/",
         "User-Agent": request.headers.get("User-Agent", ""),
     }
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(url, headers=headers)
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            resp = await client.get(safe_url, headers=headers)
 
             if resp.status_code != 200:
                 raise HTTPException(status_code=resp.status_code, detail="图片获取失败")
 
-            content_type = resp.headers.get("Content-Type", "image/jpeg")
-            return StreamingResponse(
-                resp.aiter_bytes(),
+            content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if not content_type.startswith("image/"):
+                raise HTTPException(status_code=400, detail="上游响应非图片类型")
+
+            if len(resp.content) > _IMAGE_PROXY_MAX_BYTES:
+                raise HTTPException(status_code=413, detail="图片体积超过限制")
+
+            return Response(
+                content=resp.content,
                 media_type=content_type,
                 headers={
-                    "Cache-Control": "public, max-age=86400",  #  缓存一天
-                    "Content-Type": content_type,
-                }
+                    "Cache-Control": "public, max-age=86400",
+                    "X-Content-Type-Options": "nosniff",
+                },
             )
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail=f"图片代理请求失败: {e}")

@@ -5,23 +5,39 @@ import { legacyKey } from '@/config/brand'
 
 const dualStorage: StateStorage = {
   getItem: (name) => {
-    const cur = localStorage.getItem(name)
-    if (cur !== null) return cur
-    const old = localStorage.getItem(legacyKey(name))
-    if (old !== null) {
-      // 一次性拷贝到新键，后续读走新键
-      localStorage.setItem(name, old)
-      return old
+    try {
+      const cur = localStorage.getItem(name)
+      if (cur !== null) return cur
+      const old = localStorage.getItem(legacyKey(name))
+      if (old !== null) {
+        // 一次性拷贝到新键，后续读走新键
+        try {
+          localStorage.setItem(name, old)
+        } catch {
+          // ignore quota error on migration copy
+        }
+        return old
+      }
+    } catch {
+      // ignore storage read error
     }
     return null
   },
   setItem: (name, value) => {
-    localStorage.setItem(name, value)
-    localStorage.setItem(legacyKey(name), value)
+    try {
+      localStorage.setItem(name, value)
+      localStorage.setItem(legacyKey(name), value)
+    } catch (e) {
+      console.warn('localStorage 写入失败（可能已满）:', e)
+    }
   },
   removeItem: (name) => {
-    localStorage.removeItem(name)
-    localStorage.removeItem(legacyKey(name))
+    try {
+      localStorage.removeItem(name)
+      localStorage.removeItem(legacyKey(name))
+    } catch {
+      // ignore
+    }
   },
 }
 

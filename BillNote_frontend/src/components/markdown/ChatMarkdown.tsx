@@ -148,7 +148,7 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className =
     <div className={`chat-markdown ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
+        rehypePlugins={[rehypeKatex as any]}
         components={components as any}
       >
         {content || ''}

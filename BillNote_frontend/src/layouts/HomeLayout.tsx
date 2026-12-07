@@ -3,8 +3,6 @@ import {
   SlidersHorizontal,
   X,
   LogOut,
-  Shield,
-  GraduationCap,
   LayoutDashboard,
   Library,
   FilePlus2,

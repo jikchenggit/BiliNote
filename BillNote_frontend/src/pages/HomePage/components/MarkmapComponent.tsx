@@ -280,7 +280,7 @@ export interface MarkmapEditorProps {
 
 export default function MarkmapEditor({
   value,
-  onChange,
+  onChange: _onChange,
   toolbarItems,
   customButtons = [],
   height = '600px',
@@ -288,7 +288,7 @@ export default function MarkmapEditor({
   compactOverlay = false,
 }: MarkmapEditorProps) {
   const svgRef = useRef<SVGSVGElement>(null)
-  const mmRef = useRef<Markmap | undefined>()
+  const mmRef = useRef<Markmap | undefined>(undefined)
   const toolbarRef = useRef<HTMLDivElement>(null)
 
   // 用于跟踪是否处于全屏状态
@@ -643,7 +643,7 @@ export default function MarkmapEditor({
       maxWidth: 320,
       duration: 280,
       fitRatio: 0.96,
-    })
+    } as any)
     mmRef.current = mm
 
     if (toolbarRef.current) {

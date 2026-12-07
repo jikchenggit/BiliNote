@@ -8,25 +8,15 @@ import {
   FormLabel,
   FormControl,
   FormMessage,
-  FormDescription,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { useProviderStore } from '@/store/providerStore'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import { testConnection, fetchModels, deleteModelById } from '@/services/model.ts'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select.tsx' // ⚡新增 fetchModels
+import { testConnection, deleteModelById } from '@/services/model.ts'
 import { ModelSelector } from '@/components/Form/modelForm/ModelSelector.tsx'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert.tsx'
-import { Tags } from 'lucide-react'
 import { X } from 'lucide-react'
 import { useModelStore } from '@/store/modelStore'
 
@@ -40,26 +30,10 @@ const ProviderSchema = z.object({
 
 type ProviderFormValues = z.infer<typeof ProviderSchema>
 
-// ✅ Model表单schema
-const ModelSchema = z.object({
-  modelName: z.string().min(1, '请选择或填写模型名称'),
-})
-
-type ModelFormValues = z.infer<typeof ModelSchema>
-interface IModel {
-  id: string
-  created: number
-  object: string
-  owned_by: string
-  permission: string
-  root: string
-}
 const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
   let { id } = useParams()
-  const navigate = useNavigate()
   const isEditMode = !isCreate
 
-  const getProviderById = useProviderStore(state => state.getProviderById)
   const loadProviderById = useProviderStore(state => state.loadProviderById)
   const updateProvider = useProviderStore(state => state.updateProvider)
   const addNewProvider = useProviderStore(state => state.addNewProvider)
@@ -67,7 +41,6 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
   const [testing, setTesting] = useState(false)
   const [isBuiltIn, setIsBuiltIn] = useState(false)
   const loadModelsById= useModelStore(state => state.loadModelsById)
-  const [modelOptions, setModelOptions] = useState<IModel[]>([]) // ⚡新增，保存模型列表
   const [models, setModels] = useState<{ id: string; model_name: string }[]>([])
 
   // 保存/删除模型后重拉「已启用模型」，否则本地 state 停在进页时的快照，必须刷新才上屏
@@ -78,12 +51,7 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
     // 同步全局已启用模型列表（ChatPanel 设置弹层等消费方）
     void useModelStore.getState().loadEnabledModels()
   }
-  const [modelLoading, setModelLoading] = useState(false)
-  const randomColor = ()=>{
-    return '#' + Math.floor(Math.random() * 16777215).toString(16)
-  }
 
-  const [search, setSearch] = useState('')
   const providerForm = useForm<ProviderFormValues>({
     resolver: zodResolver(ProviderSchema),
     defaultValues: {
@@ -91,18 +59,6 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
       apiKey: '',
       baseUrl: '',
       type: 'custom',
-    },
-  })
-  const filteredModelOptions = modelOptions.filter(model => {
-    const keywords = search.trim().toLowerCase().split(/\s+/) // 支持多个关键词
-    const target = model.id.toLowerCase()
-    return keywords.every(kw => target.includes(kw))
-  })
-
-  const modelForm = useForm<ModelFormValues>({
-    resolver: zodResolver(ModelSchema),
-    defaultValues: {
-      modelName: '',
     },
   })
 
@@ -133,11 +89,11 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
     }
     load()
   }, [id])
-  const handelDelete=async (modelId)=>{
+  const handelDelete=async (modelId: number | string)=>{
     if (!window.confirm('确定要删除这个模型吗？')) return
 
     try {
-      const res = await deleteModelById(modelId)
+      const res = await deleteModelById(Number(modelId))
       console.log('🔧 删除结果:', res)
 
       toast.success('删除成功')
@@ -171,48 +127,18 @@ const ProviderForm = ({ isCreate = false }: { isCreate?: boolean }) => {
     }
   }
 
-  // 加载模型列表
-  const handleModelLoad = async () => {
-    const values = providerForm.getValues()
-    if (!values.apiKey || !values.baseUrl) {
-      toast.error('请先填写 API Key 和 Base URL')
-      return
-    }
-    try {
-      setModelLoading(true) // ✅ 开始 loading
-      const res = await fetchModels(id!, { noCache: true }) // 这里稍后解释
-      if (res.data.code === 0 && res.data.data.models.data.length > 0) {
-        setModelOptions(res.data.data.models.data)
-        console.log('🔧 模型列表:', res.data.data)
-        toast.success('模型列表加载成功 🎉')
-      } else {
-        toast.error('未获取到模型列表')
-      }
-    } catch (error) {
-      toast.error('加载模型列表失败')
-    } finally {
-      setModelLoading(false) // ✅ 结束 loading
-    }
-  }
-
   // 保存Provider信息
   const onProviderSubmit = async (values: ProviderFormValues) => {
     if (isEditMode) {
-      await updateProvider({ ...values, id: id! })
+      await updateProvider({ ...values, apiKey: values.apiKey || '', id: id!, logo: 'custom', enabled: 1 })
       toast.success('更新供应商成功')
     } else {
-       id = await addNewProvider({ ...values })
+      id = await addNewProvider({ ...values, apiKey: values.apiKey || '', id: '', logo: 'custom', enabled: 1 })
 
       toast.success('新增供应商成功')
     }
     // 刷新页面
 
-  }
-
-  // 保存Model信息
-  const onModelSubmit = async (values: ModelFormValues) => {
-    toast.success(`保存模型: ${values.modelName}`)
-    await loadModelsById(id!)
   }
 
   if (loading) return <div className="p-4">加载中...</div>

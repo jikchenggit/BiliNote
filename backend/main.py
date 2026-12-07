@@ -334,11 +334,13 @@ app.mount(static_path, StaticFiles(directory=static_dir), name="static")
 app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
 
 
-
-
-
-
-
+# 头像内容哈希文件名 -> immutable 缓存；仅 avatars 子路径，勿全局加（破坏视频 Range）
+@app.middleware("http")
+async def _avatar_immutable_cache(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/uploads/avatars/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 if __name__ == "__main__":
@@ -348,11 +350,3 @@ if __name__ == "__main__":
     host = str(os.getenv("BACKEND_HOST", "0.0.0.0")).split("#", 1)[0].strip() or "0.0.0.0"
     logger.info(f"Starting server on {host}:{port}")
     uvicorn.run(app, host=host, port=port, reload=False)
-
-# 头像内容哈希文件名 -> immutable 缓存；仅 avatars 子路径，勿全局加（破坏视频 Range）
-@app.middleware("http")
-async def _avatar_immutable_cache(request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith("/uploads/avatars/"):
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    return response

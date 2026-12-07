@@ -20,6 +20,7 @@ def model_list():
         return R.success(modelService.get_all_models(True),msg="获取模型列表成功")
     except Exception as e:
         return R.error(e)
+@router.delete("/models/delete/{model_id}")
 @router.get("/models/delete/{model_id}")
 def delete_model(model_id: int, _user: dict = Depends(require_admin_dep)):
     try:
@@ -31,7 +32,7 @@ def delete_model(model_id: int, _user: dict = Depends(require_admin_dep)):
     except Exception as e:
         return R.error(f"删除模型失败: {e}")
 @router.get("/model_list/{provider_id}")
-def model_list(provider_id):
+def model_list_by_provider(provider_id):
 
     return R.success(modelService.get_all_models_by_id(provider_id))
 

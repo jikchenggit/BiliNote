@@ -35,7 +35,7 @@ const DownloaderForm = () => {
     const loadCookie = async () => {
       setLoading(true) // 🔁 切换平台时显示 loading
       try {
-        const res = await getDownloaderCookie(id)
+        const res = await getDownloaderCookie(id!)
         const cookie = res?.cookie || ''
         form.reset({ cookie }) // ✅ 正确重置表单值
       } catch (e) {
@@ -49,7 +49,7 @@ const DownloaderForm = () => {
     if (id) loadCookie()
   }, [id]) // 🔁 每当 id 变化时触发
 
-  const onSubmit = async values => {
+  const onSubmit = async (values: { cookie?: string }) => {
     try {
       await updateDownloaderCookie({
         platform: id,

@@ -1,0 +1,35 @@
+name: Frontend Check
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'BillNote_frontend/**'
+      - '.github/workflows/frontend-check.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'BillNote_frontend/**'
+
+jobs:
+  typecheck-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: BillNote_frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          cache-dependency-path: BillNote_frontend/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript strict check
+        run: npx tsc -p tsconfig.app.json --noEmit
+      - name: Vite production build
+        run: pnpm build

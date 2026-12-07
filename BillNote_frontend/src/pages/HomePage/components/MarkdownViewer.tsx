@@ -3,7 +3,6 @@ import ReactMarkdown from 'react-markdown'
 import { Button } from '@/components/ui/button.tsx'
 import {
   Copy,
-  Download,
   ArrowRight,
   Play,
   Pause,
@@ -92,7 +91,7 @@ async function copyTextWithFallback(text: string): Promise<void> {
   textarea.select()
   const ok = document.execCommand('copy')
   document.body.removeChild(textarea)
-  if (!ok) throw new Error('execCommand failed')
+  if (!ok) throw new globalThis.Error('execCommand failed')
 }
 
 /**
@@ -187,7 +186,7 @@ function createMarkdownComponents(baseURL: string) {
           const id = decodeURIComponent(href.slice(1))
 
           // 1. 优先精确匹配 id
-          let target = document.getElementById(id)
+          let target: Element | null = document.getElementById(id)
 
           // 2. 精确失败时按 heading 文本模糊匹配
           // LLM 生成的目录锚点可能和 heading 实际文本不完全一致
@@ -392,7 +391,7 @@ function createMarkdownComponents(baseURL: string) {
 }
 
 const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
-  const [copied, setCopied] = useState(false)
+  const [, setCopied] = useState(false)
   const [currentVerId, setCurrentVerId] = useState<string>('')
   const [selectedContent, setSelectedContent] = useState<string>('')
   const [modelName, setModelName] = useState<string>('')
@@ -495,12 +494,12 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   useEffect(() => {
     if (!currentTask) return
 
-    if (!isMultiVersion) {
+    if (!Array.isArray(currentTask.markdown)) {
       setCurrentVerId('') // 清空旧版本 ID
       setModelName(currentTask.formData.model_name)
-      setStyle(currentTask.formData.style)
+      setStyle(currentTask.formData.style || '')
       setCreateTime(currentTask.createdAt)
-      setSelectedContent(currentTask?.markdown)
+      setSelectedContent(typeof currentTask.markdown === 'string' ? currentTask.markdown : '')
     } else {
       const latestVersion = [...currentTask.markdown].sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
@@ -512,7 +511,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }
   }, [currentTask?.id, taskStatus])
   useEffect(() => {
-    if (!currentTask || !isMultiVersion) return
+    if (!currentTask || !Array.isArray(currentTask.markdown)) return
 
     const currentVer = currentTask.markdown.find(v => v.ver_id === currentVerId)
     if (currentVer) {
@@ -596,7 +595,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               />
             </div>
           </div>
-          {!isPausedSingle && <Loading className="h-5 w-5" />}
+          {!isPausedSingle && <Loading />}
           <div className="text-center text-sm">
             <p className="text-lg font-bold text-slate-800 dark:text-foreground">
               {isPausedSingle ? '任务已暂停：' : '正在生成笔记：'}
@@ -654,9 +653,11 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           <p className="text-lg font-bold text-red-500">笔记生成失败</p>
           <p className="mt-2 mb-2 text-xs text-red-400">请检查后台或稍后再试</p>
 
-          <Button onClick={() => retryTask(currentTask.id)} size="lg">
-            重试
-          </Button>
+          {currentTask && (
+            <Button onClick={() => retryTask(currentTask.id)} size="lg">
+              重试
+            </Button>
+          )}
         </div>
       </div>
     )
@@ -671,7 +672,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         setCurrentVerId={setCurrentVerId}
         modelName={modelName}
         style={style}
-        noteStyles={noteStyles}
+        noteStyles={[...noteStyles]}
         onCopy={handleCopy}
         onDownload={handleDownload}
         createAt={createTime}
@@ -818,7 +819,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                         <div className="markdown-body w-full">
                           <ReactMarkdown
                             remarkPlugins={remarkPlugins}
-                            rehypePlugins={rehypePlugins}
+                            rehypePlugins={rehypePlugins as any}
                             components={markdownComponents}
                           >
                             {selectedContent.replace(/^>\s*来源链接：[^\n]*\n*/m, '')}

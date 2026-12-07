@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -28,6 +29,21 @@ logger = get_logger(__name__)
 
 VALID_SCOPES = ("config", "courses", "all")
 CONFIG_TABLES = ("providers", "models", "auth_users")
+
+
+@contextlib.contextmanager
+def _sqlite_tx(db_file: Path):
+    conn = sqlite3.connect(str(db_file), timeout=30.0)
+    try:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=30000")
+        except Exception:
+            pass
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 COURSE_TABLES = ("video_tasks", "course_comments", "study_progress", "chat_feedback")
 
 
@@ -236,7 +252,7 @@ def clear_all_kb_sync() -> dict:
     # 清理 video_tasks 数据库记录
     db_file = _db_path()
     if db_file.exists():
-        with sqlite3.connect(str(db_file)) as conn:
+        with _sqlite_tx(db_file) as conn:
             exists = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='video_tasks'"
             ).fetchone()
@@ -437,7 +453,7 @@ def run_backup_create(
                             zf.write(f, f"config/{f.name}")
                             file_count += 1
                 if db_file.exists():
-                    with sqlite3.connect(str(db_file)) as conn:
+                    with _sqlite_tx(db_file) as conn:
                         cfg_dump = _dump_tables(conn, CONFIG_TABLES)
                     zf.writestr("db/config_db.json", json.dumps(cfg_dump, ensure_ascii=False, indent=2))
                     file_count += 1
@@ -451,7 +467,7 @@ def run_backup_create(
                 file_count += _add_dir_to_zip(zf, dirs["uploads_dir"], "files/uploads")
                 file_count += _add_dir_to_zip(zf, dirs["screenshots_dir"], "files/screenshots")
                 if db_file.exists():
-                    with sqlite3.connect(str(db_file)) as conn:
+                    with _sqlite_tx(db_file) as conn:
                         course_dump = _dump_tables(conn, COURSE_TABLES)
                     zf.writestr("db/courses_db.json", json.dumps(course_dump, ensure_ascii=False, indent=2))
                     file_count += 1
@@ -518,7 +534,7 @@ def run_backup_restore(job_id: str, zip_path: Path, scope: str = "all") -> None:
                         _safe_extract_member(zf, info, cfg_dir / rel, cfg_dir)
                 if "db/config_db.json" in names:
                     cfg_data = json.loads(zf.read("db/config_db.json").decode("utf-8"))
-                    with sqlite3.connect(str(db_file)) as conn:
+                    with _sqlite_tx(db_file) as conn:
                         _restore_tables(conn, cfg_data, CONFIG_TABLES)
                         conn.commit()
 
@@ -551,7 +567,7 @@ def run_backup_restore(job_id: str, zip_path: Path, scope: str = "all") -> None:
                 if "db/courses_db.json" in names:
                     task_center.update_job(job_id, stage="restoring_db", progress=85, message="正在恢复课程任务与评论数据库...")
                     course_data = json.loads(zf.read("db/courses_db.json").decode("utf-8"))
-                    with sqlite3.connect(str(db_file)) as conn:
+                    with _sqlite_tx(db_file) as conn:
                         _restore_tables(conn, course_data, COURSE_TABLES)
                         conn.commit()
 
@@ -606,7 +622,7 @@ def run_system_init(job_id: str, scope: str = "all") -> None:
             get_wiki_store(dirs["wiki_store_dir"], "kcsm")
 
             if db_file.exists():
-                with sqlite3.connect(str(db_file)) as conn:
+                with _sqlite_tx(db_file) as conn:
                     existing = {
                         r[0]
                         for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -625,7 +641,7 @@ def run_system_init(job_id: str, scope: str = "all") -> None:
                     except OSError:
                         pass
             if db_file.exists():
-                with sqlite3.connect(str(db_file)) as conn:
+                with _sqlite_tx(db_file) as conn:
                     existing = {
                         r[0]
                         for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()

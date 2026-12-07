@@ -7,7 +7,7 @@ import { get, set, del } from 'idb-keyval'
 import { cleanNoteMarkdown, stripThinking } from '@/utils/thinking'
 
 
-export type TaskStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILD'
+export type TaskStatus = 'PENDING' | 'RUNNING' | 'PAUSED' | 'SUCCESS' | 'FAILED' | 'FAILD'
 
 export interface AudioMeta {
   cover_url: string
@@ -58,13 +58,14 @@ export interface Task {
     quality: string
     model_name: string
     provider_id: string
+    style?: string
   }
 }
 
 interface TaskStore {
   tasks: Task[]
   currentTaskId: string | null
-  addPendingTask: (taskId: string, platform: string) => void
+  addPendingTask: (taskId: string, platform: string, formData?: any) => void
   updateTaskContent: (id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) => void
   removeTask: (id: string) => void
   markTasksQueueCleared: (ids: string[]) => void
@@ -72,7 +73,7 @@ interface TaskStore {
   clearTasks: () => void
   setCurrentTask: (taskId: string | null) => void
   getCurrentTask: () => Task | null
-  retryTask: (id: string) => void
+  retryTask: (id: string, payload?: any) => void
   refreshTaskTranscript: (id: string, transcript: Transcript) => void
   /** 云同步水合：按 id 并集合并章节元数据（本地正文/转写优先保留） */
   hydrateTasksMeta: (metaTasks: any[], currentTaskId: string | null) => void

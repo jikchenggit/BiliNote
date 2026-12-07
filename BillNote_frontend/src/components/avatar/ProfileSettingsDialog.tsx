@@ -1,6 +1,6 @@
 // 个人资料弹窗：改名 + 预设画廊 + 自定义上传（canvas 256px WebP 客户端压缩）。
 // 自管理开关：监听 window 'knote-open-profile' 事件（HomeLayout 用户菜单派发）。
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { ImagePlus, Check } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'

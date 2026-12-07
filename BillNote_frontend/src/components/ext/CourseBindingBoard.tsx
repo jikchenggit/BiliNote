@@ -17,6 +17,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
+import { extractMarkdownText } from '@/utils/markdown'
 import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { useTaskStore } from '@/store/taskStore'
 import { wikiStageLabel, videoStageInfo } from '@/utils/taskProgress'
@@ -709,7 +710,7 @@ export const CourseBindingBoard: React.FC<CourseBindingBoardProps> = ({
     }
     // 视频节点：本地笔记内容重新入库（与自动入库入口同口径）
     const t = tasks.find(x => x.id === selected.id)
-    const content = typeof t?.markdown === 'string' ? t.markdown.trim() : ''
+    const content = extractMarkdownText(t?.markdown)
     if (content.length < 10) {
       toast.error('本地无有效笔记内容，请先在笔记页打开该章节后再重新入库')
       return

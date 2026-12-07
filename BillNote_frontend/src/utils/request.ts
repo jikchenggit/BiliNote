@@ -1,6 +1,19 @@
-import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
+import { resolveApiUrl } from '@/utils/apiUrl'
+
+// 响应拦截器已将 AxiosResponse<IResponse<T>> 解包为 T
+interface UnwrappedAxiosInstance extends AxiosInstance {
+  request<T = any, R = T, D = any>(config: AxiosRequestConfig<D>): Promise<R>;
+  get<T = any, R = T, D = any>(url: string, config?: AxiosRequestConfig<D>): Promise<R>;
+  delete<T = any, R = T, D = any>(url: string, config?: AxiosRequestConfig<D>): Promise<R>;
+  head<T = any, R = T, D = any>(url: string, config?: AxiosRequestConfig<D>): Promise<R>;
+  options<T = any, R = T, D = any>(url: string, config?: AxiosRequestConfig<D>): Promise<R>;
+  post<T = any, R = T, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>): Promise<R>;
+  put<T = any, R = T, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>): Promise<R>;
+  patch<T = any, R = T, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>): Promise<R>;
+}
 
 // 统一响应类型
 export interface IResponse<T = any> {
@@ -20,13 +33,11 @@ declare module 'axios' {
 // 模拟一个消息提示函数 (实际项目中会使用UI库的组件，如 Ant Design 的 message 或 Element UI 的 ElMessage)
 // This function simulates a message display (in real projects, you'd use a UI library's component)
 
-const baseURL = import.meta.env.VITE_API_BASE_URL;
-
-// 创建实例
- const request: AxiosInstance = axios.create({
-  baseURL: baseURL || '/api',
+// 创建实例（统一使用 resolveApiUrl('/api') 消除 VITE_API_BASE_URL 含/不含 /api 的歧义）
+const request: UnwrappedAxiosInstance = axios.create({
+  baseURL: resolveApiUrl('/api'),
   timeout: 10000,
-});
+}) as UnwrappedAxiosInstance;
 
 // 管理接口已强制管理员鉴权：统一给所有请求注入登录 token
 request.interceptors.request.use((config) => {
@@ -53,6 +64,11 @@ request.interceptors.response.use(
   },
   (error) => {
     const suppress = error?.config?.suppressToast === true
+    if (error?.response?.status === 401 && useAuthStore.getState().token) {
+      useAuthStore.getState().logout()
+      if (!suppress) toast.error('登录状态已过期，请重新登录')
+      return Promise.reject(error?.response?.data || { code: 401, msg: '未授权', data: null })
+    }
     // 网络/服务器错误
     const res = error?.response?.data as IResponse | undefined;
     if (res) {

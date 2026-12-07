@@ -17,7 +17,7 @@ function Checkbox({ className, checked, onChange, ...props }: React.ComponentPro
   const handleCheckChange = (newChecked: boolean) => {
     setIsChecked(newChecked);
     if (onChange) {
-      onChange({} as React.FormEvent<HTMLButtonElement>);
+      onChange({} as unknown as React.ChangeEvent<HTMLButtonElement>);
     }
   };
   

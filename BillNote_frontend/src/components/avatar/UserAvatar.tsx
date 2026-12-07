@@ -1,5 +1,4 @@
 // 统一头像渲染：preset:<id> -> 内联 SVG；URL -> img；空 -> 角色回退图标。
-import React from 'react'
 import { GraduationCap, ShieldCheck } from 'lucide-react'
 import { presetComponent } from './presets'
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { IProvider, IResponse } from '@/types'
+import { IProvider } from '@/types'
 import {
   addProvider,
   getProviderById,
@@ -11,11 +11,11 @@ interface ProviderStore {
   provider: IProvider[]
   setProvider: (provider: IProvider) => void
   setAllProviders: (providers: IProvider[]) => void
-  getProviderById: (id: number) => IProvider | undefined
+  getProviderById: (id: string) => IProvider | undefined
   getProviderList: () => IProvider[]
   fetchProviderList: () => Promise<void>
-  loadProviderById: (id: string) => Promise<void>
-  addNewProvider: (provider: IProvider) => Promise<void>
+  loadProviderById: (id: string) => Promise<IProvider>
+  addNewProvider: (provider: IProvider) => Promise<any>
   updateProvider: (provider: IProvider) => Promise<void>
 }
 
@@ -38,19 +38,16 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
   // 设置整个 provider 列表
   setAllProviders: providers => set({ provider: providers }),
   loadProviderById: async (id: string) => {
-    const res:IResponse<IProvider> = await getProviderById(id)
-
-      const item = res
-      return {
-        id: item.id,
-        name: item.name,
-        logo: item.logo,
-        apiKey: item.api_key,
-        baseUrl: item.base_url,
-        type: item.type,
-        enabled: item.enabled,
-      }
-
+    const item: any = await getProviderById(id)
+    return {
+      id: item.id,
+      name: item.name,
+      logo: item.logo,
+      apiKey: item.api_key,
+      baseUrl: item.base_url,
+      type: item.type,
+      enabled: item.enabled,
+    }
   },
   addNewProvider: async (provider: IProvider) => {
     const payload = {
@@ -59,16 +56,14 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
       base_url: provider.baseUrl,
     }
     try {
-      const res = await addProvider(payload)
-      if (res.data.code === 0) {
-        const item = res.data.data
-        console.log('Provider ', item)
-
+      // request.ts 拦截器已解包：成功时直接返回 data 部分
+      const item = await addProvider(payload)
+      if (item) {
         await get().fetchProviderList()
-        return  item
+        return item
       }
     } catch (error) {
-      console.error('Error fetching provider:', error)
+      console.error('Error adding provider:', error)
     }
   },
   // 按 id 获取单个 provider

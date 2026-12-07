@@ -4,6 +4,8 @@ import { useCourseStore, extractChapterName } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
 import { useNotificationStore } from '@/store/notificationStore'
 import { get_task_status } from '@/services/note.ts'
+import { extractMarkdownText } from '@/utils/markdown'
+import { apiFetch } from '@/utils/apiUrl'
 import { stripThinking } from '@/utils/thinking'
 
 const AUTO_INGESTED_KEY = 'knote-auto-ingested-tasks'
@@ -109,8 +111,6 @@ function submitAutoIngest(p: AutoIngestPayload, opts?: { force?: boolean }): voi
 export const useTaskPolling = (interval = 3000) => {
   const tasks = useTaskStore(state => state.tasks)
   const updateTaskContent = useTaskStore(state => state.updateTaskContent)
-  const updateTaskStatus = useTaskStore(state => state.updateTaskStatus)
-  const removeTask = useTaskStore(state => state.removeTask)
 
   const tasksRef = useRef(tasks)
 
@@ -191,7 +191,7 @@ export const useTaskPolling = (interval = 3000) => {
     if (!courseState.autoIngestToWiki) return
     if (useAuthStore.getState().user?.role !== 'admin') return
     const candidates = tasks.filter(
-      t => t.status === 'SUCCESS' && typeof t.markdown === 'string' && t.markdown.trim().length >= 10,
+      t => t.status === 'SUCCESS' && extractMarkdownText(t.markdown).length >= 10,
     )
     if (candidates.length === 0) return
     const courseNameOf = (t: (typeof candidates)[number]) => {
@@ -208,7 +208,7 @@ export const useTaskPolling = (interval = 3000) => {
         // global 模式台账一次返回全部课程；course 模式按候选任务所属课程逐库拉取
         let isGlobal = false
         try {
-          const scopeRes = await fetch('/api/ext/wiki/scope')
+          const scopeRes = await apiFetch('/api/ext/wiki/scope')
           if (scopeRes.ok) isGlobal = (await scopeRes.json())?.wiki_scope === 'global'
         } catch {
           // 范围拉取失败按 course 模式处理
@@ -218,7 +218,7 @@ export const useTaskPolling = (interval = 3000) => {
           : Array.from(new Set(candidates.map(courseNameOf)))
         const covered = new Set<string>()
         for (const cn of courseNames) {
-          const res = await fetch(`/api/ext/wiki/ingest-ledger?course=${encodeURIComponent(cn)}`)
+          const res = await apiFetch(`/api/ext/wiki/ingest-ledger?course=${encodeURIComponent(cn)}`)
           if (!res.ok) throw new Error(`ingest-ledger HTTP ${res.status}`)
           const d = await res.json()
           for (const it of Array.isArray(d.items) ? d.items : []) {
@@ -238,7 +238,7 @@ export const useTaskPolling = (interval = 3000) => {
             {
               taskId: t.id,
               title,
-              markdown: typeof t.markdown === 'string' ? t.markdown.trim() : '',
+              markdown: extractMarkdownText(t.markdown),
               courseName: courseNameOf(t),
               providerId: t.formData?.provider_id,
               modelName: t.formData?.model_name,

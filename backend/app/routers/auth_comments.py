@@ -4,6 +4,8 @@ Knote 鉴权与学员评论模块：
 2. 管理员批量辅助注册学员（支持邮箱列表一键批量生成初始密码）
 3. 学员评论（带视频时间戳与分类标签）+ 管理员一键 AI 总结课程与系统问题报告
 """
+import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -67,9 +69,24 @@ AUTH_SECRET = _load_or_create_auth_secret()
 
 
 def _conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_db_path()))
+    conn = sqlite3.connect(str(_db_path()), timeout=30.0)
     conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+    except Exception:
+        pass
     return conn
+
+
+@contextlib.contextmanager
+def _db_session():
+    conn = _conn()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _hash_password(password: str, salt: Optional[str] = None) -> str:
@@ -108,7 +125,7 @@ def _verify_token(token: str) -> Optional[dict]:
 
 
 def init_auth_and_comments_db() -> None:
-    with _conn() as conn:
+    with _db_session() as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS auth_users (
@@ -187,7 +204,7 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> dic
     payload = _verify_token(token)
     if not payload:
         raise HTTPException(status_code=401, detail="登录已过期或无效，请重新登录")
-    with _conn() as conn:
+    with _db_session() as conn:
         row = conn.execute(
             "SELECT id, email, name, role, enabled, avatar FROM auth_users WHERE id = ?",
             (payload.get("uid"),),
@@ -245,7 +262,7 @@ class UpdateUserReq(BaseModel):
 def login(req: LoginReq):
     init_auth_and_comments_db()
     email = req.email.strip().lower()
-    with _conn() as conn:
+    with _db_session() as conn:
         row = conn.execute(
             "SELECT id, email, name, role, password_hash, enabled, avatar FROM auth_users WHERE email = ?",
             (email,),
@@ -278,7 +295,7 @@ def register(req: RegisterReq):
         raise HTTPException(status_code=400, detail="请输入有效的邮箱地址")
     name = (req.name or "").strip() or email.split("@")[0]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with _conn() as conn:
+    with _db_session() as conn:
         exists = conn.execute("SELECT id FROM auth_users WHERE email = ?", (email,)).fetchone()
         if exists:
             raise HTTPException(status_code=400, detail="该邮箱已被注册，请直接登录")
@@ -313,7 +330,7 @@ def get_me(user: dict = Depends(get_current_user)):
 
 @router.post("/auth/change-password")
 def change_password(req: ChangePasswordReq, user: dict = Depends(get_current_user)):
-    with _conn() as conn:
+    with _db_session() as conn:
         row = conn.execute("SELECT password_hash FROM auth_users WHERE id = ?", (user["id"],)).fetchone()
         if not row or not _verify_password(req.old_password, row["password_hash"]):
             raise HTTPException(status_code=400, detail="原密码不正确")
@@ -328,7 +345,7 @@ def change_password(req: ChangePasswordReq, user: dict = Depends(get_current_use
 @router.get("/auth/users")
 def list_users(_admin: dict = Depends(require_admin)):
     init_auth_and_comments_db()
-    with _conn() as conn:
+    with _db_session() as conn:
         rows = conn.execute(
             "SELECT id, email, name, role, enabled, created_at FROM auth_users ORDER BY id ASC"
         ).fetchall()
@@ -342,7 +359,7 @@ def batch_register_users(req: BatchRegisterReq, _admin: dict = Depends(require_a
     created = []
     skipped = []
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with _conn() as conn:
+    with _db_session() as conn:
         for item in req.users:
             email = item.email.strip().lower()
             if not email or "@" not in email:
@@ -371,7 +388,7 @@ def batch_register_users(req: BatchRegisterReq, _admin: dict = Depends(require_a
 def update_user(user_id: int, req: UpdateUserReq, admin: dict = Depends(require_admin)):
     if user_id == admin["id"] and req.enabled is False:
         raise HTTPException(status_code=400, detail="不能禁用当前登录的管理员账号")
-    with _conn() as conn:
+    with _db_session() as conn:
         row = conn.execute("SELECT id FROM auth_users WHERE id = ?", (user_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="用户不存在")
@@ -394,7 +411,7 @@ def update_user(user_id: int, req: UpdateUserReq, admin: dict = Depends(require_
 def delete_user(user_id: int, admin: dict = Depends(require_admin)):
     if user_id == admin["id"]:
         raise HTTPException(status_code=400, detail="不能删除当前登录的管理员账号")
-    with _conn() as conn:
+    with _db_session() as conn:
         conn.execute("DELETE FROM auth_users WHERE id = ?", (user_id,))
         conn.commit()
     return {"ok": True}
@@ -423,6 +440,7 @@ class AnalyzeCommentsReq(BaseModel):
 def list_comments(
     course: Optional[str] = Query(default=None),
     task_id: Optional[str] = Query(default=None),
+    user: dict = Depends(get_current_user),
 ):
     init_auth_and_comments_db()
     sql = "SELECT * FROM course_comments WHERE 1=1"
@@ -434,16 +452,24 @@ def list_comments(
         sql += " AND task_id = ?"
         params.append(task_id)
     sql += " ORDER BY id DESC LIMIT 200"
-    with _conn() as conn:
+    with _db_session() as conn:
         rows = conn.execute(sql, params).fetchall()
-    return {"comments": [dict(r) for r in rows]}
+    is_admin = user.get("role") == "admin"
+    my_email = user.get("email")
+    comments = []
+    for r in rows:
+        item = dict(r)
+        if not is_admin and item.get("user_email") != my_email:
+            item["user_email"] = ""
+        comments.append(item)
+    return {"comments": comments}
 
 
 @router.post("/comments")
 def create_comment(req: CreateCommentReq, user: dict = Depends(get_current_user)):
     init_auth_and_comments_db()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with _conn() as conn:
+    with _db_session() as conn:
         cur = conn.execute(
             """
             INSERT INTO course_comments
@@ -471,7 +497,7 @@ def create_comment(req: CreateCommentReq, user: dict = Depends(get_current_user)
 
 @router.delete("/comments/{comment_id}")
 def delete_comment(comment_id: int, user: dict = Depends(get_current_user)):
-    with _conn() as conn:
+    with _db_session() as conn:
         row = conn.execute("SELECT user_email FROM course_comments WHERE id = ?", (comment_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="评论不存在")
@@ -495,7 +521,7 @@ def analyze_comments_with_ai(req: AnalyzeCommentsReq, _admin: dict = Depends(req
         sql += " AND task_id = ?"
         params.append(req.task_id)
     sql += " ORDER BY id DESC LIMIT 150"
-    with _conn() as conn:
+    with _db_session() as conn:
         rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
     if not rows:
@@ -550,7 +576,7 @@ def report_study_progress(req: ReportProgressReq, user: dict = Depends(get_curre
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     ratio = max(0.0, min(1.0, req.progress_ratio))
     completed = 1 if (req.completed or ratio >= 0.9) else 0
-    with _conn() as conn:
+    with _db_session() as conn:
         conn.execute(
             """
             INSERT INTO study_progress (user_id, task_id, completed, progress_ratio, updated_at)
@@ -573,7 +599,7 @@ def get_study_progress(
 ):
     """查询当前学员的学习进度：返回每个 task_id 的完成状态 + 各课程汇总。"""
     init_auth_and_comments_db()
-    with _conn() as conn:
+    with _db_session() as conn:
         rows = conn.execute(
             "SELECT task_id, completed, progress_ratio, updated_at FROM study_progress WHERE user_id = ?",
             (user["id"],),
@@ -586,7 +612,7 @@ def get_study_progress(
 def get_all_study_progress(_admin: dict = Depends(require_admin)):
     """管理员：查看全部学员的学习进度汇总。"""
     init_auth_and_comments_db()
-    with _conn() as conn:
+    with _db_session() as conn:
         rows = conn.execute(
             """
             SELECT sp.user_id, au.name, au.email, sp.task_id, sp.completed, sp.progress_ratio, sp.updated_at
@@ -663,18 +689,40 @@ def patch_profile(body: ProfilePatch, user=Depends(get_current_user)):
     return {"code": 0, "msg": "success", "data": {"id": row[0], "email": row[1], "name": row[2], "role": row[3], "avatar": row[4] or ""}}
 
 
+def _detect_image_ext(data: bytes) -> Optional[str]:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return None
+
+
 @router.post("/auth/avatar")
 async def upload_avatar(file: UploadFile = File(...), user=Depends(get_current_user)):
-    if file.content_type not in ("image/png", "image/jpeg", "image/webp"):
-        raise HTTPException(status_code=422, detail="仅支持 png/jpeg/webp")
-    data = await file.read()
-    if len(data) > 2 * 1024 * 1024:
-        raise HTTPException(status_code=422, detail="头像不能超过 2MB")
+    if file.content_type not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+        raise HTTPException(status_code=422, detail="仅支持 png/jpeg/webp/gif")
+    max_bytes = 2 * 1024 * 1024
+    buf = bytearray()
+    while True:
+        chunk = await file.read(64 * 1024)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(status_code=413, detail="头像不能超过 2MB")
+    data = bytes(buf)
+    ext = _detect_image_ext(data)
+    if not ext:
+        raise HTTPException(status_code=422, detail="文件内容不是有效的图片格式")
     digest = hashlib.sha256(data).hexdigest()[:12]
-    uploads_dir = Path(os.getenv("UPLOADS_DIR", "uploads"))
+    from app.services.storage_config_manager import StorageConfigManager
+    uploads_dir = Path(os.getenv("UPLOADS_DIR") or StorageConfigManager().get_raw_config().get("uploads_dir") or "uploads")
     av_dir = uploads_dir / "avatars"
     av_dir.mkdir(parents=True, exist_ok=True)
-    ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[file.content_type]
     fname = f"{user['id']}_{digest}.{ext}"
     (av_dir / fname).write_bytes(data)
     url = f"/uploads/avatars/{fname}"

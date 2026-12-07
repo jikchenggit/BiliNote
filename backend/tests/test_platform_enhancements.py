@@ -1042,3 +1042,42 @@ def test_task_center_queued_status_and_ordering(isolated_env, monkeypatch):
     ids = [t["id"] for t in tasks]
     assert ids.index("vid_running") < ids.index("vid_queued")
     assert ids.index(wiki_running) < ids.index(wiki_queued)
+
+
+def test_security_hardening_guards(isolated_env, monkeypatch):
+    from app.services.provider import ProviderService
+
+    # 1) ProviderService.mask_key(None) 不应抛 TypeError
+    assert ProviderService.mask_key(None) == ""
+
+    # 2) 未登录访问 AI 问答 / image_proxy / comments 必须返回 401
+    client_no_auth = _build_client(monkeypatch, role="student")
+    assert client_no_auth.get("/api/image_proxy", params={"url": "https://i0.hdslb.com/a.jpg"}).status_code == 401
+    assert client_no_auth.post(
+        "/api/ext/wiki/query", json={"question": "test", "course": "kcsm"}
+    ).status_code == 401
+    assert client_no_auth.post(
+        "/api/ext/wiki/query-stream", json={"question": "test", "course": "kcsm"}
+    ).status_code == 401
+    assert client_no_auth.post(
+        "/api/ext/vlm/ask-frame",
+        json={"cropped_image_b64": "data:image/png;base64,AA==", "question": "这是什么"},
+    ).status_code == 401
+
+    # 3) 已登录但 image_proxy 目标为非白名单域名或内网地址 -> 400
+    auth = {"Authorization": "Bearer student-tok"}
+    assert client_no_auth.get(
+        "/api/image_proxy", params={"url": "http://127.0.0.1:8483/secret.png"}, headers=auth
+    ).status_code == 400
+    assert client_no_auth.get(
+        "/api/image_proxy", params={"url": "https://evil.example.com/x.png"}, headers=auth
+    ).status_code == 400
+
+    # 4) /api/upload 拒绝高危非音视频扩展名
+    admin_client = _build_client(monkeypatch, role="admin")
+    r_up = admin_client.post(
+        "/api/upload",
+        files={"file": ("xss.html", b"<script>alert(1)</script>", "text/html")},
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert r_up.status_code == 400

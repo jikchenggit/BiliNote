@@ -13,7 +13,6 @@
   <img src="https://img.shields.io/badge/frontend-react%2019-blue" />
   <img src="https://img.shields.io/badge/backend-fastapi%20%2B%20uv-green" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20DeepSeek%20%7C%20Qwen%20%7C%20MiniMax-ff69b4" />
-  <img src="https://img.shields.io/badge/docker-jikcheng%2Fbilinote-blue" />
   <img src="https://img.shields.io/badge/status-active-success" />
 </p>
 
@@ -55,8 +54,8 @@ Knote（fork 自上游 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/B
 
 ## 📝 使用文档
 详细文档可以查看[这里](https://docs.bilinote.app/)
-## 📦 桌面版下载
-本项目提供了 Windows 和 macOS 桌面客户端，可在 [Releases](https://github.com/JefferyHcool/BiliNote/releases) 页面下载最新版本。
+## 📦 桌面版构建
+本项目支持基于 Tauri 2 构建 Windows / macOS / Linux 桌面客户端（源码位于 `BillNote_frontend/src-tauri`），可参考 [Knote部署笔记.md](./Knote部署笔记.md) 自行打包。
 
 > Windows 用户请注意：一定要在没有中文路径的环境下运行。
 

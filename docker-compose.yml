@@ -47,8 +47,6 @@ services:
       dockerfile: BillNote_frontend/Dockerfile
       args:
         BASE_REGISTRY: ${BASE_REGISTRY:-docker.io}
-    env_file:
-      - .env
     expose:
       - "80"  # 不暴露给宿主机，只供 nginx 访问
     restart: unless-stopped

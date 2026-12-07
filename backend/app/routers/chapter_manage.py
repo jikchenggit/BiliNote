@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import hashlib
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -268,6 +269,17 @@ def bind(req: BindRequest, _user: dict = Depends(require_admin_dep)):
 # ── 接口 2：替换视频文件 ──────────────────────────────────────────────────
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
 @router.post("/replace-video")
 def replace_video(
     task_id: str = Form(...),
@@ -286,28 +298,37 @@ def replace_video(
             raise HTTPException(status_code=404, detail="任务不存在")
         _ensure_not_in_flight(task_id)
 
-        # 内容相同直接跳过：与磁盘当前视频比 sha256，相同不动任何资产
-        data = file.file.read()
-        current = _find_video_file(rec)
-        if (
-            current is not None
-            and hashlib.sha256(current.read_bytes()).hexdigest() == hashlib.sha256(data).hexdigest()
-        ):
-            return R.success({
-                "skipped": True,
-                "identical": True,
-                "task_id": task_id,
-                "display_name": rec.get("display_name") or "",
-            })
-        file.file.seek(0)
-
         safe_name = _safe_filename(file.filename or "")
         uploads_dir = _uploads_dir()
         uploads_dir.mkdir(parents=True, exist_ok=True)
-
         dest = uploads_dir / safe_name
-        with open(dest, "wb") as f:
-            shutil.copyfileobj(file.file, f, length=1024 * 1024)
+        tmp_dest = uploads_dir / f".{safe_name}.{uuid.uuid4().hex[:8]}.tmp"
+
+        # 流式分块写入临时文件同时计算 SHA-256，避免大视频全量进内存 OOM
+        upload_hasher = hashlib.sha256()
+        try:
+            with open(tmp_dest, "wb") as out_f:
+                while True:
+                    chunk = file.file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    upload_hasher.update(chunk)
+                    out_f.write(chunk)
+
+            current = _find_video_file(rec)
+            if current is not None and _sha256_file(current) == upload_hasher.hexdigest():
+                tmp_dest.unlink(missing_ok=True)
+                return R.success({
+                    "skipped": True,
+                    "identical": True,
+                    "task_id": task_id,
+                    "display_name": rec.get("display_name") or "",
+                })
+
+            os.replace(tmp_dest, dest)
+        except Exception:
+            tmp_dest.unlink(missing_ok=True)
+            raise
 
         # 台账/去重/看板都以 DB video_id + display_name 为口径，只换文件不改库
         # 会导致 match_key 失配；这里同步补齐（insert_video_task 幂等 upsert）。

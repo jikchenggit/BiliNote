@@ -80,3 +80,36 @@ def test_avatar_column_idempotent_and_legacy_db(tmp_path, monkeypatch):
     cols = [r[1] for r in conn.execute("PRAGMA table_info(auth_users)")]
     conn.close()
     assert "avatar" in cols
+
+
+def test_comments_auth_email_masking_and_avatar_magic_check(client):
+    # 1) 未登录读取评论 -> 401
+    assert client.get("/api/comments").status_code == 401
+
+    tok_a = _register(client, email="stu_a@knote.local")
+    tok_b = _register(client, email="stu_b@knote.local")
+    h_a = {"Authorization": f"Bearer {tok_a}"}
+    h_b = {"Authorization": f"Bearer {tok_b}"}
+
+    # 2) 伪造 image/png Content-Type 但内容非图片 -> 422
+    r_bad_avatar = client.post(
+        "/api/auth/avatar",
+        files={"file": ("evil.png", b"<script>alert(1)</script>", "image/png")},
+        headers=h_a,
+    )
+    assert r_bad_avatar.status_code == 422
+
+    # 3) A 发一条评论，B 读取时 A 的 user_email 应脱敏为空串，A 自己读取可见
+    r_post = client.post(
+        "/api/comments",
+        json={"course": "kcsm", "task_id": "t1", "chapter_title": "ch1", "content": "有疑问"},
+        headers=h_a,
+    )
+    assert r_post.status_code == 200
+
+    comments_for_b = client.get("/api/comments", headers=h_b).json()["comments"]
+    assert len(comments_for_b) == 1
+    assert comments_for_b[0]["user_email"] == ""
+
+    comments_for_a = client.get("/api/comments", headers=h_a).json()["comments"]
+    assert comments_for_a[0]["user_email"] == "stu_a@knote.local"

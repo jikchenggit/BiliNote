@@ -62,6 +62,7 @@ from app.services.wiki import store as wiki_store
 from app.services.wiki.llm import LlmGateway
 from app.services.wiki.store import get_wiki_store, load_schema, list_all_pages
 from app.utils.atomic_json import read_json_safe, write_json_atomic
+from app.utils.auth_deps import require_login_dep
 from app.utils.logger import get_logger
 
 load_dotenv()
@@ -1404,7 +1405,7 @@ def delete_raw_file(
 
 
 @router.post("/vlm/ask-frame")
-def ask_cropped_frame(req: FrameAskReq):
+def ask_cropped_frame(req: FrameAskReq, _user: dict = Depends(require_login_dep)):
     # 视觉推理可能超过反代空闲超时（~60s），慢调用自动转心跳流式保活
     def _work():
         client, model = resolve_llm(req.provider_id, req.model_name, role="vlm")
@@ -1994,7 +1995,7 @@ def get_raw_text(filename: str, course: str = Query(default="kcsm")):
 
 
 @router.post("/wiki/query")
-def query_wiki(req: WikiQueryReq):
+def query_wiki(req: WikiQueryReq, _user: dict = Depends(require_login_dep)):
     """
     五级种子级联检索 + 有据作答。
 
@@ -2032,7 +2033,7 @@ def query_wiki(req: WikiQueryReq):
 
 
 @router.post("/wiki/query-stream")
-def query_wiki_stream(req: WikiQueryReq):
+def query_wiki_stream(req: WikiQueryReq, _user: dict = Depends(require_login_dep)):
     """流式问答：NDJSON 事件流（stage / delta / done / error）。
 
     检索管线与 /wiki/query 完全一致；区别在于阶段提示实时下发、

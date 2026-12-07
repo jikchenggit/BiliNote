@@ -13,8 +13,6 @@ export const HomePage: FC = () => {
 
   const [status, setStatus] = useState<ViewStatus>('idle')
 
-  const content = currentTask?.markdown || ''
-
   useEffect(() => {
     if (!currentTask) {
       setStatus('idle')
@@ -37,7 +35,7 @@ export const HomePage: FC = () => {
   return (
     <HomeLayout
       NoteForm={<NoteForm />}
-      Preview={<MarkdownViewer status={status} />}
+      Preview={<MarkdownViewer status={status} content={currentTask?.markdown || ''} />}
       History={<History />}
     />
   )

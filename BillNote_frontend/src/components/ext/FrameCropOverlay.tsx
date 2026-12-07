@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { readJsonResponse } from '@/utils/request'
+import { apiFetch } from '@/utils/apiUrl'
 
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>
@@ -73,7 +74,7 @@ export const FrameCropOverlay: React.FC<Props> = ({
     setLoading(true)
     try {
       const sec = videoRef.current.currentTime
-      const res = await fetch('/api/ext/vlm/ask-frame', {
+      const res = await apiFetch('/api/ext/vlm/ask-frame', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

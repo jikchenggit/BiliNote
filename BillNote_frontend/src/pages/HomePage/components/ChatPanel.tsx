@@ -34,6 +34,7 @@ import { useModelStore } from '@/store/modelStore'
 import { useTypewriter } from '@/hooks/useTypewriter'
 import { ChatMarkdown } from '@/components/markdown/ChatMarkdown'
 import { readJsonResponse } from '@/utils/request'
+import { apiFetch } from '@/utils/apiUrl'
 
 type ChatMode = 'half' | 'full'
 
@@ -469,7 +470,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
       stickToBottomRef.current = true
 
       try {
-        const res = await fetch('/api/ext/wiki/query-stream', {
+        const res = await apiFetch('/api/ext/wiki/query-stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

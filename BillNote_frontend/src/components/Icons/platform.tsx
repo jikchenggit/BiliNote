@@ -1,12 +1,10 @@
 export const KuaishouLogo = () => {
   return (
     <svg
-      t="1746695310517"
       className="icon"
       viewBox="0 0 1024 1024"
       version="1.1"
       xmlns="http://www.w3.org/2000/svg"
-      p-id="1680"
       width="200"
       height="200"
     >
@@ -31,12 +29,10 @@ export const KuaishouLogo = () => {
 export const DouyinLogo = () => {
   return (
     <svg
-      t="1746695428425"
       className="icon"
       viewBox="0 0 1024 1024"
       version="1.1"
       xmlns="http://www.w3.org/2000/svg"
-      p-id="2731"
       width="200"
       height="200"
     >
@@ -67,12 +63,10 @@ export const DouyinLogo = () => {
 export const BiliBiliLogo = () => {
   return (
     <svg
-      t="1746696526393"
       className="icon"
       viewBox="0 0 1024 1024"
       version="1.1"
       xmlns="http://www.w3.org/2000/svg"
-      p-id="3757"
       width="200"
       height="200"
     >
@@ -123,12 +117,10 @@ export const BiliBiliLogo = () => {
 export const YoutubeLogo = () => {
   return (
     <svg
-      t="1746696577253"
       className="icon"
       viewBox="0 0 1024 1024"
       version="1.1"
       xmlns="http://www.w3.org/2000/svg"
-      p-id="4785"
       width="200"
       height="200"
     >
@@ -144,12 +136,10 @@ export const YoutubeLogo = () => {
 export const LocalLogo = () => {
   return (
     <svg
-      t="1746696617516"
       className="icon"
       viewBox="0 0 1024 1024"
       version="1.1"
       xmlns="http://www.w3.org/2000/svg"
-      p-id="5795"
       width="200"
       height="200"
     >

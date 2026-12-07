@@ -244,7 +244,7 @@ const NoteForm = () => {
 
   /* ---- 表单 ---- */
   const form = useForm<NoteFormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(formSchema) as any,
     defaultValues: {
       platform: savedDefaults.platform || 'local',
       quality: savedDefaults.quality || 'medium',
@@ -416,7 +416,7 @@ const NoteForm = () => {
     let finishedCount = 0
     let lastUploadPercent = -1
 
-    const updateProgress = (currentIdx: number, fileName: string) => {
+    const updateProgress = (_currentIdx: number, fileName: string) => {
       const loadedSum = loadedByIndex.reduce((acc, v) => acc + v, 0)
       const pct = Math.min(100, Math.round((loadedSum / Math.max(totalBytes, 1)) * 100))
       if (pct !== lastUploadPercent) {
@@ -928,7 +928,7 @@ const NoteForm = () => {
   return (
     <div className="h-full w-full">
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-4">
+        <form onSubmit={form.handleSubmit(onSubmit as any, onInvalid)} className="space-y-4">
           {/* 顶部「生成课程」主按钮 */}
           <FormButton />
 

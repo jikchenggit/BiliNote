@@ -30,9 +30,16 @@ export const useAuthStore = create<AuthState>()(
 
       updateProfile: (patch) => set(s => ({ user: s.user ? { ...s.user, ...patch } : s.user })),
 
-      logout: () => set({ token: null, user: null }),
+      logout: () => {
+        set({ token: null, user: null })
+        // 切号隔离：清空本地业务 Store，防止同机切换账号时发生数据串号与误同步
+        void import('@/store/courseStore').then(m => m.useCourseStore.getState().resetAllCourseData())
+        void import('@/store/taskStore').then(m => m.useTaskStore.getState().clearTasks())
+        void import('@/store/notificationStore').then(m => m.useNotificationStore.getState().clearAll())
+        void import('@/store/chatStore').then(m => m.useChatStore.setState({ sessions: {}, activeSessionByTask: {} }))
+      },
 
-      getAuthHeaders: () => {
+      getAuthHeaders: (): Record<string, string> => {
         const token = get().token
         return token ? { Authorization: `Bearer ${token}` } : {}
       },

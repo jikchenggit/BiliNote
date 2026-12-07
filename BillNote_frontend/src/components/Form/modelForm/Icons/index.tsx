@@ -8,8 +8,8 @@ interface AILogoProps {
 }
 
 const AILogo = ({ name, style = 'Color', size = 24 }: AILogoProps) => {
-  const Icon = name ? Icons[name as keyof typeof Icons] : undefined
-  if (!Icon) {
+  const IconComp = (name ? Icons[name as keyof typeof Icons] : undefined) as any
+  if (!IconComp) {
     if (name && name !== 'custom') {
       console.warn(`AILogo: 未匹配到图标，使用自定义占位: ${name}`)
     }
@@ -20,9 +20,9 @@ const AILogo = ({ name, style = 'Color', size = 24 }: AILogoProps) => {
     )
   }
 
-  const Variant = Icon[style as keyof typeof Icon]
+  const Variant = IconComp[style] as any
   if (!Variant) {
-    return <Icon size={size} />
+    return <IconComp size={size} />
   }
 
   return <Variant size={size} />

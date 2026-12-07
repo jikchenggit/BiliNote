@@ -1,3 +1,4 @@
+from typing import Optional
 from fastapi.encoders import jsonable_encoder
 from kombu import uuid
 
@@ -67,8 +68,10 @@ class ProviderService:
             # "created_at": row[7],
         }
     @staticmethod
-    def mask_key(key: str) -> str:
-        if not key or len(key) < 8:
+    def mask_key(key: Optional[str]) -> str:
+        if not key:
+            return ""
+        if len(key) < 8:
             return '*' * len(key)
         return key[:4] + '*' * (len(key) - 8) + key[-4:]
     @staticmethod
