@@ -13,6 +13,7 @@ import {
   BookMarked,
   Layers,
   MessageCircle,
+  ClipboardCheck,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
@@ -42,8 +43,8 @@ interface NoteHeaderProps {
   onCopy: () => void
   onDownload: () => void
   createAt?: string | Date
-  rightTab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments'
-  setRightTab: (tab: 'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments') => void
+  rightTab: 'pdf' | 'map' | 'wiki' | 'chat' | 'quiz' | 'note' | 'transcript' | 'comments'
+  setRightTab: (tab: 'pdf' | 'map' | 'wiki' | 'chat' | 'quiz' | 'note' | 'transcript' | 'comments') => void
 }
 
 export function MarkdownHeader({
@@ -269,6 +270,16 @@ export function MarkdownHeader({
           >
             <MessageSquare className="mr-1 h-3.5 w-3.5" />
             <span>AI 对话</span>
+          </Button>
+          <Button
+            onClick={() => setRightTab('quiz')}
+            variant="ghost"
+            size="sm"
+            title="基于当前章节笔记与知识库生成 AI 随堂测验（自动判分并沉淀错题）"
+            className={`h-7 px-2.5 text-xs ${rightTab === 'quiz' ? 'bg-card text-primary shadow-sm' : ''}`}
+          >
+            <ClipboardCheck className="mr-1 h-3.5 w-3.5" />
+            <span>随堂测验</span>
           </Button>
           <Button
             onClick={() => setRightTab('note')}

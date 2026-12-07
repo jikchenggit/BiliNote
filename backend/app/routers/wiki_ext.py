@@ -51,6 +51,7 @@ from app.db.provider_dao import get_enabled_providers, get_provider_by_id
 from app.db.model_dao import get_all_models
 from app.services.storage_config_manager import StorageConfigManager
 from app.services.ai_roles_manager import AIRolesConfigManager
+from app.services.learning.teaching_modes import compose_system_prompt
 from app.services.wiki import graph as wiki_graph
 from app.services.wiki import contradiction as wiki_contradiction
 from app.services.wiki import ingest as wiki_ingest
@@ -879,6 +880,8 @@ class WikiQueryReq(BaseModel):
     system_prompt: str = ""
     # True 时请求 provider_id/model_name 优先于 ai_roles chat 角色配置
     model_override: bool = False
+    # 教学模式：direct（默认）| socratic（苏格拉底）| feynman（费曼）| exam（考点精讲）
+    teaching_mode: str = "direct"
 
 
 class WikiIngestAnswerReq(BaseModel):
@@ -1954,7 +1957,7 @@ def query_wiki(req: WikiQueryReq, _user: dict = Depends(require_login_dep)):
             gateway,
             note_context=req.note_context,
             include_citations=req.include_citations,
-            system_prompt=req.system_prompt,
+            system_prompt=compose_system_prompt(req.teaching_mode, req.system_prompt),
         )
         return {
             "answer": result.answer,
@@ -1995,7 +1998,7 @@ def query_wiki_stream(req: WikiQueryReq, _user: dict = Depends(require_login_dep
             gateway,
             note_context=req.note_context,
             include_citations=req.include_citations,
-            system_prompt=req.system_prompt,
+            system_prompt=compose_system_prompt(req.teaching_mode, req.system_prompt),
             progress=_progress,
             on_delta=_delta,
         )

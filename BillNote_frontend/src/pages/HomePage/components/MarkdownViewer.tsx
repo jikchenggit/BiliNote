@@ -38,6 +38,7 @@ import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
 import { VideoCropPlayer } from '@/components/ext/VideoCropPlayer.tsx'
 import { ChapterPdfTab } from '@/components/ext/ChapterPdfTab.tsx'
 import { CommentsTab } from '@/components/ext/CommentsTab.tsx'
+import { ChapterQuizTab } from '@/components/learning/ChapterQuizTab.tsx'
 import { useChatStore } from '@/store/chatStore'
 import { useCourseStore, sortChapters } from '@/store/courseStore'
 import { useAuthStore } from '@/store/authStore'
@@ -429,7 +430,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   )
 
   const isMultiVersion = Array.isArray(currentTask?.markdown)
-  const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'note' | 'transcript' | 'comments'>('wiki')
+  const [rightTab, setRightTab] = useState<'pdf' | 'map' | 'wiki' | 'chat' | 'quiz' | 'note' | 'transcript' | 'comments'>('wiki')
   const [rightFull, setRightFull] = useState(false)
   const [isDraggingSplit, setIsDraggingSplit] = useState(false)
   const addChatMessage = useChatStore(state => state.addMessage)
@@ -486,6 +487,28 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   useEffect(() => {
     if (!isAdmin && rightTab === 'transcript') setRightTab('wiki')
   }, [isAdmin, rightTab])
+
+  // 支持全局搜索等外部触发切换右侧页签
+  useEffect(() => {
+    const onSetTab = (e: Event) => {
+      const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab
+      if (
+        tab === 'pdf' ||
+        tab === 'map' ||
+        tab === 'wiki' ||
+        tab === 'chat' ||
+        tab === 'quiz' ||
+        tab === 'note' ||
+        tab === 'transcript' ||
+        tab === 'comments'
+      ) {
+        setRightFull(false)
+        setRightTab(tab)
+      }
+    }
+    window.addEventListener('bilinote-set-right-tab', onSetTab)
+    return () => window.removeEventListener('bilinote-set-right-tab', onSetTab)
+  }, [])
 
   // 缓存 ReactMarkdown components，仅在 baseURL 变化时重建
   const markdownComponents = useMemo(() => createMarkdownComponents(baseURL), [baseURL])
@@ -805,6 +828,16 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     courseName={currentCourseName}
                     mode="half"
                     onModeChange={m => setRightFull(m === 'full')}
+                  />
+                )}
+                {rightTab === 'quiz' && currentTask && (
+                  <ChapterQuizTab
+                    taskId={currentTask.id}
+                    courseName={currentCourseName}
+                    chapterTitle={currentTask.audioMeta?.title || ''}
+                    noteContext={selectedContent}
+                    providerId={currentTask.formData?.provider_id}
+                    modelName={currentTask.formData?.model_name}
                   />
                 )}
                 {rightTab === 'note' && (

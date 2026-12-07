@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware'
 import type { ChatSource } from '@/services/chat'
 
 export type ChatFeedback = 'up' | 'down'
+export type TeachingMode = 'direct' | 'socratic' | 'feynman' | 'exam'
 
 export interface ChatMessage {
   /** 稳定消息 id：反馈落库 / 滚动定位都用它 */
@@ -33,6 +34,8 @@ export interface ChatSession {
   /** 显式选择的供应商/模型（两者都有值时请求带 model_override=true；空=跟随角色分工） */
   providerId?: string
   modelName?: string
+  /** 教学模式：direct | socratic | feynman | exam */
+  teachingMode?: TeachingMode
 }
 
 interface ChatState {
@@ -56,7 +59,12 @@ interface ChatState {
   setFeedback: (sessionId: string, messageId: string, feedback?: ChatFeedback) => void
   updateSessionSettings: (
     sessionId: string,
-    patch: { systemPrompt?: string; providerId?: string; modelName?: string },
+    patch: {
+      systemPrompt?: string
+      providerId?: string
+      modelName?: string
+      teachingMode?: TeachingMode
+    },
   ) => void
 }
 
@@ -178,6 +186,35 @@ export function migrateChatStateV3ToV4(persisted: any): Pick<
         systemPrompt: typeof s.systemPrompt === 'string' ? s.systemPrompt : '',
         providerId: typeof s.providerId === 'string' ? s.providerId : '',
         modelName: typeof s.modelName === 'string' ? s.modelName : '',
+      }
+    }
+  }
+  const activeSessionByTask: Record<string, string> =
+    persisted?.activeSessionByTask && typeof persisted.activeSessionByTask === 'object'
+      ? { ...persisted.activeSessionByTask }
+      : {}
+  return { sessions, activeSessionByTask }
+}
+
+/**
+ * v4 → v5 迁移：为已有会话补齐 `teachingMode`（默认 `'direct'`），
+ * 完整保留所有历史会话与消息。导出为纯函数，不读 store、不产生副作用。
+ */
+export function migrateChatStateV4ToV5(persisted: any): Pick<
+  ChatState,
+  'sessions' | 'activeSessionByTask'
+> {
+  const rawSessions = persisted?.sessions
+  const sessions: Record<string, ChatSession> = {}
+  if (rawSessions && typeof rawSessions === 'object') {
+    for (const [id, s] of Object.entries<any>(rawSessions)) {
+      if (!s || typeof s !== 'object') continue
+      const mode = s.teachingMode
+      const validMode: TeachingMode =
+        mode === 'socratic' || mode === 'feynman' || mode === 'exam' ? mode : 'direct'
+      sessions[id] = {
+        ...s,
+        teachingMode: validMode,
       }
     }
   }
@@ -373,10 +410,10 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: PERSIST_KEYS.chat, storage: compatStorage(),
-      version: 4,
+      version: 5,
       migrate: (persisted: any, version: number): ChatState => {
         // v1 = 单章节一个数组（chatHistory）；v2 = 多会话；v3 = 会话置顶（pinned）；
-        // v4 = 问答设置（systemPrompt / providerId / modelName）
+        // v4 = 问答设置（systemPrompt / providerId / modelName）；v5 = 教学模式（teachingMode）
         let state = persisted
         if (!version || version < 2) {
           state = migrateChatStateV1(state)
@@ -386,6 +423,9 @@ export const useChatStore = create<ChatState>()(
         }
         if (!version || version < 4) {
           state = migrateChatStateV3ToV4(state)
+        }
+        if (!version || version < 5) {
+          state = migrateChatStateV4ToV5(state)
         }
         return state as ChatState
       },

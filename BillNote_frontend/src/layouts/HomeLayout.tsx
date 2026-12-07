@@ -18,6 +18,8 @@ import {
   ChevronUp,
   Network,
   User,
+  Search,
+  GraduationCap,
 } from 'lucide-react'
 import {
   Tooltip,
@@ -41,6 +43,9 @@ import { APP_NAME } from '@/config/brand'
 import UserAvatar from '@/components/avatar/UserAvatar'
 import ProfileSettingsDialog from '@/components/avatar/ProfileSettingsDialog'
 import ThemeSegment from '@/components/ext/ThemeSegment'
+import { GlobalSearchModal } from '@/components/learning/GlobalSearchModal'
+import { LearningCenterPanel } from '@/components/learning/LearningCenterPanel'
+import { fetchFlashcards, type CrossModalSearchItem } from '@/services/learning'
 
 const COURSE_BADGE_STYLES = [
   'bg-blue-600 text-white shadow-blue-200',
@@ -93,6 +98,11 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
   const [wikiPanelPage, setWikiPanelPage] = useState<string | undefined>(undefined)
   // 关联看板独立弹层：挂在根部，Wiki 抽屉关闭不影响看板存活
   const [boardCourse, setBoardCourse] = useState<string | null>(null)
+  // 全局跨模态搜索弹窗（Ctrl+K）与学习中心全屏面板（FSRS 记忆卡片 / 错题本）
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [learningOpen, setLearningOpen] = useState(false)
+  const [learningInitialTab, setLearningInitialTab] = useState<'flashcards' | 'wrongbook'>('flashcards')
+  const [dueCardCount, setDueCardCount] = useState(0)
   const [menuPos, setMenuPos] = useState<{ left: number; bottom: number } | null>(null)
   const userMenuBtnRef = useRef<HTMLButtonElement>(null)
   const userMenuRef = useRef<HTMLDivElement>(null)
@@ -152,6 +162,29 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     }
     window.addEventListener('bilinote-open-binding-board', onOpenBoard)
     return () => window.removeEventListener('bilinote-open-binding-board', onOpenBoard)
+  }, [])
+
+  // 全局 Ctrl+K / Cmd+K 唤起跨模态搜索 + 轻拉待复习卡片徽标
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearchOpen(v => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    const refreshDue = () => {
+      fetchFlashcards({ due_only: true })
+        .then(res => setDueCardCount(res.due_count || 0))
+        .catch(() => {})
+    }
+    refreshDue()
+    window.addEventListener('knote-flashcards-updated', refreshDue)
+    return () => window.removeEventListener('knote-flashcards-updated', refreshDue)
   }, [])
 
   // 逐字段订阅：整店订阅会让任意课程状态（暂存/绑定/排序）变化都重渲染整个导航，
@@ -851,6 +884,28 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
             </div>
           ) : null}
 
+          {/* 全局跨模态搜索（Ctrl+K） */}
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  className="group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  <Search className="h-[18px] w-[18px] shrink-0" />
+                  <span className={navCollapsed ? 'hidden' : 'flex-1 text-left'}>全局搜索</span>
+                  {!navCollapsed && (
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                      Ctrl+K
+                    </kbd>
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">跨模态全局搜索（Ctrl+K）：Wiki / 笔记 / 逐字稿 / 记忆卡片</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+
           {/* 知识库：全屏独立面板入口（与任务中心/消息中心同 z-50 覆盖层 precedent） */}
           <TooltipProvider>
             <Tooltip>
@@ -906,6 +961,40 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">关联看板：视频与课件绑定全貌与摄入状态（独立画布）</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+
+          {/* 学习中心：FSRS 记忆卡片与错题本 */}
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleNavItemClick('learning', () => {
+                      setLearningInitialTab('flashcards')
+                      setLearningOpen(true)
+                    })
+                  }
+                  className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                    learningOpen
+                      ? 'bg-primary-light text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  {learningOpen && (
+                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />
+                  )}
+                  <GraduationCap className="h-[18px] w-[18px] shrink-0" />
+                  <span className={navCollapsed ? 'hidden' : 'flex-1 text-left'}>学习中心</span>
+                  {!navCollapsed && dueCardCount > 0 && (
+                    <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                      {dueCardCount > 99 ? '99+' : dueCardCount}
+                    </span>
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">学习中心：FSRS 间隔重复记忆卡片与错题本</TooltipContent>
             </Tooltip>
           </TooltipProvider>
 
@@ -1144,6 +1233,48 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
 
       {/* 消息中心右抽屉：由底部用户菜单唤起 */}
       <NotificationCenterPanel open={notifOpen} onClose={() => setNotifOpen(false)} />
+
+      {/* 学习中心全屏独立面板：FSRS 记忆卡片 + 错题本 */}
+      <LearningCenterPanel
+        open={learningOpen}
+        initialTab={learningInitialTab}
+        currentTaskId={currentTask?.id}
+        currentCourse={courses.find(c => c.id === activeCourseId)?.name || 'kcsm'}
+        currentNoteContext={
+          typeof currentTask?.markdown === 'string'
+            ? currentTask.markdown
+            : Array.isArray(currentTask?.markdown) && currentTask.markdown.length > 0
+              ? currentTask.markdown[currentTask.markdown.length - 1]?.content || ''
+              : ''
+        }
+        onClose={() => setLearningOpen(false)}
+      />
+
+      {/* 全局跨模态搜索弹窗（Ctrl+K） */}
+      <GlobalSearchModal
+        open={searchOpen}
+        course={courses.find(c => c.id === activeCourseId)?.name || 'kcsm'}
+        onClose={() => setSearchOpen(false)}
+        onSelectItem={(item: CrossModalSearchItem) => {
+          if (item.type === 'wiki') {
+            setWikiPanelCourse(item.meta?.course || undefined)
+            setWikiPanelPage(item.meta?.path || item.meta?.slug)
+            setWikiPanelOpen(true)
+          } else if (item.type === 'note' && item.meta?.task_id) {
+            setCurrentTask(item.meta.task_id)
+            window.dispatchEvent(new CustomEvent('bilinote-set-right-tab', { detail: { tab: 'note' } }))
+          } else if (item.type === 'transcript' && item.meta?.task_id) {
+            setCurrentTask(item.meta.task_id)
+            const sec = Number(item.meta?.timestamp_sec || 0)
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('bilinote-video-seek', { detail: sec }))
+            }, 300)
+          } else if (item.type === 'flashcard') {
+            setLearningInitialTab('flashcards')
+            setLearningOpen(true)
+          }
+        }}
+      />
     </div>
   )
 }

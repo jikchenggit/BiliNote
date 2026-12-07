@@ -1,0 +1,273 @@
+"""AI 智能学习平台路由：跨模态搜索 / 随堂测验 / 错题本 / FSRS 记忆卡片（均强制登录且按 user_id 隔离）。"""
+from __future__ import annotations
+
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.services.learning import flashcard_service, quiz_service, search_service
+from app.services.wiki.llm import LlmError
+from app.utils.auth_deps import require_login_dep
+
+router = APIRouter(prefix="/api/learning", tags=["Learning"])
+
+
+class QuizGenerateReq(BaseModel):
+    task_id: Optional[str] = None
+    course: str = "kcsm"
+    chapter_title: str = ""
+    note_context: str = ""
+    count: int = Field(default=5, ge=1, le=10)
+    difficulty: str = "medium"
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class QuizSubmitReq(BaseModel):
+    answers: Dict[str, str] = Field(default_factory=dict)
+
+
+class WrongMasteredReq(BaseModel):
+    mastered: bool
+
+
+class FlashcardCreateReq(BaseModel):
+    front: str = Field(..., min_length=1)
+    back: str = Field(..., min_length=1)
+    course: str = "kcsm"
+    task_id: Optional[str] = None
+    tags: List[str] = Field(default_factory=list)
+
+
+class FlashcardGenerateReq(BaseModel):
+    task_id: Optional[str] = None
+    course: str = "kcsm"
+    note_context: str = ""
+    count: int = Field(default=8, ge=1, le=15)
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class FlashcardReviewReq(BaseModel):
+    rating: int = Field(..., ge=1, le=4)
+
+
+@router.get("/search")
+def cross_modal_search(
+    q: str = Query(..., min_length=1),
+    course: str = Query(default="kcsm"),
+    limit: int = Query(default=20, ge=1, le=50),
+    user: dict = Depends(require_login_dep),
+):
+    return search_service.cross_modal_search(
+        user_id=int(user["id"]),
+        query=q,
+        course=course,
+        limit=limit,
+    )
+
+
+@router.post("/quiz/generate")
+def generate_quiz(
+    req: QuizGenerateReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return quiz_service.generate_quiz(
+            user_id=int(user["id"]),
+            task_id=req.task_id,
+            course=req.course,
+            chapter_title=req.chapter_title,
+            note_context=req.note_context,
+            count=req.count,
+            difficulty=req.difficulty,
+            provider_id=req.provider_id,
+            model_name=req.model_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LlmError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/quiz/{session_id}/submit")
+def submit_quiz(
+    session_id: int,
+    req: QuizSubmitReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return quiz_service.submit_quiz(
+            user_id=int(user["id"]),
+            session_id=session_id,
+            answers=req.answers,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/quiz/history")
+def list_quiz_history(
+    task_id: Optional[str] = Query(default=None),
+    course: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=50),
+    user: dict = Depends(require_login_dep),
+):
+    return {
+        "items": quiz_service.list_quiz_history(
+            user_id=int(user["id"]),
+            task_id=task_id,
+            course=course,
+            limit=limit,
+        )
+    }
+
+
+@router.get("/wrongbook")
+def list_wrongbook(
+    course: Optional[str] = Query(default=None),
+    task_id: Optional[str] = Query(default=None),
+    include_mastered: bool = Query(default=False),
+    user: dict = Depends(require_login_dep),
+):
+    return {
+        "items": quiz_service.list_wrong_questions(
+            user_id=int(user["id"]),
+            course=course,
+            task_id=task_id,
+            include_mastered=include_mastered,
+        )
+    }
+
+
+@router.patch("/wrongbook/{wrong_id}")
+def update_wrong_mastered(
+    wrong_id: int,
+    req: WrongMasteredReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return quiz_service.set_wrong_mastered(
+            user_id=int(user["id"]),
+            wrong_id=wrong_id,
+            mastered=req.mastered,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.delete("/wrongbook/{wrong_id}")
+def delete_wrong_question(
+    wrong_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        quiz_service.delete_wrong_question(
+            user_id=int(user["id"]),
+            wrong_id=wrong_id,
+        )
+        return {"deleted": True, "id": wrong_id}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/wrongbook/{wrong_id}/to-flashcard")
+def wrong_to_flashcard(
+    wrong_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return quiz_service.convert_wrong_to_flashcard(
+            user_id=int(user["id"]),
+            wrong_id=wrong_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/flashcards")
+def list_flashcards(
+    course: Optional[str] = Query(default=None),
+    task_id: Optional[str] = Query(default=None),
+    due_only: bool = Query(default=False),
+    user: dict = Depends(require_login_dep),
+):
+    return flashcard_service.list_flashcards(
+        user_id=int(user["id"]),
+        course=course,
+        task_id=task_id,
+        due_only=due_only,
+    )
+
+
+@router.post("/flashcards")
+def create_flashcard(
+    req: FlashcardCreateReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return flashcard_service.create_flashcard(
+            user_id=int(user["id"]),
+            front=req.front,
+            back=req.back,
+            course=req.course,
+            task_id=req.task_id,
+            tags=req.tags,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/flashcards/generate")
+def generate_flashcards(
+    req: FlashcardGenerateReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return flashcard_service.generate_flashcards(
+            user_id=int(user["id"]),
+            task_id=req.task_id,
+            course=req.course,
+            note_context=req.note_context,
+            count=req.count,
+            provider_id=req.provider_id,
+            model_name=req.model_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LlmError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/flashcards/{card_id}/review")
+def review_flashcard(
+    card_id: int,
+    req: FlashcardReviewReq,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return flashcard_service.review_flashcard(
+            user_id=int(user["id"]),
+            card_id=card_id,
+            rating=req.rating,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.delete("/flashcards/{card_id}")
+def delete_flashcard(
+    card_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        flashcard_service.delete_flashcard(
+            user_id=int(user["id"]),
+            card_id=card_id,
+        )
+        return {"deleted": True, "id": card_id}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc

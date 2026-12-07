@@ -26,7 +26,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
-import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession } from '@/store/chatStore'
+import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession, type TeachingMode } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
 import { useProviderStore } from '@/store/providerStore'
@@ -482,6 +482,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             include_citations: false,
             system_prompt: session?.systemPrompt || '',
             model_override: modelOverride,
+            teaching_mode: session?.teachingMode || 'direct',
           }),
         })
         const ct = res.headers.get('content-type') || ''
@@ -1001,6 +1002,39 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
               )}
             </div>
           )}
+        </div>
+
+        {/* 第三行：教学模式切换（直接答疑 / 苏格拉底 / 费曼检验 / 考点精讲） */}
+        <div className="flex flex-wrap items-center gap-1 border-t border-neutral-100 dark:border-border/60 px-2 py-1 text-[11px]">
+          <span className="mr-0.5 text-[10px] text-neutral-400">教学模式</span>
+          {(
+            [
+              { key: 'direct', label: '直接答疑', title: '基于课程知识库直接给出清晰解答' },
+              { key: 'socratic', label: '苏格拉底', title: '不直接给答案，通过启发式反问引导你自己推导' },
+              { key: 'feynman', label: '费曼检验', title: '扮演初学者追问你的复述，找出理解盲区' },
+              { key: 'exam', label: '考点精讲', title: '按核心考点/易错辨析/口诀/自测小问结构回答' },
+            ] as Array<{ key: TeachingMode; label: string; title: string }>
+          ).map(m => {
+            const active = (session?.teachingMode || 'direct') === m.key
+            return (
+              <button
+                key={m.key}
+                type="button"
+                title={m.title}
+                onClick={() => {
+                  if (!session) return
+                  updateSessionSettings(session.id, { teachingMode: m.key })
+                }}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                  active
+                    ? 'bg-violet-600 text-white shadow-xs'
+                    : 'bg-neutral-100 dark:bg-accent text-neutral-600 dark:text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {m.label}
+              </button>
+            )
+          })}
         </div>
       </div>
 
