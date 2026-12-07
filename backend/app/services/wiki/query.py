@@ -69,6 +69,7 @@ class QueryResult:
     llm_augmented: bool = False
     pages: list[dict[str, Any]] = field(default_factory=list)
     note: str = ""
+    citations: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _load_pages(store: Path) -> tuple[list[LexPage], dict[str, str]]:
@@ -212,6 +213,96 @@ def _select_seeds_with_llm(
     return out
 
 
+def _find_pdf_page_for_query(store: Path, raw_rel: str, keywords: list[str]) -> int | None:
+    """用 PyMuPDF 轻查词条关联 PDF 中最先命中关键词的页码（1-based）。"""
+    if not raw_rel or not raw_rel.lower().endswith(".pdf"):
+        return None
+    pdf_path = store / raw_rel
+    if not pdf_path.exists() or not pdf_path.is_file():
+        return None
+    clean_kws = [k.strip().lower() for k in keywords if k and len(k.strip()) >= 2][:6]
+    if not clean_kws:
+        return None
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(str(pdf_path))
+        try:
+            limit = min(len(doc), 80)
+            for idx in range(limit):
+                text = (doc[idx].get_text("text") or "").lower()
+                if any(kw in text for kw in clean_kws):
+                    return idx + 1
+        finally:
+            doc.close()
+    except Exception:
+        return None
+    return None
+
+
+def _extract_video_transcript_citations(
+    task_id: str,
+    question: str,
+    start_index: int,
+) -> list[dict[str, Any]]:
+    """从当前章节视频逐字稿中抽取与问题最相关的最多 2 条时间戳引用。"""
+    import json
+    import re
+
+    tid = (task_id or "").strip()
+    if not tid:
+        return []
+    try:
+        from app.routers import note as note_router
+
+        fp = Path(note_router._note_output_dir()) / f"{tid}.json"
+        if not fp.exists():
+            return []
+        data = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(data, dict):
+        return []
+    audio_meta = data.get("audio_meta") if isinstance(data.get("audio_meta"), dict) else {}
+    chapter_title = str(audio_meta.get("title") or "当前视频")
+    transcript = data.get("transcript") if isinstance(data.get("transcript"), dict) else {}
+    segments = transcript.get("segments") if isinstance(transcript.get("segments"), list) else []
+    if not segments:
+        return []
+
+    q_tokens = [t.lower() for t in re.split(r"[\s，。？！、,?!]+", question or "") if len(t.strip()) >= 2]
+    if not q_tokens:
+        q_tokens = [t.lower() for t in tokenize_query(question or "") if len(t) >= 2]
+    scored: list[tuple[int, float, str]] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        text = str(seg.get("text") or "").strip()
+        if not text:
+            continue
+        low = text.lower()
+        hits = sum(1 for tok in q_tokens if tok in low)
+        if hits > 0:
+            scored.append((hits, float(seg.get("start") or 0.0), text))
+    scored.sort(key=lambda x: (x[0], -x[1]), reverse=True)
+
+    out: list[dict[str, Any]] = []
+    for offset, (_, sec, text) in enumerate(scored[:2]):
+        total = max(0, int(sec))
+        mm, ss = divmod(total, 60)
+        out.append(
+            {
+                "index": start_index + offset,
+                "type": "video",
+                "title": f"{chapter_title} @ {mm:02d}:{ss:02d}",
+                "snippet": text[:160],
+                "task_id": tid,
+                "timestamp_sec": sec,
+            }
+        )
+    return out
+
+
 def _truncate_page(body: str, limit: int = MAX_PAGE_CONTENT_CHARS) -> str:
     """按字符上限裁剪词条正文（保留开头的信息密度最高部分）。"""
     text = (body or "").strip()
@@ -227,6 +318,8 @@ def assemble_context(
     pure_llm: bool,
     note_context: str = "",
     include_citations: bool = True,
+    inline_citations: bool = False,
+    extra_video_citations: Sequence[dict[str, Any]] = (),
 ) -> tuple[str, list[str], bool]:
     """
     装配问答上下文。
@@ -244,18 +337,26 @@ def assemble_context(
     else:
         page_bodies = []
         cited = []
-        for page in pages:
+        for idx, page in enumerate(pages, start=1):
             body = _truncate_page(bodies.get(page.path, ""))
             if not body.strip():
                 # 索引里有但磁盘上没有正文（已删除/未建页）：不要送进上下文，
                 # 否则模型会看到一个空标题页并据此编造内容。
                 continue
-            page_bodies.append(f"## {WIKI_FOLDER}/{page.path}\n\n{body}")
+            prefix = f"[{idx}] " if inline_citations else ""
+            page_bodies.append(f"## {prefix}{WIKI_FOLDER}/{page.path}\n\n{body}")
             cited.append(page.path)
 
         # 选中的词条全都没有正文 → 不能假装「有据可依」，按通用知识模式作答
         if not page_bodies:
             pure_llm = True
+
+    if inline_citations and extra_video_citations:
+        for vc in extra_video_citations:
+            idx_num = vc.get("index", "")
+            v_title = vc.get("title", "视频片段")
+            v_snip = vc.get("snippet", "")
+            page_bodies.append(f"## [{idx_num}] {v_title}\n\n{v_snip}")
 
     retrieval_note = (
         f"（本次通过 {arm_label} 检索选中了 {len(cited)} 个词条。）"
@@ -279,6 +380,13 @@ def assemble_context(
             "links_block": links_block,
         },
     )
+    if inline_citations and (cited or extra_video_citations):
+        system += (
+            "\n\n**句级溯源标注规范：**\n"
+            "- 以上参考资料均已标明编号 `[1]`、`[2]`…；\n"
+            "- 请在回答中引用对应事实时，于句末自然附带来源编号（如 `...[1]` 或 `...[1][2]`）；\n"
+            "- 仅可使用上面实际提供的编号，严禁编造不存在的编号。"
+        )
     if note_context.strip():
         system += f"\n\n**当前视频笔记（仅作背景参考，不作为词条依据）：**\n{note_context.strip()[:6000]}"
     return system, cited, pure_llm
@@ -312,6 +420,9 @@ def query_wiki(
     note_context: str = "",
     top_n: int = RETRIEVAL_BUDGET,
     include_citations: bool = True,
+    inline_citations: bool = False,
+    task_id: str = "",
+    course: str = "kcsm",
     system_prompt: str = "",
     progress=None,
     on_delta=None,
@@ -435,10 +546,45 @@ def query_wiki(
                 seen.add(page.path)
                 selected.append(page)
 
+    # 构造句级溯源来源列表（Wiki / PDF 页码 / 视频逐字稿时间戳）
+    selected_for_context = [p for p in selected if _truncate_page(bodies.get(p.path, "")).strip()] if not pure_llm else []
+    citations_out: list[dict[str, Any]] = []
+    video_citations: list[dict[str, Any]] = []
+    if inline_citations:
+        source_file_map: dict[str, str] = {}
+        for rec in list_all_pages(store):
+            if rec.source_file:
+                source_file_map[rec.rel_path] = rec.source_file
+            if rec.folder == "sources" and rec.source_file:
+                source_file_map[rec.slug] = rec.source_file
+        q_kws = [t for t in tokenize_query(question or "") if len(t) >= 2]
+        for idx, p in enumerate(selected_for_context, start=1):
+            raw_rel = source_file_map.get(p.path) or (source_file_map.get(p.source_slug) if p.source_slug else "") or ""
+            pdf_page = _find_pdf_page_for_query(store, raw_rel, q_kws + ([p.title] if p.title else [])) if raw_rel else None
+            pdf_name = Path(raw_rel).name if raw_rel.lower().endswith(".pdf") else ""
+            snip = (p.summary or bodies.get(p.path, "") or "").strip()[:160]
+            citations_out.append(
+                {
+                    "index": idx,
+                    "type": "wiki",
+                    "title": p.title or p.path,
+                    "snippet": snip,
+                    "path": p.path,
+                    "course": course,
+                    **({"pdf_filename": pdf_name, "pdf_page": pdf_page} if pdf_name and pdf_page else {}),
+                }
+            )
+        video_citations = _extract_video_transcript_citations(
+            task_id, question, start_index=len(citations_out) + 1
+        )
+        citations_out.extend(video_citations)
+
     extra_instruction = (system_prompt or "").strip()
     system_prompt, cited, effective_pure_llm = assemble_context(
-        selected, bodies, arm, pure_llm, note_context=note_context,
+        selected_for_context, bodies, arm, pure_llm, note_context=note_context,
         include_citations=include_citations,
+        inline_citations=inline_citations,
+        extra_video_citations=video_citations,
     )
     if extra_instruction:
         system_prompt += "\n\n**用户补充指令（在不违反上述检索与引用约束的前提下遵循）：**\n" + extra_instruction[:4000]
@@ -477,6 +623,7 @@ def query_wiki(
         {"path": p.path, "title": p.title, "aliases": p.aliases, "summary": p.summary}
         for p in selected
     ]
+    result.citations = citations_out
     if effective_pure_llm:
         result.note = "知识库中没有匹配该问题的词条，回答来自通用知识，请自行核验。"
     return result

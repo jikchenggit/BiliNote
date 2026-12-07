@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
-import { BookOpen, Globe, X } from 'lucide-react'
+import { BookOpen, Globe, PlusCircle, X } from 'lucide-react'
 import { KarpathyWikiTab } from '@/components/ext/KarpathyWikiTab.tsx'
 import { useCourseStore } from '@/store/courseStore'
+import { useAuthStore } from '@/store/authStore'
+import { MultiSourceImportModal } from '@/components/learning/MultiSourceImportModal'
 
 interface WikiKnowledgePanelProps {
   open: boolean
@@ -29,6 +31,8 @@ export const WikiKnowledgePanel: React.FC<WikiKnowledgePanelProps> = ({
   const activeCourseId = useCourseStore(state => state.activeCourseId)
   const [courseName, setCourseName] = useState('KCSM')
   const [scope, setScope] = useState('course')
+  const [importOpen, setImportOpen] = useState(false)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
 
   // 每次打开时重置聚焦课程：优先事件携带的课程，其次当前激活课程
   useEffect(() => {
@@ -91,15 +95,33 @@ export const WikiKnowledgePanel: React.FC<WikiKnowledgePanelProps> = ({
             独立面板 · 不中断视频播放与后台任务
           </span>
 
-          <button
-            type="button"
-            onClick={onClose}
-            title="关闭知识库面板（Esc）"
-            className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-200 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="ml-auto flex items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700 transition-colors hover:bg-violet-100 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                <span>多源导入</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              title="关闭知识库面板（Esc）"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 dark:text-muted-foreground transition-colors hover:bg-slate-200 dark:hover:bg-accent hover:text-slate-800 dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </header>
+
+        <MultiSourceImportModal
+          open={importOpen}
+          course={courseName}
+          onClose={() => setImportOpen(false)}
+        />
 
         <div className="min-h-0 flex-1 overflow-hidden">
           <KarpathyWikiTab

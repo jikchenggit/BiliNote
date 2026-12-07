@@ -142,12 +142,12 @@ const HomeLayout: FC<IProps> = ({ NoteForm, Preview, History }) => {
     }
   }, [userMenuOpen])
 
-  // 章节 Wiki 页签的「全屏」按钮改为派发打开独立面板（携带当前课程名）
+  // 章节 Wiki 页签的「全屏」按钮或句级溯源徽标派发打开独立面板（携带课程名与可选词条路径）
   useEffect(() => {
     const onOpenWiki = (e: Event) => {
-      const detail = (e as CustomEvent<{ courseName?: string }>).detail
+      const detail = (e as CustomEvent<{ courseName?: string; page?: string }>).detail
       setWikiPanelCourse(detail?.courseName)
-      setWikiPanelPage(undefined)
+      setWikiPanelPage(detail?.page)
       setWikiPanelOpen(true)
     }
     window.addEventListener('bilinote-open-wiki-panel', onOpenWiki)

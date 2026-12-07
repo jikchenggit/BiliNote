@@ -130,3 +130,24 @@ class StudyAnnotation(Base):
     color = Column(String(16), nullable=False, default="amber")
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class PodcastOverview(Base):
+    """AI 播客 / 音频概览（按 user_id 隔离）。"""
+
+    __tablename__ = "learning_podcasts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    task_id = Column(String(96), nullable=True, index=True)
+    course = Column(String(128), nullable=False, default="kcsm")
+    title = Column(String(256), nullable=False, default="")
+    scope = Column(String(16), nullable=False, default="chapter")  # chapter | course
+    style = Column(String(16), nullable=False, default="casual")  # casual | deep | exam
+    script_json = Column(Text, nullable=False, default="[]")
+    audio_path = Column(String(512), nullable=True)
+    duration_sec = Column(Float, nullable=False, default=0.0)
+    status = Column(String(16), nullable=False, default="generating")  # generating | ready | script_only | failed
+    error = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

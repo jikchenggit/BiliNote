@@ -556,3 +556,200 @@ def test_phase4b_graph_mastery_and_annotations(learning_env):
     conv = c.post(f"/api/learning/annotations/{aid}/to-flashcard", headers=h_a)
     assert conv.status_code == 200, conv.text
     assert c.delete(f"/api/learning/annotations/{aid}", headers=h_a).status_code == 200
+
+
+def test_phase5_inline_citations(learning_env):
+    from app.services.wiki import query as wiki_query
+
+    paths = learning_env.wiki_ext._wiki_paths("kcsm")
+    (paths.wiki_dir / "concepts").mkdir(parents=True, exist_ok=True)
+    (paths.wiki_dir / "concepts" / "Raft.md").write_text(
+        "---\ntype: concept\ntitle: Raft 共识算法\n---\n\nRaft 通过 Leader 选举与日志复制保证一致性。\n",
+        encoding="utf-8",
+    )
+    (paths.wiki_dir / "index.md").write_text(
+        "- [[concepts/Raft|Raft 共识算法]] - 分布式一致性协议\n",
+        encoding="utf-8",
+    )
+    (learning_env.note_dir / "task-raft-1.json").write_text(
+        json.dumps(
+            {
+                "audio_meta": {"title": "Raft 精讲"},
+                "transcript": {
+                    "segments": [
+                        {"start": 88.0, "end": 95.0, "text": "Raft 算法通过任期 Term 来检测过期 Leader。"}
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _FakeCiteGw:
+        def chat(self, *_args, **_kwargs):
+            return "Raft 通过 Leader 选举保证一致性 [1]，并利用任期 Term 检测过期节点 [2]。"
+
+        def json(self, *_args, **_kwargs):
+            return {"keywords": ["Raft"], "seeds": ["concepts/Raft"]}
+
+    res = wiki_query.query_wiki(
+        paths.store,
+        "Raft 如何保证一致性与任期检测？",
+        _FakeCiteGw(),
+        inline_citations=True,
+        task_id="task-raft-1",
+        course="kcsm",
+    )
+    types = {item["type"] for item in res.citations}
+    assert "wiki" in types
+    assert "video" in types
+    vid = next(item for item in res.citations if item["type"] == "video")
+    assert vid["timestamp_sec"] == 88.0
+
+
+def test_phase5_multisource_import_ssrf_rbac_and_extract(learning_env, monkeypatch):
+    c = learning_env.client
+    h_stu = _register_headers(c, "imp_stu@knote.local")
+    login_res = c.post(
+        "/api/auth/login",
+        json={"email": "admin@knote.local", "password": "adminpass123"},
+    )
+    h_admin = {"Authorization": f"Bearer {login_res.json()['token']}"}
+
+    # 非管理员禁止导入
+    assert (
+        c.post(
+            "/api/learning/import/url",
+            json={"url": "https://example.com/a", "course": "kcsm", "auto_ingest": False},
+            headers=h_stu,
+        ).status_code
+        == 403
+    )
+
+    # SSRF 内网地址拦截
+    for bad_url in ("http://127.0.0.1:8080/secret", "http://192.168.1.1/admin"):
+        r_bad = c.post(
+            "/api/learning/import/url",
+            json={"url": bad_url, "course": "kcsm", "auto_ingest": False},
+            headers=h_admin,
+        )
+        assert r_bad.status_code == 400
+
+    # Mock 公网微信文章抓取与 DNS 解析
+    import socket
+    from app.services.learning import import_service
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+
+    class _FakeResp:
+        url = "https://mp.weixin.qq.com/s/test123"
+        content = b"ok"
+        text = (
+            "<html><body>"
+            "<h1 id='activity-name'>分布式事务实践</h1>"
+            "<div id='js_content'><p>两阶段提交与 TCC 核心对比。</p></div>"
+            "</body></html>"
+        )
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(import_service.httpx, "get", lambda *_args, **_kwargs: _FakeResp())
+
+    ok_res = c.post(
+        "/api/learning/import/url",
+        json={"url": "https://mp.weixin.qq.com/s/test123", "course": "kcsm", "auto_ingest": False},
+        headers=h_admin,
+    )
+    assert ok_res.status_code == 200, ok_res.text
+    assert ok_res.json()["title"] == "分布式事务实践"
+    saved_file = learning_env.wiki_ext._wiki_paths("kcsm").raw_dir / ok_res.json()["filename"]
+    assert saved_file.exists()
+    assert "两阶段提交与 TCC 核心对比" in saved_file.read_text(encoding="utf-8")
+
+    # 非法音频格式拦截
+    bad_audio = c.post(
+        "/api/learning/import/audio",
+        files={"file": ("evil.exe", b"mz", "application/octet-stream")},
+        data={"course": "kcsm"},
+        headers=h_admin,
+    )
+    assert bad_audio.status_code == 400
+
+
+def test_phase5_podcast_lifecycle_and_audio_stream(learning_env, tmp_path, monkeypatch):
+    c = learning_env.client
+    h_a = _register_headers(c, "pod_a@knote.local")
+    h_b = _register_headers(c, "pod_b@knote.local")
+
+    pod_dir = tmp_path / "podcasts"
+    monkeypatch.setenv("KNOTE_PODCAST_DIR", str(pod_dir))
+
+    from app.services.learning import podcast_service
+
+    class _FakePodGw:
+        def json(self, *_args, **_kwargs):
+            return {
+                "title": "事务隔离播客",
+                "dialogue": [
+                    {"speaker": "A", "name": "小宇", "text": "什么是可重复读？"},
+                    {"speaker": "B", "name": "林老师", "text": "在同一事务内多次读取结果保持一致。"},
+                ],
+            }
+
+    monkeypatch.setattr(
+        podcast_service,
+        "_gateway",
+        lambda *_args, **_kwargs: (_FakePodGw(), "mock-pod"),
+    )
+
+    # 1) 降级 script_only
+    monkeypatch.setattr(podcast_service, "_synthesize_dialogue_mp3", lambda *_args, **_kwargs: (False, 0.0))
+    res1 = c.post(
+        "/api/learning/podcast/generate",
+        json={"course": "kcsm", "scope": "chapter", "style": "casual", "note_context": "可重复读与 MVCC"},
+        headers=h_a,
+    )
+    assert res1.status_code == 200, res1.text
+    pid1 = res1.json()["id"]
+    detail1 = c.get(f"/api/learning/podcast/{pid1}", headers=h_a).json()
+    assert detail1["status"] == "script_only"
+    assert len(detail1["script"]) == 2
+
+    # 2) 正常 ready + HTTP 206 音频流 + 用户隔离
+    def _fake_synth(_script, out_mp3):
+        out_mp3.parent.mkdir(parents=True, exist_ok=True)
+        out_mp3.write_bytes(b"ID3" + b"\x00" * 100)
+        return True, 12.5
+
+    monkeypatch.setattr(podcast_service, "_synthesize_dialogue_mp3", _fake_synth)
+    res2 = c.post(
+        "/api/learning/podcast/generate",
+        json={"course": "kcsm", "scope": "chapter", "style": "deep", "note_context": "MVCC 原理"},
+        headers=h_a,
+    )
+    pid2 = res2.json()["id"]
+    detail2 = c.get(f"/api/learning/podcast/{pid2}", headers=h_a).json()
+    assert detail2["status"] == "ready"
+    assert detail2["has_audio"] is True
+
+    audio_full = c.get(f"/api/learning/podcast/{pid2}/audio", headers=h_a)
+    assert audio_full.status_code == 200
+    assert audio_full.headers.get("accept-ranges") == "bytes"
+
+    audio_range = c.get(
+        f"/api/learning/podcast/{pid2}/audio",
+        headers={**h_a, "Range": "bytes=0-9"},
+    )
+    assert audio_range.status_code == 206
+    assert len(audio_range.content) == 10
+
+    # 学员 B 不可访问/删除学员 A 的播客
+    assert c.get(f"/api/learning/podcast/{pid2}", headers=h_b).status_code == 404
+    assert c.delete(f"/api/learning/podcast/{pid2}", headers=h_b).status_code == 404
+    assert c.delete(f"/api/learning/podcast/{pid2}", headers=h_a).status_code == 200

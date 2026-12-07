@@ -14,6 +14,7 @@ import {
   Swords,
   Network,
   Bookmark,
+  Headphones,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '@/components/ui/button'
@@ -22,6 +23,7 @@ import { AnalyticsDashboard } from '@/components/learning/AnalyticsDashboard'
 import { RoleplayPanel } from '@/components/learning/RoleplayPanel'
 import { KnowledgeGraphView } from '@/components/learning/KnowledgeGraphView'
 import { AnnotationsPanel } from '@/components/learning/AnnotationsPanel'
+import { AudioOverviewPanel } from '@/components/learning/AudioOverviewPanel'
 import {
   convertWrongToFlashcard,
   createFlashcard,
@@ -43,6 +45,7 @@ export type LearningCenterTab =
   | 'roleplay'
   | 'graph'
   | 'annotations'
+  | 'podcast'
 
 interface LearningCenterPanelProps {
   open: boolean
@@ -347,6 +350,18 @@ export function LearningCenterPanel({
               <Bookmark className="h-3.5 w-3.5" />
               <span>书签与批注</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('podcast')}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                tab === 'podcast'
+                  ? 'bg-card text-primary shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Headphones className="h-3.5 w-3.5" />
+              <span>AI 播客</span>
+            </button>
           </div>
         </div>
         <button
@@ -374,6 +389,13 @@ export function LearningCenterPanel({
           <KnowledgeGraphView course={currentCourse} onOpenWikiPage={onOpenWikiPage} />
         ) : tab === 'annotations' ? (
           <AnnotationsPanel onJumpVideo={onJumpVideo} />
+        ) : tab === 'podcast' ? (
+          <AudioOverviewPanel
+            currentTaskId={currentTaskId}
+            currentCourse={currentCourse}
+            currentChapterTitle={currentChapterTitle}
+            currentNoteContext={currentNoteContext}
+          />
         ) : tab === 'flashcards' ? (
           <div className="mx-auto flex h-full max-w-4xl flex-col p-5">
             {/* 工具条 */}

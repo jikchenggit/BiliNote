@@ -4,6 +4,7 @@ from app.db.models.video_tasks import VideoTask
 from app.db.models.chat_feedback import ChatFeedback  # noqa: F401 - 供 Base.metadata 建表
 from app.db.models.learning import (  # noqa: F401 - 供 Base.metadata 建表
     Flashcard,
+    PodcastOverview,
     QuizSession,
     RoleplaySession,
     StudyAnnotation,

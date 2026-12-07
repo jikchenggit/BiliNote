@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
+import type { InlineCitation } from '@/store/chatStore'
 
 /**
  * AI 对话专用的 Markdown 渲染（现代蓝灰风，区别于 Wiki 的紫色系）。
@@ -17,9 +18,76 @@ import 'katex/dist/katex.min.css'
 interface ChatMarkdownProps {
   content: string
   className?: string
+  citations?: InlineCitation[]
+  onCitationClick?: (citation: InlineCitation) => void
 }
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className = '' }) => {
+function renderTextWithCitations(
+  node: React.ReactNode,
+  citationMap: Map<number, InlineCitation>,
+  onCitationClick?: (citation: InlineCitation) => void,
+): React.ReactNode {
+  if (citationMap.size === 0) return node
+  if (typeof node === 'string') {
+    const parts = node.split(/(\[\d+\])/g)
+    if (parts.length === 1) return node
+    return parts.map((part, idx) => {
+      const m = /^\[(\d+)\]$/.exec(part)
+      if (!m) return part
+      const num = Number(m[1])
+      const cit = citationMap.get(num)
+      if (!cit) return part
+      return (
+        <button
+          key={`cit-${num}-${idx}`}
+          type="button"
+          title={`${cit.title}${cit.snippet ? `：${cit.snippet}` : ''}`}
+          onClick={e => {
+            e.stopPropagation()
+            onCitationClick?.(cit)
+          }}
+          className="mx-0.5 inline-flex h-4 min-w-[16px] -translate-y-0.5 items-center justify-center rounded-full bg-violet-100 px-1 text-[10px] font-semibold text-violet-700 transition-colors hover:bg-violet-600 hover:text-white dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500 dark:hover:text-white"
+        >
+          {num}
+        </button>
+      )
+    })
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, idx) => (
+      <React.Fragment key={idx}>
+        {renderTextWithCitations(child, citationMap, onCitationClick)}
+      </React.Fragment>
+    ))
+  }
+  if (React.isValidElement(node) && (node.props as any)?.children !== undefined) {
+    return React.cloneElement(node as React.ReactElement<any>, {
+      children: renderTextWithCitations(
+        (node.props as any).children,
+        citationMap,
+        onCitationClick,
+      ),
+    })
+  }
+  return node
+}
+
+export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({
+  content,
+  className = '',
+  citations,
+  onCitationClick,
+}) => {
+  const citationMap = useMemo(() => {
+    const m = new Map<number, InlineCitation>()
+    if (Array.isArray(citations)) {
+      for (const c of citations) {
+        if (c && typeof c.index === 'number') m.set(c.index, c)
+      }
+    }
+    return m
+  }, [citations])
+
   const components = useMemo(
     () => ({
       h1: ({ children, ...props }: any) => (
@@ -45,7 +113,7 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className =
       ),
       p: ({ children, ...props }: any) => (
         <p className="my-2 leading-7 text-foreground/90" {...props}>
-          {children}
+          {renderTextWithCitations(children, citationMap, onCitationClick)}
         </p>
       ),
       // ordered/depth/index/checked 是 react-markdown 注入的元信息，不能透传给 DOM（React 非布尔属性告警）
@@ -73,7 +141,7 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className =
         delete props.checked
         return (
           <li className="leading-6" {...props}>
-            {children}
+            {renderTextWithCitations(children, citationMap, onCitationClick)}
           </li>
         )
       },
@@ -82,7 +150,7 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className =
           className="my-2.5 rounded-r-md border-l-4 border-primary/40 bg-primary-light/50 px-3 py-2 text-[13px] text-foreground/80"
           {...props}
         >
-          {children}
+          {renderTextWithCitations(children, citationMap, onCitationClick)}
         </blockquote>
       ),
       a: ({ href, children, ...props }: any) => (
@@ -141,7 +209,7 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, className =
         </strong>
       ),
     }),
-    [],
+    [citationMap, onCitationClick],
   )
 
   return (

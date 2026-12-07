@@ -26,7 +26,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
-import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession, type TeachingMode } from '@/store/chatStore'
+import { useChatStore, type ChatFeedback, type ChatMessage, type ChatSession, type InlineCitation, type TeachingMode } from '@/store/chatStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useAuthStore } from '@/store/authStore'
 import { useProviderStore } from '@/store/providerStore'
@@ -480,6 +480,8 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
             note_context: noteContext,
             course: courseName,
             include_citations: false,
+            inline_citations: true,
+            task_id: taskId,
             system_prompt: session?.systemPrompt || '',
             model_override: modelOverride,
             teaching_mode: session?.teachingMode || 'direct',
@@ -498,6 +500,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
           addMessage(taskId, {
             role: 'assistant',
             content: stripCitations(data.answer || '未返回有效内容'),
+            citations: Array.isArray(data.citations) ? data.citations : undefined,
           })
           return
         }
@@ -507,7 +510,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         const decoder = new TextDecoder()
         let buf = ''
         let acc = ''
-        let donePayload: { answer?: string; model?: string } | null = null
+        let donePayload: { answer?: string; model?: string; citations?: InlineCitation[] } | null = null
         let errorDetail = ''
         let finished = false
         while (!finished) {
@@ -558,6 +561,7 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
         addMessage(taskId, {
           role: 'assistant',
           content: stripCitations(donePayload.answer || '未返回有效内容'),
+          citations: Array.isArray(donePayload.citations) ? donePayload.citations : undefined,
         })
       } catch (e) {
         toast.error(e instanceof Error ? e.message : '问答请求失败')
@@ -603,6 +607,34 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
   )
 
   // ── 操作栏动作 ───────────────────────────────────────────────────────────
+  const handleCitationJump = useCallback(
+    (c: InlineCitation) => {
+      if (c.type === 'video' && c.timestamp_sec !== undefined) {
+        window.dispatchEvent(new CustomEvent('bilinote-video-seek', { detail: c.timestamp_sec }))
+        return
+      }
+      if (c.type === 'pdf' || (c.pdf_filename && c.pdf_page)) {
+        window.dispatchEvent(new CustomEvent('bilinote-set-right-tab', { detail: { tab: 'pdf' } }))
+        window.setTimeout(() => {
+          window.dispatchEvent(
+            new CustomEvent('bilinote-pdf-jump', {
+              detail: { filename: c.pdf_filename, page: c.pdf_page || 1 },
+            }),
+          )
+        }, 80)
+        return
+      }
+      if (c.path) {
+        window.dispatchEvent(
+          new CustomEvent('bilinote-open-wiki-panel', {
+            detail: { courseName: c.course || courseName, page: c.path },
+          }),
+        )
+      }
+    },
+    [courseName],
+  )
+
   const handleCopy = async (msg: ChatMessage) => {
     const ok = await copyToClipboard(stripCitations(msg.content))
     toast[ok ? 'success' : 'error'](ok ? '已复制' : '复制失败，请手动选择文本')
@@ -1082,9 +1114,37 @@ export default function ChatPanel({ taskId, courseName = 'kcsm', mode, onModeCha
                           body
                         ) : (
                           <div className="text-[13px]">
-                            <ChatMarkdown content={body} />
+                            <ChatMarkdown
+                              content={body}
+                              citations={msg.citations}
+                              onCitationClick={handleCitationJump}
+                            />
                             {stillTyping && (
                               <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-neutral-400 align-middle" />
+                            )}
+                            {!stillTyping && Array.isArray(msg.citations) && msg.citations.length > 0 && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                                <span className="text-[10px] font-medium text-muted-foreground">溯源依据</span>
+                                {msg.citations.map(c => (
+                                  <button
+                                    key={`${c.index}-${c.title}`}
+                                    type="button"
+                                    title={c.snippet}
+                                    onClick={() => handleCitationJump(c)}
+                                    className="inline-flex max-w-[200px] items-center gap-1 truncate rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] text-foreground/85 transition-colors hover:border-violet-400 hover:bg-violet-50 hover:text-violet-700 dark:hover:bg-violet-500/15 dark:hover:text-violet-300"
+                                  >
+                                    <span className="font-semibold text-violet-600 dark:text-violet-400">
+                                      [{c.index}]
+                                    </span>
+                                    <span className="truncate">{c.title}</span>
+                                    {c.pdf_page ? (
+                                      <span className="shrink-0 text-[9px] text-muted-foreground">
+                                        P.{c.pdf_page}
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                ))}
+                              </div>
                             )}
                           </div>
                         )}

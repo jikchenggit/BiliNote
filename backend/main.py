@@ -223,6 +223,7 @@ _GZIP_BYPASS_PREFIXES = (
     # 导致反代空闲超时截断慢 LLM 请求
     "/api/ext/wiki/query",
     "/api/ext/vlm/ask-frame",
+    "/api/learning/podcast/",
 )
 
 _GZIP_BYPASS_CONTENT_TYPES = (

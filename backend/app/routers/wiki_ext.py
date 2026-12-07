@@ -882,6 +882,9 @@ class WikiQueryReq(BaseModel):
     model_override: bool = False
     # 教学模式：direct（默认）| socratic（苏格拉底）| feynman（费曼）| exam（考点精讲）
     teaching_mode: str = "direct"
+    # True 时返回可点击句级溯源来源列表（Wiki / PDF 页码 / 视频时间戳）
+    inline_citations: bool = False
+    task_id: Optional[str] = None
 
 
 class WikiIngestAnswerReq(BaseModel):
@@ -1957,6 +1960,9 @@ def query_wiki(req: WikiQueryReq, _user: dict = Depends(require_login_dep)):
             gateway,
             note_context=req.note_context,
             include_citations=req.include_citations,
+            inline_citations=req.inline_citations,
+            task_id=req.task_id or "",
+            course=req.course,
             system_prompt=compose_system_prompt(req.teaching_mode, req.system_prompt),
         )
         return {
@@ -1968,6 +1974,7 @@ def query_wiki(req: WikiQueryReq, _user: dict = Depends(require_login_dep)):
             "llm_augmented": result.llm_augmented,
             "pages": result.pages,
             "note": result.note,
+            "citations": result.citations,
         }
 
     return run_json_with_heartbeat(_work)
@@ -1998,6 +2005,9 @@ def query_wiki_stream(req: WikiQueryReq, _user: dict = Depends(require_login_dep
             gateway,
             note_context=req.note_context,
             include_citations=req.include_citations,
+            inline_citations=req.inline_citations,
+            task_id=req.task_id or "",
+            course=req.course,
             system_prompt=compose_system_prompt(req.teaching_mode, req.system_prompt),
             progress=_progress,
             on_delta=_delta,
@@ -2012,6 +2022,7 @@ def query_wiki_stream(req: WikiQueryReq, _user: dict = Depends(require_login_dep
             "llm_augmented": result.llm_augmented,
             "pages": result.pages,
             "note": result.note,
+            "citations": result.citations,
         })
 
     return stream_events_with_heartbeat(_worker)

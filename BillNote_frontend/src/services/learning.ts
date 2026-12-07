@@ -1,5 +1,6 @@
 import { apiFetch } from '@/utils/apiUrl'
 import { readJsonResponse } from '@/utils/request'
+import { useAuthStore } from '@/store/authStore'
 
 export type SearchItemType = 'wiki' | 'note' | 'transcript' | 'flashcard'
 
@@ -507,4 +508,112 @@ export async function convertAnnotationToFlashcard(id: number): Promise<{ id: nu
     method: 'POST',
   })
   return handleResponse(res, '转为记忆卡片失败')
+}
+
+// ==================== Phase 5: 多源一键导入 & AI 播客 ====================
+
+export interface UrlImportResult {
+  filename: string
+  title: string
+  char_count: number
+  job_id: string
+  course: string
+}
+
+export interface AudioImportResult {
+  job_id: string
+  filename: string
+  title: string
+  status: string
+}
+
+export interface PodcastDialogueLine {
+  speaker: 'A' | 'B'
+  name: string
+  text: string
+}
+
+export interface PodcastOverviewItem {
+  id: number
+  task_id?: string | null
+  course: string
+  title: string
+  scope: 'chapter' | 'course'
+  style: 'casual' | 'deep' | 'exam'
+  script: PodcastDialogueLine[]
+  has_audio: boolean
+  duration_sec: number
+  status: 'generating' | 'ready' | 'script_only' | 'failed'
+  error: string
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export async function importUrlToWiki(payload: {
+  url: string
+  course?: string
+  title?: string
+  auto_ingest?: boolean
+}): Promise<UrlImportResult> {
+  const res = await apiFetch('/api/learning/import/url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse(res, '网页链接导入失败')
+}
+
+export async function importAudioToWiki(
+  file: File,
+  course = 'kcsm',
+  title = '',
+): Promise<AudioImportResult> {
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('course', course)
+  if (title) fd.append('title', title)
+  const res = await apiFetch('/api/learning/import/audio', {
+    method: 'POST',
+    body: fd,
+  })
+  return handleResponse(res, '会议录音导入失败')
+}
+
+export async function generatePodcast(payload: {
+  task_id?: string
+  course?: string
+  title?: string
+  scope?: 'chapter' | 'course'
+  style?: 'casual' | 'deep' | 'exam'
+  note_context?: string
+}): Promise<PodcastOverviewItem> {
+  const res = await apiFetch('/api/learning/podcast/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse(res, '创建 AI 播客任务失败')
+}
+
+export async function fetchPodcastList(course?: string): Promise<{ items: PodcastOverviewItem[] }> {
+  const qs = course ? `?course=${encodeURIComponent(course)}` : ''
+  const res = await apiFetch(`/api/learning/podcast/list${qs}`)
+  return handleResponse(res, '获取播客列表失败')
+}
+
+export async function fetchPodcastDetail(podcastId: number): Promise<PodcastOverviewItem> {
+  const res = await apiFetch(`/api/learning/podcast/${podcastId}`)
+  return handleResponse(res, '获取播客详情失败')
+}
+
+export async function deletePodcast(podcastId: number): Promise<void> {
+  const res = await apiFetch(`/api/learning/podcast/${podcastId}`, { method: 'DELETE' })
+  await handleResponse(res, '删除播客失败')
+}
+
+export function getPodcastAudioUrl(podcastId: number): string {
+  const token = useAuthStore.getState().token || ''
+  const base = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+  const qs = token ? `?token=${encodeURIComponent(token)}` : ''
+  return `${base}/api/learning/podcast/${podcastId}/audio${qs}`
 }

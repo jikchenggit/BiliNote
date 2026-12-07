@@ -7,6 +7,19 @@ import type { ChatSource } from '@/services/chat'
 export type ChatFeedback = 'up' | 'down'
 export type TeachingMode = 'direct' | 'socratic' | 'feynman' | 'exam'
 
+export interface InlineCitation {
+  index: number
+  type: 'wiki' | 'pdf' | 'video'
+  title: string
+  snippet: string
+  path?: string
+  course?: string
+  pdf_filename?: string
+  pdf_page?: number
+  task_id?: string
+  timestamp_sec?: number
+}
+
 export interface ChatMessage {
   /** 稳定消息 id：反馈落库 / 滚动定位都用它 */
   id: string
@@ -14,6 +27,8 @@ export interface ChatMessage {
   content: string
   createdAt: number
   sources?: ChatSource[]
+  /** 句级溯源来源列表（[1][2] 徽标点击跳转） */
+  citations?: InlineCitation[]
   /** 该条回答被手动「存入知识库」的时间戳；用于禁用重复提交 */
   savedAt?: number
   /** 点赞 / 点踩 */
@@ -53,7 +68,12 @@ interface ChatState {
   clearChat: (taskId: string) => void
   addMessage: (
     taskId: string,
-    msg: { role: 'user' | 'assistant'; content: string; sources?: ChatSource[] },
+    msg: {
+      role: 'user' | 'assistant'
+      content: string
+      sources?: ChatSource[]
+      citations?: InlineCitation[]
+    },
   ) => string
   markSaved: (sessionId: string, messageId: string) => void
   setFeedback: (sessionId: string, messageId: string, feedback?: ChatFeedback) => void

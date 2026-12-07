@@ -53,6 +53,7 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   const [uploading, setUploading] = useState(false)
   const [textPreview, setTextPreview] = useState('')
   const [fitReloadKey, setFitReloadKey] = useState(0)
+  const [targetPage, setTargetPage] = useState<number | null>(null)
   const [showAddPopover, setShowAddPopover] = useState(false)
   const [showMultiBindPopover, setShowMultiBindPopover] = useState(false)
   const [selectedChapterIds, setSelectedChapterIds] = useState<string[]>([])
@@ -92,7 +93,24 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
     loadRawFiles()
     setShowAddPopover(false)
     setShowMultiBindPopover(false)
+    setTargetPage(null)
   }, [taskId, courseName])
+
+  // 支持句级溯源跳转 PDF 指定页码
+  useEffect(() => {
+    const onJumpPdf = (e: Event) => {
+      const detail = (e as CustomEvent<{ filename?: string; page?: number }>).detail
+      if (detail?.filename && boundFiles.includes(detail.filename)) {
+        setActiveFile(detail.filename)
+      }
+      if (detail?.page && detail.page > 0) {
+        setTargetPage(detail.page)
+        setFitReloadKey(k => k + 1)
+      }
+    }
+    window.addEventListener('bilinote-pdf-jump', onJumpPdf)
+    return () => window.removeEventListener('bilinote-pdf-jump', onJumpPdf)
+  }, [boundFiles])
 
   useEffect(() => {
     if (!activeFile || activeFile.toLowerCase().endsWith('.pdf')) {
@@ -284,7 +302,9 @@ export const ChapterPdfTab: React.FC<ChapterPdfTabProps> = ({
   const currentFile = activeFile || boundFiles[0]
   const fileUrl = `/api/ext/wiki/raw/${encodeURIComponent(currentFile)}?${courseQs}`
   const isPdf = currentFile.toLowerCase().endsWith('.pdf')
-  const pdfEmbedUrl = `${fileUrl}#view=FitH&navpanes=0`
+  const pdfEmbedUrl = targetPage
+    ? `${fileUrl}#page=${targetPage}&view=FitH&navpanes=0`
+    : `${fileUrl}#view=FitH&navpanes=0`
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-slate-100 dark:bg-muted">

@@ -3,7 +3,19 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.services.learning import (
@@ -11,6 +23,8 @@ from app.services.learning import (
     annotation_service,
     flashcard_service,
     graph_service,
+    import_service,
+    podcast_service,
     quiz_service,
     roleplay_service,
     search_service,
@@ -93,6 +107,26 @@ class AnnotationCreateReq(BaseModel):
     quote: str = ""
     note: str = ""
     color: str = "amber"
+
+
+class UrlImportReq(BaseModel):
+    url: str = Field(..., min_length=8)
+    course: str = "kcsm"
+    title: str = ""
+    auto_ingest: bool = True
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class PodcastGenerateReq(BaseModel):
+    task_id: Optional[str] = None
+    course: str = "kcsm"
+    title: str = ""
+    scope: str = "chapter"
+    style: str = "casual"
+    note_context: str = ""
+    provider_id: Optional[str] = None
+    model_name: Optional[str] = None
 
 
 @router.get("/search")
@@ -503,5 +537,173 @@ def annotation_to_flashcard(
             user_id=int(user["id"]),
             annotation_id=annotation_id,
         )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+# ==================== Phase 5：多源导入 & AI 播客 ====================
+
+
+@router.post("/import/url")
+def import_url_source(
+    req: UrlImportReq,
+    _admin: dict = Depends(require_admin_dep),
+):
+    try:
+        return import_service.import_url_to_wiki(
+            url=req.url,
+            course=req.course,
+            title=req.title,
+            auto_ingest=req.auto_ingest,
+            provider_id=req.provider_id,
+            model_name=req.model_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/import/audio")
+async def import_audio_source(
+    file: UploadFile = File(...),
+    course: str = Form(default="kcsm"),
+    title: str = Form(default=""),
+    provider_id: Optional[str] = Form(default=None),
+    model_name: Optional[str] = Form(default=None),
+    _admin: dict = Depends(require_admin_dep),
+):
+    content = await file.read()
+    try:
+        return import_service.import_audio_to_wiki(
+            filename=file.filename or "audio.mp3",
+            content=content,
+            course=course,
+            title=title,
+            provider_id=provider_id,
+            model_name=model_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/podcast/generate")
+def generate_podcast(
+    req: PodcastGenerateReq,
+    bg: BackgroundTasks,
+    user: dict = Depends(require_login_dep),
+):
+    job = podcast_service.create_podcast_job(
+        user_id=int(user["id"]),
+        task_id=req.task_id,
+        course=req.course,
+        title=req.title,
+        scope=req.scope,
+        style=req.style,
+    )
+    bg.add_task(
+        podcast_service.generate_podcast_sync,
+        podcast_id=job["id"],
+        task_id=req.task_id,
+        course=req.course,
+        scope=req.scope,
+        style=req.style,
+        note_context=req.note_context,
+        provider_id=req.provider_id,
+        model_name=req.model_name,
+    )
+    return job
+
+
+@router.get("/podcast/list")
+def list_podcasts(
+    course: Optional[str] = Query(default=None),
+    user: dict = Depends(require_login_dep),
+):
+    return {
+        "items": podcast_service.list_podcasts(
+            user_id=int(user["id"]),
+            course=course,
+        )
+    }
+
+
+@router.get("/podcast/{podcast_id}")
+def get_podcast_detail(
+    podcast_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        return podcast_service.get_podcast(
+            user_id=int(user["id"]),
+            podcast_id=podcast_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/podcast/{podcast_id}/audio")
+def stream_podcast_audio(
+    podcast_id: int,
+    request: Request,
+    token: Optional[str] = Query(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    from app.routers.auth_comments import get_current_user
+    from app.routers.wiki_ext import _iter_file_range, _parse_byte_range
+
+    auth_hdr = authorization or (f"Bearer {token.strip()}" if token else None)
+    user = get_current_user(auth_hdr)
+    try:
+        audio_path = podcast_service.get_podcast_audio_path(
+            user_id=int(user["id"]),
+            podcast_id=podcast_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    file_size = audio_path.stat().st_size
+    common_headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'inline; filename="podcast_{podcast_id}.mp3"',
+    }
+    range_header = request.headers.get("range")
+    if range_header:
+        parsed = _parse_byte_range(range_header, file_size)
+        if parsed is not None:
+            start, end = parsed
+            if start < 0 or end < start:
+                return Response(
+                    status_code=416,
+                    headers={**common_headers, "Content-Range": f"bytes */{file_size}"},
+                )
+            return StreamingResponse(
+                _iter_file_range(audio_path, start, end),
+                status_code=206,
+                media_type="audio/mpeg",
+                headers={
+                    **common_headers,
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
+                    "Content-Length": str(end - start + 1),
+                },
+            )
+
+    return StreamingResponse(
+        _iter_file_range(audio_path, 0, file_size - 1),
+        status_code=200,
+        media_type="audio/mpeg",
+        headers={**common_headers, "Content-Length": str(file_size)},
+    )
+
+
+@router.delete("/podcast/{podcast_id}")
+def delete_podcast(
+    podcast_id: int,
+    user: dict = Depends(require_login_dep),
+):
+    try:
+        podcast_service.delete_podcast(
+            user_id=int(user["id"]),
+            podcast_id=podcast_id,
+        )
+        return {"deleted": True, "id": podcast_id}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
